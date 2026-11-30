@@ -1,4 +1,4 @@
-# PXH_HCM.md
+# PXH_HMC.md
 
 ## 1. CORE RULES
 
@@ -41,7 +41,7 @@
 
 ## 5. MEMORY & DOCUMENTATION
 
-- PXH_HCM.md là nguồn quy tắc trung tâm.
+- PXH_HMC.md là nguồn quy tắc trung tâm.
 - Không append lịch sử task vào file này.
 - Cập nhật nội dung cũ thay vì tạo thông tin trùng lặp.
 - Bug history, technical decisions và project details lưu trong tài liệu riêng.
@@ -50,7 +50,7 @@
 
 ## 6. EXECUTION WORKFLOW
 
-1. Đọc PXH_HCM.md.
+1. Đọc PXH_HMC.md.
 2. Xác định TARGET, EXPECTED RESULT và SCOPE.
 3. Kiểm tra source code và context liên quan.
 4. Xác định nguyên nhân gốc hoặc phương án thực hiện.
@@ -61,7 +61,7 @@
 
 ## 7. DOCUMENTATION MANAGEMENT
 
-- PXH_HCM.md là file quy tắc trung tâm, do người dùng quản lý.
+- PXH_HMC.md là file quy tắc trung tâm, do người dùng quản lý.
 - AI Agent chịu trách nhiệm tạo và duy trì tài liệu dự án khi cần.
 - Không tạo folder hoặc tài liệu nếu chưa thực sự cần thiết.
 - Chỉ tạo docs/ khi project có đủ thông tin cần tách riêng.

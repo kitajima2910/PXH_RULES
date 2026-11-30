@@ -6,18 +6,18 @@ Bộ quy tắc dùng chung cho AI Agent và Coding Assistant trong các dự án
 
 | File | Vai trò |
 | --- | --- |
-| [PXH_HCM.md](PXH_HCM.md) | Quy tắc trung tâm (Single Source of Truth) cho toàn bộ dự án. |
-| [CLAUDE.md](CLAUDE.md) | Hướng dẫn cho Claude Code: đọc và tuân thủ `PXH_HCM.md` trước khi làm task. |
+| [PXH_HMC.md](PXH_HMC.md) | Quy tắc trung tâm (Single Source of Truth) cho toàn bộ dự án. |
+| [CLAUDE.md](CLAUDE.md) | Hướng dẫn cho Claude Code: đọc và tuân thủ `PXH_HMC.md` trước khi làm task. |
 | [AGENTS.md](AGENTS.md) | Hướng dẫn cho các AI agent đọc file `AGENTS.md`. |
 | [GEMINI.md](GEMINI.md) | Hướng dẫn cho Gemini. |
 
-`CLAUDE.md`, `AGENTS.md` và `GEMINI.md` có cùng nội dung, đều trỏ về `PXH_HCM.md` làm nguồn quy tắc duy nhất.
+`CLAUDE.md`, `AGENTS.md` và `GEMINI.md` có cùng nội dung, đều trỏ về `PXH_HMC.md` làm nguồn quy tắc duy nhất.
 
 ## Cách sử dụng
 
-1. Sao chép `PXH_HCM.md` vào thư mục gốc của dự án.
+1. Sao chép `PXH_HMC.md` vào thư mục gốc của dự án.
 2. Sao chép file hướng dẫn tương ứng với công cụ đang dùng (`CLAUDE.md`, `AGENTS.md` hoặc `GEMINI.md`) vào cùng thư mục.
-3. Trước khi thực hiện task, agent sẽ đọc `PXH_HCM.md` và làm theo các quy tắc trong đó.
+3. Trước khi thực hiện task, agent sẽ đọc `PXH_HMC.md` và làm theo các quy tắc trong đó.
 
 ## Quy tắc chính
 

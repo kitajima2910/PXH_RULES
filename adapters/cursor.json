@@ -14,6 +14,12 @@
       "path": ".cursor/rules/pxh-hmc.mdc",
       "mode": "dedicated-file",
       "format": "mdc"
+    },
+    {
+      "kind": "skill",
+      "path": ".cursor/skills/pxh-hmc/SKILL.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
     }
   ]
 }

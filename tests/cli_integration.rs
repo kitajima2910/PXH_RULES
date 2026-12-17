@@ -136,6 +136,34 @@ fn test_doctor_validate_tools_skills_hmc_and_adapters() {
     let adapters = load_adapters().unwrap();
     assert_eq!(adapters.len(), 7);
 
+    // Sync all 7 agents and verify both CLI and Desktop targets (rules, commands, skills)
+    pxh::services::adapters::sync_adapters(
+        &proj_tmp.0,
+        &[
+            "claude-code".to_string(),
+            "codex".to_string(),
+            "gemini-cli".to_string(),
+            "opencode".to_string(),
+            "cursor".to_string(),
+            "antigravity".to_string(),
+            "windsurf".to_string(),
+        ],
+        "tools",
+    )
+    .unwrap();
+    for skill_rel in [
+        ".claude/skills/pxh-hmc/SKILL.md",
+        ".agents/skills/pxh-hmc/SKILL.md",
+        ".opencode/skills/pxh-hmc/SKILL.md",
+        ".cursor/skills/pxh-hmc/SKILL.md",
+    ] {
+        let skill_txt = fs::read_to_string(proj_tmp.0.join(skill_rel)).unwrap();
+        assert!(
+            skill_txt.contains("name: pxh-hmc"),
+            "Missing name: pxh-hmc in {skill_rel}"
+        );
+    }
+
     let validate_out = handle_validate(&proj_tmp.0, &global_tmp.0).unwrap();
     assert!(validate_out.contains("Validation PASSED"));
 

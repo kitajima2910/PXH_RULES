@@ -1,16 +1,16 @@
 # Agent Adapters, Tool Capabilities & Skill Discovery
 
-## 1. Danh sách Agent Adapters
+## 1. Danh sách Agent Adapters (CLI & Desktop)
 
-| Agent | File cấu hình | Rules | Skills | Slash Commands | MCP |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| `claude-code` | `CLAUDE.md`, `.claude/commands/pxh-hmc.md` | Có | Có | Có | Có |
-| `codex` | `AGENTS.md` | Có | Có | Không | Có |
-| `gemini-cli` | `GEMINI.md`, `.gemini/commands/pxh-hmc.toml` | Có | Không | Có | Có |
-| `opencode` | `AGENTS.md`, `.opencode/commands/pxh-hmc.md` | Có | Có | Có | Có |
-| `cursor` | `.cursor/rules/pxh-hmc.mdc` | Có | Có | Không | Có |
-| `antigravity` | `GEMINI.md`, `AGENTS.md`, `.agents/rules/pxh-hmc.md` | Có | Có | Có | Có |
-| `windsurf` | `.windsurf/rules/pxh-hmc.md`, `.windsurf/workflows/pxh-hmc.md` | Có | Không | Có | Có |
+| Agent | Rules | Slash Command / Workflow (`/pxh-hmc`) | Skill (`SKILL.md`) | MCP |
+| :--- | :--- | :--- | :--- | :---: |
+| `claude-code` | `CLAUDE.md` | `.claude/commands/pxh-hmc.md` | `.claude/skills/pxh-hmc/SKILL.md` | Có |
+| `codex` | `AGENTS.md` | *(Không dùng custom slash command)* | `.agents/skills/pxh-hmc/SKILL.md` | Có |
+| `gemini-cli` | `GEMINI.md` | `.gemini/commands/pxh-hmc.toml` | *(Chưa hỗ trợ)* | Có |
+| `opencode` | `AGENTS.md` | `.opencode/commands/pxh-hmc.md` | `.opencode/skills/pxh-hmc/SKILL.md` | Có |
+| `cursor` | `.cursor/rules/pxh-hmc.mdc` | *(Dùng Rules + Agent Skills)* | `.cursor/skills/pxh-hmc/SKILL.md` | Có |
+| `antigravity` | `GEMINI.md`, `AGENTS.md`, `.agents/rules/pxh-hmc.md` | Qua Skill `/pxh-hmc` | `.agents/skills/pxh-hmc/SKILL.md` | Có |
+| `windsurf` | `.windsurf/rules/pxh-hmc.md` | `.windsurf/workflows/pxh-hmc.md` | *(Chưa hỗ trợ)* | Có |
 
 Các file dùng chung (như `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) được đồng bộ bằng block `<!-- PXH-HMC:START --> ... <!-- PXH-HMC:END -->` nên `pxh sync` không ghi đè nội dung riêng của người dùng.
 

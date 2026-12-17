@@ -26,6 +26,12 @@
       "path": ".agents/rules/pxh-hmc.md",
       "mode": "dedicated-file",
       "format": "markdown"
+    },
+    {
+      "kind": "skill",
+      "path": ".agents/skills/pxh-hmc/SKILL.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
     }
   ]
 }

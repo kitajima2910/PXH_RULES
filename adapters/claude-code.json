@@ -20,6 +20,12 @@
       "path": ".claude/commands/pxh-hmc.md",
       "mode": "dedicated-file",
       "format": "markdown"
+    },
+    {
+      "kind": "skill",
+      "path": ".claude/skills/pxh-hmc/SKILL.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
     }
   ]
 }

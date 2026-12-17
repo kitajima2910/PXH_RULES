@@ -52,12 +52,6 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
 
     steps:
       - uses: actions/checkout@v4
@@ -106,9 +100,39 @@ jobs:
           name: pxh-${{ matrix.target }}
           path: pxh-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive }}
 
+  build-macos:
+    name: Build (macOS universal targets)
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust macOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Build and package macOS binaries
+        shell: bash
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --target "$target"
+            rm -rf dist && mkdir -p dist
+            cp "target/${target}/release/pxh" dist/pxh
+            chmod +x dist/pxh
+            tar -czf "pxh-${{ github.ref_name }}-${target}.tar.gz" -C dist pxh
+          done
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pxh-macos
+          path: pxh-${{ github.ref_name }}-*-apple-darwin.tar.gz
+
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

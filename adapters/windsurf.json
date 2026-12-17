@@ -1,0 +1,25 @@
+{
+  "id": "windsurf",
+  "name": "Windsurf",
+  "capabilities": {
+    "rules": true,
+    "skills": false,
+    "slashCommands": true,
+    "mcp": true,
+    "hooks": false
+  },
+  "targets": [
+    {
+      "kind": "rules",
+      "path": ".windsurf/rules/pxh-hmc.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
+    },
+    {
+      "kind": "workflow",
+      "path": ".windsurf/workflows/pxh-hmc.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
+    }
+  ]
+}

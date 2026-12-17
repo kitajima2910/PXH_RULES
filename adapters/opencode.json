@@ -1,0 +1,25 @@
+{
+  "id": "opencode",
+  "name": "OpenCode",
+  "capabilities": {
+    "rules": true,
+    "skills": true,
+    "slashCommands": true,
+    "mcp": true,
+    "hooks": false
+  },
+  "targets": [
+    {
+      "kind": "rules",
+      "path": "AGENTS.md",
+      "mode": "marker-block",
+      "format": "markdown"
+    },
+    {
+      "kind": "command",
+      "path": ".opencode/commands/pxh-hmc.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
+    }
+  ]
+}

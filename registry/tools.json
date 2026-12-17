@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0.0",
+  "capabilities": {
+    "vcs": {
+      "description": "Version control operations (status, diff, log, branch)",
+      "providers": [
+        { "id": "git", "type": "cli", "command": "git" }
+      ],
+      "fallback": "manual-diff-review"
+    },
+    "ui_design": {
+      "description": "UI/UX design system, screen generation, and design tokens",
+      "providers": [
+        { "id": "google-stitch", "type": "mcp", "mcpName": "stitch" },
+        { "id": "figma", "type": "mcp", "mcpName": "figma" }
+      ],
+      "fallback": "design-spec-markdown"
+    },
+    "browser_qa": {
+      "description": "Browser automation, visual QA, console/network inspection, responsive screenshots",
+      "providers": [
+        { "id": "playwright-cli", "type": "cli", "command": "playwright" },
+        { "id": "playwright-pkg", "type": "npm", "package": "@playwright/test" },
+        { "id": "playwright-mcp", "type": "mcp", "mcpName": "playwright" }
+      ],
+      "fallback": "manual-browser-checklist"
+    },
+    "database": {
+      "description": "Database schema inspection, migrations, and query execution",
+      "providers": [
+        { "id": "neon-mcp", "type": "mcp", "mcpName": "neon" },
+        { "id": "supabase-mcp", "type": "mcp", "mcpName": "supabase" },
+        { "id": "psql", "type": "cli", "command": "psql" },
+        { "id": "sqlite3", "type": "cli", "command": "sqlite3" }
+      ],
+      "fallback": "sql-static-review"
+    },
+    "android": {
+      "description": "Android SDK, ADB device control, Compose preview, Gradle build",
+      "providers": [
+        { "id": "android-cli", "type": "cli", "command": "android" },
+        { "id": "adb", "type": "cli", "command": "adb" }
+      ],
+      "fallback": "gradle-static-check"
+    },
+    "game_3d": {
+      "description": "Game engine & 3D tooling (Godot, Unity, Three.js)",
+      "providers": [
+        { "id": "godot", "type": "cli", "command": "godot" },
+        { "id": "threejs", "type": "npm", "package": "three" }
+      ],
+      "fallback": "engine-project-inspection"
+    },
+    "api": {
+      "description": "HTTP API testing and OpenAPI inspection",
+      "providers": [
+        { "id": "curl", "type": "cli", "command": "curl" }
+      ],
+      "fallback": "node-fetch-script"
+    },
+    "docs": {
+      "description": "Up-to-date library and framework documentation lookup",
+      "providers": [
+        { "id": "context7-mcp", "type": "mcp", "mcpName": "context7" }
+      ],
+      "fallback": "local-project-docs"
+    },
+    "testing": {
+      "description": "Unit, integration, and E2E test runners",
+      "providers": [
+        { "id": "node-test", "type": "cli", "command": "node" },
+        { "id": "pytest", "type": "cli", "command": "pytest" },
+        { "id": "vitest", "type": "npm", "package": "vitest" },
+        { "id": "jest", "type": "npm", "package": "jest" }
+      ],
+      "fallback": "manual-verification-plan"
+    }
+  }
+}

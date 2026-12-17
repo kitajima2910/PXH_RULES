@@ -1,0 +1,91 @@
+pub const PXH_HMC_MD: &str = include_str!("../PXH_HMC.md");
+pub const SECURITY_POLICY_JSON: &str = include_str!("../core/security-policy.json");
+pub const PROJECT_CONFIG_TEMPLATE_JSON: &str =
+    include_str!("../core/templates/project-config.template.json");
+pub const TOOLS_REGISTRY_JSON: &str = include_str!("../registry/tools.json");
+pub const SKILLS_REGISTRY_JSON: &str = include_str!("../registry/skills.json");
+pub const ADAPTIVE_WORKFLOW_JSON: &str = include_str!("../workflows/adaptive.json");
+
+pub const CORE_RULES: &[(&str, &str)] = &[
+    ("core/rules/core.md", include_str!("../core/rules/core.md")),
+    (
+        "core/rules/security.md",
+        include_str!("../core/rules/security.md"),
+    ),
+    (
+        "core/rules/ui-ux.md",
+        include_str!("../core/rules/ui-ux.md"),
+    ),
+    (
+        "core/rules/testing.md",
+        include_str!("../core/rules/testing.md"),
+    ),
+    (
+        "core/rules/android.md",
+        include_str!("../core/rules/android.md"),
+    ),
+    ("core/rules/game.md", include_str!("../core/rules/game.md")),
+];
+
+pub const SCHEMAS: &[(&str, &str)] = &[
+    (
+        "schemas/global-config.schema.json",
+        include_str!("../schemas/global-config.schema.json"),
+    ),
+    (
+        "schemas/project-config.schema.json",
+        include_str!("../schemas/project-config.schema.json"),
+    ),
+    (
+        "schemas/skill.schema.json",
+        include_str!("../schemas/skill.schema.json"),
+    ),
+    (
+        "schemas/tool.schema.json",
+        include_str!("../schemas/tool.schema.json"),
+    ),
+    (
+        "schemas/adapter.schema.json",
+        include_str!("../schemas/adapter.schema.json"),
+    ),
+];
+
+pub const WORKFLOWS: &[(&str, &str)] = &[
+    ("workflows/adaptive.json", ADAPTIVE_WORKFLOW_JSON),
+    ("workflows/ui-ux.md", include_str!("../workflows/ui-ux.md")),
+    (
+        "workflows/testing-debug.md",
+        include_str!("../workflows/testing-debug.md"),
+    ),
+];
+
+pub const ADAPTER_MANIFESTS: &[(&str, &str)] = &[
+    (
+        "adapters/claude-code.json",
+        include_str!("../adapters/claude-code.json"),
+    ),
+    (
+        "adapters/codex.json",
+        include_str!("../adapters/codex.json"),
+    ),
+    (
+        "adapters/gemini-cli.json",
+        include_str!("../adapters/gemini-cli.json"),
+    ),
+    (
+        "adapters/opencode.json",
+        include_str!("../adapters/opencode.json"),
+    ),
+    (
+        "adapters/cursor.json",
+        include_str!("../adapters/cursor.json"),
+    ),
+    (
+        "adapters/antigravity.json",
+        include_str!("../adapters/antigravity.json"),
+    ),
+    (
+        "adapters/windsurf.json",
+        include_str!("../adapters/windsurf.json"),
+    ),
+];

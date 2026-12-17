@@ -1,0 +1,25 @@
+{
+  "id": "gemini-cli",
+  "name": "Gemini CLI",
+  "capabilities": {
+    "rules": true,
+    "skills": false,
+    "slashCommands": true,
+    "mcp": true,
+    "hooks": false
+  },
+  "targets": [
+    {
+      "kind": "rules",
+      "path": "GEMINI.md",
+      "mode": "marker-block",
+      "format": "markdown"
+    },
+    {
+      "kind": "command",
+      "path": ".gemini/commands/pxh-hmc.toml",
+      "mode": "dedicated-file",
+      "format": "toml"
+    }
+  ]
+}

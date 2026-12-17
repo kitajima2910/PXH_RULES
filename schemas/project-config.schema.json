@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PXH-HMC Project Config",
+  "type": "object",
+  "required": ["schemaVersion", "projectName"],
+  "additionalProperties": true,
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "projectName": {
+      "type": "string",
+      "minLength": 1
+    },
+    "projectType": {
+      "type": "string",
+      "enum": ["auto", "website", "game", "tools", "app", "android"]
+    },
+    "language": {
+      "type": "string",
+      "enum": ["vi", "en"]
+    },
+    "workflowLevel": {
+      "type": "string",
+      "enum": ["auto", "quick", "standard", "full", "specialized"]
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "claude-code",
+          "codex",
+          "gemini-cli",
+          "opencode",
+          "cursor",
+          "antigravity",
+          "windsurf"
+        ]
+      }
+    },
+    "capabilities": {
+      "type": "object"
+    },
+    "legacyDetected": {
+      "type": "boolean"
+    },
+    "security": {
+      "type": "object"
+    }
+  }
+}

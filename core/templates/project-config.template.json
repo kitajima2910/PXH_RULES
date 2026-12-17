@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "1.0.0",
+  "projectName": "my-project",
+  "projectType": "auto",
+  "language": "vi",
+  "workflowLevel": "auto",
+  "agents": ["antigravity", "claude-code"],
+  "capabilities": {}
+}

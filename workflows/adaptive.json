@@ -1,0 +1,25 @@
+{
+  "schemaVersion": "1.0.0",
+  "levels": {
+    "quick": {
+      "label": "Quick",
+      "description": "Hỏi đáp, giải thích, sửa lỗi nhỏ 1-2 dòng trong 1 file.",
+      "steps": ["Inspect Target", "Minimal Patch", "Verify"]
+    },
+    "standard": {
+      "label": "Standard",
+      "description": "Tính năng vừa, bug nhiều file, review code.",
+      "steps": ["Analyze Context", "Plan", "Implement", "Test & Verify"]
+    },
+    "full": {
+      "label": "Full",
+      "description": "Kiến trúc mới, UI/UX end-to-end, tích hợp đa thành phần.",
+      "steps": ["Discover & Spec", "Design / Plan", "Implement", "Automated & Visual QA", "Docs Update"]
+    },
+    "specialized": {
+      "label": "Specialized",
+      "description": "Chuyên sâu cho Android, Game 3D hoặc Security/Performance Audit.",
+      "steps": ["Domain Probe", "Targeted Analysis", "Specialized Execution", "Device/Engine Verification"]
+    }
+  }
+}

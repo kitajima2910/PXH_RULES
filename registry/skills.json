@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0.0",
+  "trustedSources": [
+    "local",
+    "global",
+    "https://github.com/kitajima2910/PXH_RULES"
+  ],
+  "skills": [
+    {
+      "id": "pxh-core-review",
+      "name": "PXH Core Code Review",
+      "version": "1.0.0",
+      "description": "Review code theo nguyên tắc minimal patch, root cause và verify thực tế.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["website", "game", "tools", "app", "android"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    }
+  ]
+}

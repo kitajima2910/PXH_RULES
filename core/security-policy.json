@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "1.0.0",
+  "locked": true,
+  "allowProjectOverride": false,
+  "policies": {
+    "noUntrustedAutoExec": {
+      "enabled": true,
+      "description": "Không tự động tải hoặc thực thi skill, script, hoặc hook từ nguồn bên ngoài chưa được kiểm duyệt."
+    },
+    "requireSkillTrustCheck": {
+      "enabled": true,
+      "description": "Bắt buộc kiểm tra nguồn, license, compatibility và dependencies trước khi đề xuất cài đặt skill."
+    },
+    "noAccessControlBypass": {
+      "enabled": true,
+      "description": "Cấm vượt qua kiểm soát truy cập, xác thực, sandbox hoặc làm rò rỉ secrets/credentials."
+    },
+    "requireVerificationBeforeClaim": {
+      "enabled": true,
+      "description": "Không báo cáo tính năng hoạt động hoặc pass nếu chưa kiểm chứng thực tế."
+    },
+    "protectUserOverrides": {
+      "enabled": true,
+      "description": "Không ghi đè cấu hình riêng của người dùng khi sync hoặc update."
+    }
+  }
+}

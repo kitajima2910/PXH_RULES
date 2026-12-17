@@ -72,6 +72,14 @@
 - Mọi tài liệu phải phản ánh trạng thái source code thực tế.
 - Không tạo documentation chỉ để làm đầy cấu trúc project.
 
+## 8. UNIVERSAL ENGINEERING SYSTEM (PXH-HMC)
+
+- **Global + Project-local**: Cấu hình Global tại `~/.pxh/` (`%USERPROFILE%\.pxh\` trên Windows) và Project-local tại `.pxh/`.
+- **Global Security Lock**: Các chính sách bảo mật bắt buộc trong `core/security-policy.json` luôn được khóa ở tầng Global; Project-local không được phép vô hiệu hóa.
+- **Orchestrator (`/pxh-hmc`)**: Tự động nhận diện project context (`website`, `game`, `tools`, `app`, `android`), phân loại intent, kiểm tra capability thực tế và chọn Adaptive Workflow (`Quick`, `Standard`, `Full`, `Specialized`).
+- **Lazy Loading**: Chỉ nạp rule và skill liên quan trực tiếp đến `TARGET` và domain hiện tại.
+- **Multi-Agent Adapters**: Đồng bộ cấu hình chuẩn cho Claude Code, Codex, Gemini CLI, OpenCode, Cursor, Antigravity và Windsurf mà không ghi đè tùy biến riêng của người dùng.
+
 ---
 
 **TASK TEMPLATE (sử dụng riêng cho mỗi task)**

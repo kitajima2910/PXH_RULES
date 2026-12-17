@@ -1,0 +1,31 @@
+{
+  "id": "antigravity",
+  "name": "Google Antigravity",
+  "capabilities": {
+    "rules": true,
+    "skills": true,
+    "slashCommands": true,
+    "mcp": true,
+    "hooks": true
+  },
+  "targets": [
+    {
+      "kind": "rules",
+      "path": "GEMINI.md",
+      "mode": "marker-block",
+      "format": "markdown"
+    },
+    {
+      "kind": "rules",
+      "path": "AGENTS.md",
+      "mode": "marker-block",
+      "format": "markdown"
+    },
+    {
+      "kind": "rules",
+      "path": ".agents/rules/pxh-hmc.md",
+      "mode": "dedicated-file",
+      "format": "markdown"
+    }
+  ]
+}

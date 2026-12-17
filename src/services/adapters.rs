@@ -1,0 +1,150 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::assets::ADAPTER_MANIFESTS;
+use crate::error::{PxhError, Result};
+
+const START_MARKER: &str = "<!-- PXH-HMC:START -->";
+const END_MARKER: &str = "<!-- PXH-HMC:END -->";
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdapterCapabilities {
+    pub rules: bool,
+    pub skills: bool,
+    pub slash_commands: bool,
+    pub mcp: bool,
+    #[serde(default)]
+    pub hooks: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AdapterTarget {
+    pub kind: String,
+    pub path: String,
+    pub mode: String,
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AdapterManifest {
+    pub id: String,
+    pub name: String,
+    pub capabilities: AdapterCapabilities,
+    pub targets: Vec<AdapterTarget>,
+}
+
+pub fn load_adapters() -> Result<BTreeMap<String, AdapterManifest>> {
+    let mut map = BTreeMap::new();
+    for (_path, raw) in ADAPTER_MANIFESTS {
+        let manifest: AdapterManifest = serde_json::from_str(raw)?;
+        map.insert(manifest.id.clone(), manifest);
+    }
+    Ok(map)
+}
+
+pub fn upsert_marker_block(existing: &str, inner_content: &str) -> String {
+    let block = format!("{START_MARKER}\n{}\n{END_MARKER}", inner_content.trim());
+    if existing.trim().is_empty() {
+        return format!("{block}\n");
+    }
+
+    if let (Some(start_idx), Some(end_idx)) =
+        (existing.find(START_MARKER), existing.find(END_MARKER))
+    {
+        if end_idx > start_idx {
+            let before = &existing[..start_idx];
+            let after = &existing[end_idx + END_MARKER.len()..];
+            return format!("{before}{block}{after}");
+        }
+    }
+
+    let sep = if existing.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    format!("{existing}{sep}{block}\n")
+}
+
+fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
+    let rules_summary = format!(
+        "# PXH-HMC Universal AI Engineering System\n\n\
+        1. Đọc `PXH_HMC.md` (Single Source of Truth) và cấu hình `.pxh/config.json` nếu có.\n\
+        2. Ngôn ngữ làm việc: Tiếng Việt 100%.\n\
+        3. Chỉ đọc file và nạp skill/rule liên quan trực tiếp đến TARGET (Lazy Loading).\n\
+        4. Ưu tiên minimal patch, xác định nguyên nhân gốc trước khi sửa và verify thực tế.\n\
+        5. Project Type hiện tại: `{project_type}`."
+    );
+
+    let hmc_command_body = "\
+        # /pxh-hmc — Universal Orchestrator\n\n\
+        Khi người dùng gọi `/pxh-hmc`:\n\
+        1. Chạy `pxh hmc` (hoặc đọc `.pxh/config.json` + kiểm tra thực tế project/capabilities) để hiển thị Dashboard.\n\
+        2. Phân loại intent: Ask | Analyze | Plan | Build | Review | Debug.\n\
+        3. Chọn Adaptive Workflow (Quick | Standard | Full | Specialized) và chỉ nạp rules/skills cần thiết.\n\
+        4. Kiểm tra capability availability trước khi dùng tool; dùng fallback nếu thiếu Stitch hoặc Playwright.";
+
+    match target.format.as_deref() {
+        Some("mdc") => format!(
+            "---\ndescription: PXH-HMC Universal AI Engineering System rules\nglobs:\nalwaysApply: true\n---\n\n{rules_summary}\n"
+        ),
+        Some("toml") => format!(
+            "description = \"PXH-HMC Universal Orchestrator & Dashboard\"\nprompt = \"\"\"\n{hmc_command_body}\n\"\"\"\n"
+        ),
+        _ => {
+            if target.kind == "command" || target.kind == "workflow" {
+                format!("{hmc_command_body}\n")
+            } else {
+                format!("{rules_summary}\n")
+            }
+        }
+    }
+}
+
+pub fn sync_adapters(
+    project_root: &Path,
+    agent_ids: &[String],
+    project_type: &str,
+) -> Result<Vec<(String, String)>> {
+    let adapters = load_adapters()?;
+    let mut synced = Vec::new();
+    let mut written_marker_files = HashSet::new();
+
+    for agent_id in agent_ids {
+        let adapter = adapters
+            .get(agent_id)
+            .ok_or_else(|| PxhError::UnknownAgent(agent_id.clone()))?;
+
+        for target in &adapter.targets {
+            let dest_path = project_root.join(&target.path);
+            if let Some(parent) = dest_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+
+            let content = render_target_content(target, project_type);
+
+            if target.mode == "marker-block" {
+                if !written_marker_files.insert(dest_path.clone()) {
+                    continue;
+                }
+                let existing = if dest_path.exists() {
+                    fs::read_to_string(&dest_path)?
+                } else {
+                    String::new()
+                };
+                let updated = upsert_marker_block(&existing, &content);
+                fs::write(&dest_path, updated)?;
+            } else {
+                fs::write(&dest_path, content)?;
+            }
+
+            synced.push((agent_id.clone(), target.path.clone()));
+        }
+    }
+
+    Ok(synced)
+}

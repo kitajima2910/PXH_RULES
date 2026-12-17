@@ -1,0 +1,19 @@
+{
+  "id": "cursor",
+  "name": "Cursor",
+  "capabilities": {
+    "rules": true,
+    "skills": true,
+    "slashCommands": false,
+    "mcp": true,
+    "hooks": false
+  },
+  "targets": [
+    {
+      "kind": "rules",
+      "path": ".cursor/rules/pxh-hmc.mdc",
+      "mode": "dedicated-file",
+      "format": "mdc"
+    }
+  ]
+}

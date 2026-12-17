@@ -1,0 +1,296 @@
+use std::fs;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::config::ResolvedConfig;
+use crate::services::tools::CapabilityStatus;
+
+#[derive(Debug, Clone)]
+pub struct ProjectContext {
+    pub project_type: String,
+    pub tech_stack: Vec<String>,
+    pub detected_agents: Vec<String>,
+}
+
+fn exists_any(root: &Path, rels: &[&str]) -> bool {
+    rels.iter().any(|r| root.join(r).exists())
+}
+
+pub fn detect_project_context(project_root: &Path) -> ProjectContext {
+    let mut tech_stack = Vec::new();
+    let mut project_type = "app".to_string();
+
+    if exists_any(
+        project_root,
+        &[
+            "app/src/main/AndroidManifest.xml",
+            "AndroidManifest.xml",
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle",
+            "settings.gradle.kts",
+        ],
+    ) {
+        project_type = "android".to_string();
+        tech_stack.push("Android / Gradle".to_string());
+    }
+
+    if project_root.join("project.godot").exists() {
+        project_type = "game".to_string();
+        tech_stack.push("Godot Engine".to_string());
+    } else if project_root
+        .join("ProjectSettings")
+        .join("ProjectVersion.txt")
+        .exists()
+    {
+        project_type = "game".to_string();
+        tech_stack.push("Unity".to_string());
+    } else if let Ok(entries) = fs::read_dir(project_root) {
+        if entries
+            .flatten()
+            .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("uproject"))
+        {
+            project_type = "game".to_string();
+            tech_stack.push("Unreal Engine".to_string());
+        }
+    }
+
+    if project_root.join("Cargo.toml").exists() {
+        tech_stack.push("Rust".to_string());
+        if project_type == "app" {
+            project_type = "tools".to_string();
+        }
+    }
+
+    let pkg_path = project_root.join("package.json");
+    if pkg_path.exists() {
+        tech_stack.push("Node.js".to_string());
+        if let Ok(raw) = fs::read_to_string(pkg_path) {
+            if let Ok(pkg) = serde_json::from_str::<Value>(&raw) {
+                let has_dep = |name: &str| {
+                    pkg.get("dependencies")
+                        .and_then(|d| d.as_object())
+                        .is_some_and(|m| m.contains_key(name))
+                        || pkg
+                            .get("devDependencies")
+                            .and_then(|d| d.as_object())
+                            .is_some_and(|m| m.contains_key(name))
+                };
+
+                if has_dep("three") || has_dep("phaser") || has_dep("pixi.js") {
+                    if project_type == "app" {
+                        project_type = "game".to_string();
+                    }
+                    tech_stack.push("Web Game / 3D".to_string());
+                } else if ["next", "react", "vue", "svelte", "vite"]
+                    .iter()
+                    .any(|f| has_dep(f))
+                {
+                    if project_type == "app" {
+                        project_type = "website".to_string();
+                    }
+                    for fw in ["next", "react", "vue", "svelte", "vite"] {
+                        if has_dep(fw) {
+                            tech_stack.push(fw.to_string());
+                        }
+                    }
+                } else if pkg.get("bin").is_some() && project_type == "app" {
+                    project_type = "tools".to_string();
+                    tech_stack.push("CLI Tool".to_string());
+                }
+            }
+        }
+    }
+
+    if project_type == "app" && project_root.join("index.html").exists() {
+        project_type = "website".to_string();
+        tech_stack.push("HTML/CSS/JS".to_string());
+    }
+
+    if exists_any(project_root, &["pyproject.toml", "requirements.txt"]) {
+        tech_stack.push("Python".to_string());
+        if project_type == "app" {
+            project_type = "tools".to_string();
+        }
+    }
+
+    if project_root.join("go.mod").exists() {
+        tech_stack.push("Go".to_string());
+    }
+
+    if tech_stack.is_empty() {
+        tech_stack.push("Generic / Docs".to_string());
+    }
+
+    let mut detected_agents = Vec::new();
+    if exists_any(project_root, &["CLAUDE.md", ".claude"]) {
+        detected_agents.push("claude-code".to_string());
+    }
+    if exists_any(project_root, &[".codex"]) {
+        detected_agents.push("codex".to_string());
+    }
+    if exists_any(project_root, &["GEMINI.md", ".gemini"]) {
+        detected_agents.push("gemini-cli".to_string());
+    }
+    if exists_any(project_root, &[".opencode"]) {
+        detected_agents.push("opencode".to_string());
+    }
+    if exists_any(project_root, &[".cursor"]) {
+        detected_agents.push("cursor".to_string());
+    }
+    if exists_any(project_root, &[".agents", "GEMINI.md", "AGENTS.md"]) {
+        detected_agents.push("antigravity".to_string());
+    }
+    if exists_any(project_root, &[".windsurfrules", ".windsurf"]) {
+        detected_agents.push("windsurf".to_string());
+    }
+
+    ProjectContext {
+        project_type,
+        tech_stack,
+        detected_agents,
+    }
+}
+
+pub fn classify_intent_and_workflow(
+    prompt: &str,
+    project_type: &str,
+) -> (&'static str, &'static str) {
+    let lower = prompt.trim().to_lowercase();
+    let intent = if lower.is_empty() {
+        "Analyze"
+    } else if [
+        "debug", "fix", "bug", "error", "lỗi", "sửa", "crash", "console",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        "Debug"
+    } else if ["review", "audit", "kiểm tra", "đánh giá", "check"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        "Review"
+    } else if ["plan", "kế hoạch", "thiết kế", "architecture", "kiến trúc"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        "Plan"
+    } else if [
+        "build",
+        "create",
+        "implement",
+        "add",
+        "tạo",
+        "xây dựng",
+        "viết",
+        "nâng cấp",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        "Build"
+    } else if ["analyze", "phân tích", "inspect", "khảo sát"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
+        "Analyze"
+    } else {
+        "Ask"
+    };
+
+    let level = if project_type == "android" || project_type == "game" {
+        "specialized"
+    } else if intent == "Ask" {
+        "quick"
+    } else if intent == "Plan" || (intent == "Build" && lower.len() > 80) {
+        "full"
+    } else {
+        "standard"
+    };
+
+    (intent, level)
+}
+
+pub fn render_dashboard(
+    resolved: &ResolvedConfig,
+    ctx: &ProjectContext,
+    capabilities: &[CapabilityStatus],
+    skills_count: usize,
+    intent: &str,
+    workflow_level: &str,
+) -> String {
+    let mut lines = Vec::new();
+    lines.push("==================================================".to_string());
+    lines.push(format!(
+        "PXH-HMC Universal AI Engineering System v{}",
+        resolved.version
+    ));
+    lines.push("==================================================".to_string());
+    lines.push(format!(
+        "Project Root   : {}",
+        resolved.project_root.display()
+    ));
+    lines.push(format!(
+        "Project Type   : {} ({})",
+        ctx.project_type,
+        ctx.tech_stack.join(", ")
+    ));
+    lines.push(format!(
+        "Global Config  : {} ({})",
+        if resolved.global_installed {
+            "Installed"
+        } else {
+            "Not installed"
+        },
+        resolved.global_dir.display()
+    ));
+    lines.push(format!(
+        "Project Config : {}",
+        if resolved.project_initialized {
+            ".pxh/config.json"
+        } else if resolved.legacy_detected {
+            "Legacy PXH_HMC.md detected (chưa có .pxh/)"
+        } else {
+            "Not initialized"
+        }
+    ));
+    lines.push(format!(
+        "Security Lock  : {}",
+        if resolved.security_locked {
+            "ACTIVE (Global Enforced)"
+        } else {
+            "ERROR"
+        }
+    ));
+    lines.push(format!(
+        "Detected Agents: {}",
+        if ctx.detected_agents.is_empty() {
+            "none".to_string()
+        } else {
+            ctx.detected_agents.join(", ")
+        }
+    ));
+    lines.push(format!("Intent / Level : {intent} / {workflow_level}"));
+    lines.push(format!("Skills Found   : {skills_count}"));
+    lines.push("--------------------------------------------------".to_string());
+    lines.push("Capabilities (Probed Real-Time):".to_string());
+
+    for cap in capabilities {
+        let status = match &cap.active_provider {
+            Some(p) => format!("AVAILABLE ({p})"),
+            None => format!("UNAVAILABLE -> fallback: {}", cap.fallback),
+        };
+        lines.push(format!("  - {:<12}: {}", cap.id, status));
+    }
+
+    lines.push("--------------------------------------------------".to_string());
+    lines.push("Available Commands:".to_string());
+    lines.push(
+        "  pxh install | init | sync | update | doctor | skills | tools | validate | hmc"
+            .to_string(),
+    );
+    lines.push("==================================================".to_string());
+    lines.join("\n")
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PXH-HMC Agent Adapter Manifest",
+  "type": "object",
+  "required": ["id", "name", "capabilities", "targets"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex",
+        "gemini-cli",
+        "opencode",
+        "cursor",
+        "antigravity",
+        "windsurf"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["rules", "skills", "slashCommands", "mcp"],
+      "properties": {
+        "rules": { "type": "boolean" },
+        "skills": { "type": "boolean" },
+        "slashCommands": { "type": "boolean" },
+        "mcp": { "type": "boolean" },
+        "hooks": { "type": "boolean" }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "path", "mode"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["rules", "command", "skill", "mcp", "workflow"]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["marker-block", "dedicated-file"]
+          },
+          "format": {
+            "type": "string",
+            "enum": ["markdown", "mdc", "toml", "json"]
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "codex",
+  "name": "OpenAI Codex CLI",
+  "capabilities": {
+    "rules": true,
+    "skills": true,
+    "slashCommands": false,
+    "mcp": true,
+    "hooks": false
+  },
+  "targets": [
+    {
+      "kind": "rules",
+      "path": "AGENTS.md",
+      "mode": "marker-block",
+      "format": "markdown"
+    }
+  ]
+}

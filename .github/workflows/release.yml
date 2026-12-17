@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -40,15 +40,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-            archive: tar.gz
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-            archive: tar.gz
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            archive: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
@@ -61,33 +52,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Linux cross-compile dependencies
-        if: matrix.target == 'x86_64-unknown-linux-musl' || matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          if [ "${{ matrix.target }}" = "x86_64-unknown-linux-musl" ]; then
-            sudo apt-get install -y musl-tools
-          fi
-          if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            sudo apt-get install -y gcc-aarch64-linux-gnu
-          fi
-
       - name: Build release binary
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package Unix binary
-        if: matrix.archive == 'tar.gz'
-        shell: bash
-        run: |
-          mkdir -p dist
-          cp "target/${{ matrix.target }}/release/pxh" dist/pxh
-          chmod +x dist/pxh
-          tar -czf "pxh-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C dist pxh
-
       - name: Package Windows binary
-        if: matrix.archive == 'zip'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -100,40 +68,10 @@ jobs:
           name: pxh-${{ matrix.target }}
           path: pxh-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive }}
 
-  build-macos:
-    name: Build (macOS universal targets)
-    needs: verify
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust macOS targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - name: Build and package macOS binaries
-        shell: bash
-        run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --target "$target"
-            rm -rf dist && mkdir -p dist
-            cp "target/${target}/release/pxh" dist/pxh
-            chmod +x dist/pxh
-            tar -czf "pxh-${{ github.ref_name }}-${target}.tar.gz" -C dist pxh
-          done
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: pxh-macos
-          path: pxh-${{ github.ref_name }}-*-apple-darwin.tar.gz
-
   release:
     name: Create GitHub Release
-    needs: [build, build-macos]
-    runs-on: ubuntu-latest
+    needs: build
+    runs-on: windows-latest
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -142,11 +80,15 @@ jobs:
           merge-multiple: true
 
       - name: Generate SHA256SUMS.txt
-        shell: bash
+        shell: pwsh
         run: |
-          cd artifacts
-          sha256sum pxh-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          Set-Location artifacts
+          $lines = Get-ChildItem -File "pxh-*" | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $lines | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+          Get-Content "SHA256SUMS.txt"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

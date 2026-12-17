@@ -25,6 +25,23 @@ pub const CORE_RULES: &[(&str, &str)] = &[
         include_str!("../core/rules/android.md"),
     ),
     ("core/rules/game.md", include_str!("../core/rules/game.md")),
+    (
+        "core/rules/review.md",
+        include_str!("../core/rules/review.md"),
+    ),
+];
+
+pub const DOC_TEMPLATES: &[(&str, &str)] = &[
+    ("SPEC.md", include_str!("../core/templates/docs/SPEC.md")),
+    (
+        "ROADMAP.md",
+        include_str!("../core/templates/docs/ROADMAP.md"),
+    ),
+    ("TASKS.md", include_str!("../core/templates/docs/TASKS.md")),
+    (
+        "DECISIONS.md",
+        include_str!("../core/templates/docs/DECISIONS.md"),
+    ),
 ];
 
 pub const SCHEMAS: &[(&str, &str)] = &[
@@ -52,6 +69,14 @@ pub const SCHEMAS: &[(&str, &str)] = &[
 
 pub const WORKFLOWS: &[(&str, &str)] = &[
     ("workflows/adaptive.json", ADAPTIVE_WORKFLOW_JSON),
+    (
+        "workflows/engineering.md",
+        include_str!("../workflows/engineering.md"),
+    ),
+    (
+        "workflows/review.md",
+        include_str!("../workflows/review.md"),
+    ),
     ("workflows/ui-ux.md", include_str!("../workflows/ui-ux.md")),
     (
         "workflows/testing-debug.md",

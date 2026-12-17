@@ -1,24 +1,27 @@
-# Orchestrator (`/pxh-hmc`) & Workflows
+# Orchestrator (`/pxh-hmc`) & Universal Engineering Workflows
 
-## 1. Dashboard thực tế
+## 1. Engineering Workflow 8 bước
+`Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`
 
-Khi chạy `pxh hmc [prompt]` hoặc gọi `/pxh-hmc` trong AI Agent hỗ trợ slash command:
-- Hệ thống đọc config thực tế (`Global + Project-local`).
-- Quét cấu trúc project (`Website`, `Game`, `Tools`, `App`, `Android`).
-- Kiểm tra availability thực tế của các tool/MCP (`probeCapabilities`).
-- Phân loại intent (`Ask`, `Analyze`, `Plan`, `Build`, `Review`, `Debug`) và chọn Adaptive Workflow (`Quick`, `Standard`, `Full`, `Specialized`).
+- **Read-Only Intents (`Ask`, `Analyze`, `Plan`, `Review`)**: Không tự ý sửa source code.
+- **Write-Allowed Intents (`Build`, `Debug`)**: Chỉ sửa trong `SCOPE` đã xác định.
+- **Quality Gates & Human Approval**: Yêu cầu sự chấp thuận của người dùng trước khi merge, release, production deploy hoặc destructive operations.
 
-## 2. Lazy Loading
+## 2. Adaptive Workflow 4 cấp độ
+- `Quick`: Câu hỏi, thay đổi nhỏ 1–2 dòng.
+- `Standard`: Feature hoặc bug thông thường.
+- `Full`: Kiến trúc mới, nhiều module, release.
+- `Specialized`: UI/UX, Game 3D, Android, Backend, Database, Security.
 
-Thay vì nạp toàn bộ tài liệu vào context, `lazy-loader.js` luôn nạp `core.md` + `security.md`, và chỉ nạp thêm:
-- `ui-ux.md` khi làm `website` hoặc intent `Build` / `UI`.
-- `testing.md` khi `Build`, `Review`, `Debug`.
-- `android.md` khi project là `android`.
-- `game.md` khi project là `game`.
+## 3. Project Engineering Docs & CLI
+- `pxh spec [--init]` / `pxh roadmap [--init]` / `pxh tasks [--init]`: Kiểm tra hoặc khởi tạo `SPEC.md`, `ROADMAP.md`, `TASKS.md` (không tự tạo thừa cho project nhỏ, không bao giờ ghi đè file đã có).
+- `pxh review`: Hiển thị checklist Independent Review và trạng thái git thực tế.
+- `pxh test [--run]`: Kiểm tra test runner thực tế (`cargo test`, `npm test`, `pytest`) và phân loại `Verified` / `Partially Verified` / `Not Verified`.
+- `pxh hmc [prompt]`: Hiển thị Engineering Dashboard thực tế (Project Type, Workflow, Project Docs, Test Runner, Capabilities).
 
-## 3. UI/UX & Testing Workflows
-
-Xem chi tiết tại:
+## 4. Chi tiết Workflows
+- [workflows/engineering.md](../workflows/engineering.md)
+- [workflows/review.md](../workflows/review.md)
 - [workflows/ui-ux.md](../workflows/ui-ux.md)
 - [workflows/testing-debug.md](../workflows/testing-debug.md)
 - [workflows/adaptive.json](../workflows/adaptive.json)

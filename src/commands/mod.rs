@@ -4,12 +4,16 @@ use std::path::Path;
 use clap::{Parser, Subcommand};
 
 use crate::assets::{
-    ADAPTER_MANIFESTS, CORE_RULES, PXH_HMC_MD, SCHEMAS, SECURITY_POLICY_JSON, SKILLS_REGISTRY_JSON,
-    TOOLS_REGISTRY_JSON, WORKFLOWS,
+    ADAPTER_MANIFESTS, CORE_RULES, DOC_TEMPLATES, PXH_HMC_MD, SCHEMAS, SECURITY_POLICY_JSON,
+    SKILLS_REGISTRY_JSON, TOOLS_REGISTRY_JSON, WORKFLOWS,
 };
 use crate::config::{get_global_dir, resolve_config, PXH_VERSION};
 use crate::error::{PxhError, Result};
 use crate::services::adapters::{load_adapters, sync_adapters};
+use crate::services::engineering::{
+    build_review_report, detect_test_runner, init_project_doc, inspect_project_docs,
+    run_detected_tests,
+};
 use crate::services::project::{
     classify_intent_and_workflow, detect_project_context, render_dashboard,
 };
@@ -64,6 +68,32 @@ pub enum Commands {
         /// Optional task prompt for intent classification
         prompt: Vec<String>,
     },
+    /// Inspect or initialize SPEC.md
+    Spec {
+        /// Create SPEC.md from template if missing (never overwrites existing)
+        #[arg(long)]
+        init: bool,
+    },
+    /// Inspect or initialize ROADMAP.md
+    Roadmap {
+        /// Create ROADMAP.md from template if missing (never overwrites existing)
+        #[arg(long)]
+        init: bool,
+    },
+    /// Inspect or initialize TASKS.md
+    Tasks {
+        /// Create TASKS.md from template if missing (never overwrites existing)
+        #[arg(long)]
+        init: bool,
+    },
+    /// Display Independent Review checklist and real-time git working tree status
+    Review,
+    /// Inspect test strategy and optionally run detected project tests
+    Test {
+        /// Execute the detected test runner
+        #[arg(long)]
+        run: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -110,6 +140,9 @@ fn install_or_update_global(global_dir: &Path, is_update: bool) -> Result<String
     }
     for (rel, content) in ADAPTER_MANIFESTS {
         write_embedded_file(global_dir, rel, content)?;
+    }
+    for (name, content) in DOC_TEMPLATES {
+        write_embedded_file(global_dir, &format!("core/templates/docs/{name}"), content)?;
     }
 
     let config_path = global_dir.join("config.json");
@@ -386,12 +419,60 @@ pub fn handle_validate(project_root: &Path, global_dir: &Path) -> Result<String>
     ))
 }
 
+pub fn handle_doc_command(project_root: &Path, doc_name: &str, init: bool) -> Result<String> {
+    if init {
+        return init_project_doc(project_root, doc_name);
+    }
+    let docs = inspect_project_docs(project_root);
+    let status = docs.iter().find(|d| d.name == doc_name);
+    match status {
+        Some(s) if s.exists => Ok(format!(
+            "{doc_name}: PRESENT at {}",
+            s.path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        )),
+        _ => Ok(format!(
+            "{doc_name}: NOT PRESENT (run `pxh {} --init` to create from template if needed)",
+            doc_name.trim_end_matches(".md").to_lowercase()
+        )),
+    }
+}
+
+pub fn handle_review(project_root: &Path) -> String {
+    let ctx = detect_project_context(project_root);
+    build_review_report(project_root, &ctx.detected_agents)
+}
+
+pub fn handle_test(project_root: &Path, run: bool) -> Result<(String, bool)> {
+    if run {
+        return run_detected_tests(project_root);
+    }
+    match detect_test_runner(project_root) {
+        Some(r) => Ok((
+            format!(
+                "Detected Test Runner: {} (`{} {}`)\nBinary Available: {}\nVerification Status: Not Verified (pass `--run` to execute)",
+                r.name,
+                r.command,
+                r.args.join(" "),
+                r.available
+            ),
+            true,
+        )),
+        None => Ok((
+            "Detected Test Runner: none\nVerification Status: Not Verified".to_string(),
+            true,
+        )),
+    }
+}
+
 pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Result<String> {
     let resolved = resolve_config(project_root, Some(global_dir))?;
     let ctx = detect_project_context(project_root);
     let caps = probe_capabilities(project_root, global_dir)?;
     let skills = discover_skills(project_root, global_dir)?;
-    let (intent, level) = classify_intent_and_workflow(prompt, &ctx.project_type);
+    let (intent, level, read_only) = classify_intent_and_workflow(prompt, &ctx.project_type);
 
     Ok(render_dashboard(
         &resolved,
@@ -400,6 +481,7 @@ pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Resul
         skills.len(),
         intent,
         level,
+        read_only,
     ))
 }
 
@@ -432,5 +514,16 @@ pub fn dispatch(
         Commands::Tools => handle_tools(project_root, &global_dir),
         Commands::Validate => handle_validate(project_root, &global_dir),
         Commands::Hmc { prompt } => handle_hmc(project_root, &global_dir, &prompt.join(" ")),
+        Commands::Spec { init } => handle_doc_command(project_root, "SPEC.md", init),
+        Commands::Roadmap { init } => handle_doc_command(project_root, "ROADMAP.md", init),
+        Commands::Tasks { init } => handle_doc_command(project_root, "TASKS.md", init),
+        Commands::Review => Ok(handle_review(project_root)),
+        Commands::Test { run } => {
+            let (out, ok) = handle_test(project_root, run)?;
+            if !ok {
+                return Err(PxhError::Validation(out));
+            }
+            Ok(out)
+        }
     }
 }

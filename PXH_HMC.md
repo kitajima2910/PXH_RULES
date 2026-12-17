@@ -79,6 +79,7 @@
 - **Orchestrator (`/pxh-hmc`)**: Tự động nhận diện project context (`website`, `game`, `tools`, `app`, `android`), phân loại intent, kiểm tra capability thực tế và chọn Adaptive Workflow (`Quick`, `Standard`, `Full`, `Specialized`).
 - **Lazy Loading**: Chỉ nạp rule và skill liên quan trực tiếp đến `TARGET` và domain hiện tại.
 - **Multi-Agent Adapters**: Đồng bộ cấu hình chuẩn cho Claude Code, Codex, Gemini CLI, OpenCode, Cursor, Antigravity và Windsurf mà không ghi đè tùy biến riêng của người dùng.
+- **Engineering Workflow & Quality Gates**: Áp dụng luồng `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`; không tự ý sửa code khi intent là `Ask`/`Analyze`/`Plan`/`Review`; phân loại `Verified` / `Partially Verified` / `Not Verified`; và yêu cầu **Human Approval** trước khi merge, release, deploy production hoặc thao tác phá hủy.
 
 ---
 

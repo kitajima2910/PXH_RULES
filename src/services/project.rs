@@ -4,6 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::config::ResolvedConfig;
+use crate::services::engineering::{detect_test_runner, inspect_project_docs};
 use crate::services::tools::CapabilityStatus;
 
 #[derive(Debug, Clone)]
@@ -156,7 +157,7 @@ pub fn detect_project_context(project_root: &Path) -> ProjectContext {
 pub fn classify_intent_and_workflow(
     prompt: &str,
     project_type: &str,
-) -> (&'static str, &'static str) {
+) -> (&'static str, &'static str, bool) {
     let lower = prompt.trim().to_lowercase();
     let intent = if lower.is_empty() {
         "Analyze"
@@ -200,7 +201,22 @@ pub fn classify_intent_and_workflow(
         "Ask"
     };
 
-    let level = if project_type == "android" || project_type == "game" {
+    let is_specialized_domain = project_type == "android"
+        || project_type == "game"
+        || [
+            "ui/ux",
+            "stitch",
+            "playwright",
+            "backend",
+            "database",
+            "sql",
+            "security",
+            "auth",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
+
+    let level = if is_specialized_domain {
         "specialized"
     } else if intent == "Ask" {
         "quick"
@@ -210,7 +226,8 @@ pub fn classify_intent_and_workflow(
         "standard"
     };
 
-    (intent, level)
+    let read_only = matches!(intent, "Ask" | "Analyze" | "Plan" | "Review");
+    (intent, level, read_only)
 }
 
 pub fn render_dashboard(
@@ -220,7 +237,27 @@ pub fn render_dashboard(
     skills_count: usize,
     intent: &str,
     workflow_level: &str,
+    read_only: bool,
 ) -> String {
+    let docs = inspect_project_docs(&resolved.project_root);
+    let docs_summary: Vec<String> = docs
+        .iter()
+        .map(|d| format!("{}:{}", d.name, if d.exists { "yes" } else { "no" }))
+        .collect();
+    let test_runner = detect_test_runner(&resolved.project_root)
+        .map(|r| {
+            format!(
+                "{} ({})",
+                r.name,
+                if r.available {
+                    "ready"
+                } else {
+                    "missing binary"
+                }
+            )
+        })
+        .unwrap_or_else(|| "none detected".to_string());
+
     let mut lines = Vec::new();
     lines.push("==================================================".to_string());
     lines.push(format!(
@@ -272,7 +309,19 @@ pub fn render_dashboard(
             ctx.detected_agents.join(", ")
         }
     ));
-    lines.push(format!("Intent / Level : {intent} / {workflow_level}"));
+    lines.push(format!(
+        "Intent / Level : {} / {} ({})",
+        intent,
+        workflow_level,
+        if read_only {
+            "Read-Only"
+        } else {
+            "Write-Allowed"
+        }
+    ));
+    lines.push("Workflow       : Understand -> Specify -> Plan -> Test Strategy -> Implement -> Verify -> Review -> Report".to_string());
+    lines.push(format!("Project Docs   : {}", docs_summary.join(" | ")));
+    lines.push(format!("Test Runner    : {test_runner}"));
     lines.push(format!("Skills Found   : {skills_count}"));
     lines.push("--------------------------------------------------".to_string());
     lines.push("Capabilities (Probed Real-Time):".to_string());
@@ -291,6 +340,7 @@ pub fn render_dashboard(
         "  pxh install | init | sync | update | doctor | skills | tools | validate | hmc"
             .to_string(),
     );
+    lines.push("  pxh spec | roadmap | tasks | review | test".to_string());
     lines.push("==================================================".to_string());
     lines.join("\n")
 }

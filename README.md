@@ -10,7 +10,7 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 | `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules và JSON Schemas. |
 | `src/config/` | Configuration Resolver (`~/.pxh/` + `.pxh/`), versioning, migration an toàn. |
 | `src/services/` | Tool Capability Registry (probe thực tế + fallback), Skill Discovery, Agent Adapters, Project Detector. |
-| `src/commands/` | CLI handlers: `install`, `init`, `update`, `sync`, `doctor`, `skills`, `tools`, `validate`, `hmc`. |
+| `src/commands/` | CLI handlers: `install`, `init`, `update`, `sync`, `doctor`, `skills`, `tools`, `validate`, `hmc`, `spec`, `roadmap`, `tasks`, `review`, `test`. |
 | `.github/workflows/` | CI (`ci.yml`) & Multi-platform GitHub Releases (`release.yml`) kèm `SHA256SUMS.txt`. |
 
 ## Hỗ trợ AI Coding Agents

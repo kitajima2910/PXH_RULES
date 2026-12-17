@@ -73,20 +73,21 @@ pub fn upsert_marker_block(existing: &str, inner_content: &str) -> String {
 fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     let rules_summary = format!(
         "# PXH-HMC Universal AI Engineering System\n\n\
-        1. Đọc `PXH_HMC.md` (Single Source of Truth) và cấu hình `.pxh/config.json` nếu có.\n\
+        1. Đọc `PXH_HMC.md` (Single Source of Truth) và `.pxh/config.json` nếu có.\n\
         2. Ngôn ngữ làm việc: Tiếng Việt 100%.\n\
-        3. Chỉ đọc file và nạp skill/rule liên quan trực tiếp đến TARGET (Lazy Loading).\n\
-        4. Ưu tiên minimal patch, xác định nguyên nhân gốc trước khi sửa và verify thực tế.\n\
-        5. Project Type hiện tại: `{project_type}`."
+        3. Engineering Workflow: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.\n\
+        4. Không tự ý sửa code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.\n\
+        5. Luôn kiểm tra capability thực tế, phân loại kết quả (`Verified`/`Partially Verified`/`Not Verified`) và yêu cầu Human Approval trước khi merge/release/deploy.\n\
+        6. Project Type hiện tại: `{project_type}`."
     );
 
     let hmc_command_body = "\
         # /pxh-hmc — Universal Orchestrator\n\n\
         Khi người dùng gọi `/pxh-hmc`:\n\
-        1. Chạy `pxh hmc` (hoặc đọc `.pxh/config.json` + kiểm tra thực tế project/capabilities) để hiển thị Dashboard.\n\
-        2. Phân loại intent: Ask | Analyze | Plan | Build | Review | Debug.\n\
-        3. Chọn Adaptive Workflow (Quick | Standard | Full | Specialized) và chỉ nạp rules/skills cần thiết.\n\
-        4. Kiểm tra capability availability trước khi dùng tool; dùng fallback nếu thiếu Stitch hoặc Playwright.";
+        1. Chạy `pxh hmc` (hoặc kiểm tra thực tế project/capabilities/docs) để hiển thị Engineering Dashboard.\n\
+        2. Xác định Task Contract: TARGET, EXPECTED RESULT, SCOPE, ACCEPTANCE CRITERIA, VERIFICATION STRATEGY.\n\
+        3. Chọn Adaptive Workflow (`Quick` | `Standard` | `Full` | `Specialized`) và chỉ nạp rules/skills cần thiết.\n\
+        4. Kiểm tra Quality Gates & Human Approval trước khi merge, release, deploy hoặc thao tác phá hủy.";
 
     match target.format.as_deref() {
         Some("mdc") => format!(

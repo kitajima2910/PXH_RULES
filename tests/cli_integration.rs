@@ -3,11 +3,13 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pxh::commands::{
-    handle_doctor, handle_hmc, handle_init, handle_install, handle_skills, handle_sync,
-    handle_tools, handle_update, handle_validate, SkillsAction,
+    handle_doc_command, handle_doctor, handle_hmc, handle_init, handle_install, handle_review,
+    handle_skills, handle_sync, handle_test, handle_tools, handle_update, handle_validate,
+    SkillsAction,
 };
 use pxh::config::resolve_config;
 use pxh::services::adapters::load_adapters;
+use pxh::services::project::classify_intent_and_workflow;
 
 struct TempDir(PathBuf);
 
@@ -165,4 +167,55 @@ fn test_doctor_validate_tools_skills_hmc_and_adapters() {
 
     let hmc_out = handle_hmc(&proj_tmp.0, &global_tmp.0, "review code").unwrap();
     assert!(hmc_out.contains("PXH-HMC Universal AI Engineering System"));
+    assert!(hmc_out.contains("Read-Only"));
+    assert!(hmc_out.contains("Workflow       : Understand -> Specify -> Plan"));
+}
+
+#[test]
+fn test_engineering_docs_review_test_and_specialized_workflow() {
+    let proj_tmp = TempDir::new("pxh-rust-eng");
+
+    // 1. Inspect before init -> NOT PRESENT
+    let spec_before = handle_doc_command(&proj_tmp.0, "SPEC.md", false).unwrap();
+    assert!(spec_before.contains("NOT PRESENT"));
+
+    // 2. Init SPEC.md, ROADMAP.md, TASKS.md, then ensure user edits are never overwritten
+    let spec_init = handle_doc_command(&proj_tmp.0, "SPEC.md", true).unwrap();
+    assert!(spec_init.contains("Created SPEC.md"));
+    fs::write(proj_tmp.0.join("SPEC.md"), "# User Custom Spec\n").unwrap();
+    let spec_again = handle_doc_command(&proj_tmp.0, "SPEC.md", true).unwrap();
+    assert!(spec_again.contains("preserved, not overwritten"));
+    assert_eq!(
+        fs::read_to_string(proj_tmp.0.join("SPEC.md")).unwrap(),
+        "# User Custom Spec\n"
+    );
+
+    assert!(handle_doc_command(&proj_tmp.0, "ROADMAP.md", true)
+        .unwrap()
+        .contains("Created ROADMAP.md"));
+    assert!(handle_doc_command(&proj_tmp.0, "TASKS.md", true)
+        .unwrap()
+        .contains("Created TASKS.md"));
+
+    // 3. Review & Test commands (read-only)
+    let review_out = handle_review(&proj_tmp.0);
+    assert!(review_out.contains("PXH-HMC Independent Review Checklist"));
+    assert!(review_out.contains("Human Approval"));
+
+    let (test_out, test_ok) = handle_test(&proj_tmp.0, false).unwrap();
+    assert!(test_ok);
+    assert!(test_out.contains("Not Verified"));
+
+    // 4. Specialized workflow & read-only boundary
+    let (intent_ask, level_ask, ro_ask) =
+        classify_intent_and_workflow("giải thích hàm main", "app");
+    assert_eq!(intent_ask, "Ask");
+    assert_eq!(level_ask, "quick");
+    assert!(ro_ask);
+
+    let (intent_sec, level_sec, ro_sec) =
+        classify_intent_and_workflow("build backend auth security", "app");
+    assert_eq!(intent_sec, "Build");
+    assert_eq!(level_sec, "specialized");
+    assert!(!ro_sec);
 }

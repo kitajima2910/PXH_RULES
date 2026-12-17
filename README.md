@@ -1,53 +1,50 @@
 # PXH-HMC — Universal AI Engineering System
 
-Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Android** và nhiều **AI Coding Agents**, viết bằng **Rust** (standalone binary `pxh`, không cần cài Rust, Cargo hay Node.js), phát triển từ bộ quy tắc [PXH_HMC.md](PXH_HMC.md).
+Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Android** và nhiều **AI Coding Agents**, viết bằng **Rust** (standalone binary `pxh`, không cần cài Rust, Cargo hay Node.js), kết hợp kiến trúc PXH-HMC và Universal Engineering Workflow từ [PXH_HMC.md](PXH_HMC.md).
 
 ## Kiến trúc cốt lõi
 
 | Thành phần | Vai trò |
 | :--- | :--- |
 | [PXH_HMC.md](PXH_HMC.md) | Quy tắc trung tâm (Single Source of Truth) cho toàn bộ dự án. |
-| `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules và JSON Schemas. |
+| `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules, doc templates (`SPEC`, `ROADMAP`, `TASKS`, `DECISIONS`) và JSON Schemas. |
 | `src/config/` | Configuration Resolver (`~/.pxh/` + `.pxh/`), versioning, migration an toàn. |
-| `src/services/` | Tool Capability Registry (probe thực tế + fallback), Skill Discovery, Agent Adapters, Project Detector. |
+| `src/services/` | Tool Capability Registry (probe thực tế + fallback), Skill Discovery, Agent Adapters, Project Detector, Engineering Docs / Review / Test Runner. |
 | `src/commands/` | CLI handlers: `install`, `init`, `update`, `sync`, `doctor`, `skills`, `tools`, `validate`, `hmc`, `spec`, `roadmap`, `tasks`, `review`, `test`. |
-| `.github/workflows/` | CI (`ci.yml`) & Multi-platform GitHub Releases (`release.yml`) kèm `SHA256SUMS.txt`. |
+| `.github/workflows/` | CI (`ci.yml`) & GitHub Releases (`release.yml`) hiện cấu hình cho Windows (`x86_64-pc-windows-msvc`) kèm `SHA256SUMS.txt`. |
 
-## Hỗ trợ AI Coding Agents
+## Engineering Workflow & Quality Gates
 
-- **Claude Code** (`CLAUDE.md`, `.claude/commands/pxh-hmc.md`)
-- **OpenAI Codex CLI** (`AGENTS.md`)
-- **Gemini CLI** (`GEMINI.md`, `.gemini/commands/pxh-hmc.toml`)
-- **OpenCode** (`AGENTS.md`, `.opencode/commands/pxh-hmc.md`)
-- **Cursor** (`.cursor/rules/pxh-hmc.mdc`)
-- **Google Antigravity** (`GEMINI.md`, `AGENTS.md`, `.agents/rules/pxh-hmc.md`)
-- **Windsurf** (`.windsurf/rules/pxh-hmc.md`, `.windsurf/workflows/pxh-hmc.md`)
+- **Quy trình 8 bước**: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.
+- **Adaptive Workflow 4 cấp độ**: `Quick`, `Standard`, `Full`, `Specialized` (UI/UX, Game 3D, Android, Backend, Database, Security).
+- **Ranh giới Intent**: Không tự ý sửa source code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.
+- **Verification & Human Approval**: Phân loại kết quả `Verified` / `Partially Verified` / `Not Verified`; yêu cầu sự xác nhận của người dùng trước khi merge, release, deploy production hoặc thực hiện thao tác phá hủy.
+
+## Hỗ trợ AI Coding Agents (CLI & Desktop)
+
+- **Claude Code**: `CLAUDE.md`, `.claude/commands/pxh-hmc.md`, `.claude/skills/pxh-hmc/SKILL.md`
+- **OpenAI Codex**: `AGENTS.md`, `.agents/skills/pxh-hmc/SKILL.md`
+- **Gemini CLI**: `GEMINI.md`, `.gemini/commands/pxh-hmc.toml`
+- **OpenCode**: `AGENTS.md`, `.opencode/commands/pxh-hmc.md`, `.opencode/skills/pxh-hmc/SKILL.md`
+- **Cursor**: `.cursor/rules/pxh-hmc.mdc`, `.cursor/skills/pxh-hmc/SKILL.md`
+- **Google Antigravity**: `GEMINI.md`, `AGENTS.md`, `.agents/rules/pxh-hmc.md`, `.agents/skills/pxh-hmc/SKILL.md` (slash command `/pxh-hmc`)
+- **Windsurf**: `.windsurf/rules/pxh-hmc.md`, `.windsurf/workflows/pxh-hmc.md`
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải file phù hợp từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.0.1`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
-- **Windows (PowerShell)**:
+- **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-vX.Y.Z-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.0.1-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH:
   [Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\pxh", "User")
   pxh --version
   ```
-- **Linux (`x86_64` / `aarch64`)**:
-  ```bash
-  tar -xzf pxh-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz
-  sudo install -m 755 pxh /usr/local/bin/pxh
-  pxh --version
-  ```
-- **macOS (Intel / Apple Silicon)**:
-  ```bash
-  tar -xzf pxh-vX.Y.Z-aarch64-apple-darwin.tar.gz
-  sudo install -m 755 pxh /usr/local/bin/pxh
-  pxh --version
-  ```
+- **Linux / macOS**:
+  - Hiện tại workflow `v1.0.1` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
-## Sử dụng CLI
+## Sử dụng CLI & `/pxh-hmc`
 
 ```powershell
 # 1. Cài đặt Global PXH vào ~/.pxh/ (%USERPROFILE%\.pxh\)
@@ -56,10 +53,19 @@ pxh install
 # 2. Khởi tạo trong project của bạn (không sao chép toàn bộ Global vào .pxh/)
 pxh init --agents antigravity,claude-code,cursor
 
-# 3. Kiểm tra cài đặt, bảo mật và khả năng thực tế của máy
+# 3. Kiểm tra cài đặt, bảo mật, engineering status và khả năng thực tế của máy
 pxh doctor
 pxh hmc
+
+# 4. Quản lý tài liệu kỹ thuật, review và kiểm thử
+pxh spec
+pxh roadmap
+pxh tasks
+pxh review
+pxh test
 ```
+
+Sau khi `pxh init`, mở AI Agent trong project và gọi `/pxh-hmc <prompt>` (hoặc nhập prompt bình thường với Agent dùng rules/skills).
 
 ## Tài liệu chi tiết
 

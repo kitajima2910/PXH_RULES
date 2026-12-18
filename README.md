@@ -44,6 +44,12 @@ Tải bản phát hành mới nhất (`v1.0.3`) từ [GitHub Releases](https://g
 - **Linux / macOS**:
   - Hiện tại workflow `v1.0.3` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
+### Nâng cấp từ phiên bản cũ
+
+1. Tải binary `pxh` mới từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases) và ghi đè vào thư mục trong `PATH` (lệnh `pxh update` chỉ cập nhật dữ liệu từ binary đang chạy, chưa tự tải binary mới).
+2. Chạy `pxh update` để cập nhật `~/.pxh/` (giữ nguyên `config.json` và `overrides/`).
+3. Chạy `pxh sync` trong các project đã `init` để đồng bộ các agent adapters.
+
 ## Sử dụng CLI & `/pxh-hmc`
 
 ```powershell

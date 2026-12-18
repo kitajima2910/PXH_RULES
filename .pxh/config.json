@@ -1,0 +1,13 @@
+{
+  "agents": [
+    "antigravity",
+    "claude-code",
+    "cursor"
+  ],
+  "language": "vi",
+  "legacyDetected": true,
+  "projectName": "PXH_RULES",
+  "projectType": "auto",
+  "schemaVersion": "1.0.0",
+  "workflowLevel": "auto"
+}

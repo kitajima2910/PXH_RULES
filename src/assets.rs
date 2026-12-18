@@ -74,6 +74,10 @@ pub const WORKFLOWS: &[(&str, &str)] = &[
         include_str!("../workflows/engineering.md"),
     ),
     (
+        "workflows/game-3d.md",
+        include_str!("../workflows/game-3d.md"),
+    ),
+    (
         "workflows/review.md",
         include_str!("../workflows/review.md"),
     ),
@@ -112,5 +116,24 @@ pub const ADAPTER_MANIFESTS: &[(&str, &str)] = &[
     (
         "adapters/windsurf.json",
         include_str!("../adapters/windsurf.json"),
+    ),
+];
+
+pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
+    (
+        "threejs-game-artist",
+        include_str!("../core/skills/threejs-game-artist/SKILL.md"),
+    ),
+    (
+        "blender-pipeline",
+        include_str!("../core/skills/blender-pipeline/SKILL.md"),
+    ),
+    (
+        "threejs-visual-qa",
+        include_str!("../core/skills/threejs-visual-qa/SKILL.md"),
+    ),
+    (
+        "h5-performance",
+        include_str!("../core/skills/h5-performance/SKILL.md"),
     ),
 ];

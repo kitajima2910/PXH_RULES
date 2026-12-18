@@ -4,7 +4,7 @@ description: >-
   Universal AI Engineering Orchestrator & Dashboard (Understand -> Specify -> Plan -> Test Strategy -> Implement -> Verify -> Review -> Report).
 ---
 
-# /pxh-hmc — Universal Orchestrator
+# /pxh-hmc - Universal Orchestrator
 
 Khi người dùng gọi `/pxh-hmc`:
 1. Chạy `pxh hmc` (hoặc kiểm tra thực tế project/capabilities/docs) để hiển thị Engineering Dashboard.

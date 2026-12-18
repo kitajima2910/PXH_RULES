@@ -44,8 +44,9 @@
       "fallback": "gradle-static-check"
     },
     "game_3d": {
-      "description": "Game engine & 3D tooling (Godot, Unity, Three.js)",
+      "description": "Game engine & 3D tooling (Blender, Godot, Unity, Three.js)",
       "providers": [
+        { "id": "blender", "type": "cli", "command": "blender" },
         { "id": "godot", "type": "cli", "command": "godot" },
         { "id": "threejs", "type": "npm", "package": "three" }
       ],

@@ -14,6 +14,12 @@
 
 Các file dùng chung (như `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) được đồng bộ bằng block `<!-- PXH-HMC:START --> ... <!-- PXH-HMC:END -->` nên `pxh sync` không ghi đè nội dung riêng của người dùng.
 
+Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code`, `codex`, `opencode`, `cursor`, `antigravity`) tự động kế thừa 4 specialist skills dùng chung từ `core/skills/`:
+- `threejs-game-artist`
+- `blender-pipeline`
+- `threejs-visual-qa`
+- `h5-performance`
+
 ## 2. Thứ tự tìm kiếm Skill (Skill Discovery)
 
 1. `Project-local`: `.pxh/skills/`

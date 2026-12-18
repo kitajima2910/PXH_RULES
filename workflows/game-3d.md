@@ -1,0 +1,15 @@
+# 3D Game Art Engineering Workflow (PXH-HMC)
+
+## Shared Expertise
+- **Senior 3D Artist**: Anime 3D cinematic lookdev, silhouette, composition, color/lighting harmony.
+- **Technical Artist**: Geometry, UVs, normals, PBR/toon shaders, glTF/GLB pipeline, visual QA.
+- **Blender Python (`bpy`)**: Headless asset creation, cleanup, UV/material/texture upgrades.
+- **Three.js Game Developer**: Scene graph, `WebGLRenderer`, shadows, post-processing, H5/mobile optimization.
+
+## Enforced Loop
+`Analyze → Implement → Render → Inspect → Critique → Improve`
+
+1. **Analyze**: Đọc source code, GLB assets, geometry, UVs, materials, textures, lighting và rendering pipeline trước khi sửa.
+2. **Implement**: Giữ nguyên kiến trúc, gameplay và visual direction; nạp đúng specialist skill (`threejs-game-artist`, `blender-pipeline`, `threejs-visual-qa`, `h5-performance`).
+3. **Render & Inspect**: Render thực tế và kiểm tra hình ảnh + console/GPU metrics. Cấm kết luận đạt khi chưa render và quan sát kết quả.
+4. **Critique & Improve**: Đánh giá lại thẩm mỹ + FPS/draw calls và tinh chỉnh nếu cần.

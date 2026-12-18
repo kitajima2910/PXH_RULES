@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 
 use crate::assets::{
     ADAPTER_MANIFESTS, CORE_RULES, DOC_TEMPLATES, PXH_HMC_MD, SCHEMAS, SECURITY_POLICY_JSON,
-    SKILLS_REGISTRY_JSON, TOOLS_REGISTRY_JSON, WORKFLOWS,
+    SHARED_SPECIALIST_SKILLS, SKILLS_REGISTRY_JSON, TOOLS_REGISTRY_JSON, WORKFLOWS,
 };
 use crate::config::{get_global_dir, resolve_config, PXH_VERSION};
 use crate::error::{PxhError, Result};
@@ -24,7 +24,7 @@ use crate::services::tools::{load_tools_registry, probe_capabilities};
 #[command(
     name = "pxh",
     version = PXH_VERSION,
-    about = "PXH-HMC — Universal AI Engineering System CLI"
+    about = "PXH-HMC - Universal AI Engineering System CLI"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -143,6 +143,9 @@ fn install_or_update_global(global_dir: &Path, is_update: bool) -> Result<String
     }
     for (name, content) in DOC_TEMPLATES {
         write_embedded_file(global_dir, &format!("core/templates/docs/{name}"), content)?;
+    }
+    for (skill_id, content) in SHARED_SPECIALIST_SKILLS {
+        write_embedded_file(global_dir, &format!("skills/{skill_id}/SKILL.md"), content)?;
     }
 
     let config_path = global_dir.join("config.json");

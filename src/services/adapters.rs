@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::assets::ADAPTER_MANIFESTS;
+use crate::assets::{ADAPTER_MANIFESTS, SHARED_SPECIALIST_SKILLS};
 use crate::error::{PxhError, Result};
 
 const START_MARKER: &str = "<!-- PXH-HMC:START -->";
@@ -82,7 +82,7 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     );
 
     let hmc_command_body = "\
-        # /pxh-hmc — Universal Orchestrator\n\n\
+        # /pxh-hmc - Universal Orchestrator\n\n\
         Khi người dùng gọi `/pxh-hmc`:\n\
         1. Chạy `pxh hmc` (hoặc kiểm tra thực tế project/capabilities/docs) để hiển thị Engineering Dashboard.\n\
         2. Xác định Task Contract: TARGET, EXPECTED RESULT, SCOPE, ACCEPTANCE CRITERIA, VERIFICATION STRATEGY.\n\
@@ -118,6 +118,7 @@ pub fn sync_adapters(
     let adapters = load_adapters()?;
     let mut synced = Vec::new();
     let mut written_marker_files = HashSet::new();
+    let mut written_dedicated_files = HashSet::new();
 
     for agent_id in agent_ids {
         let adapter = adapters
@@ -144,10 +145,36 @@ pub fn sync_adapters(
                 let updated = upsert_marker_block(&existing, &content);
                 fs::write(&dest_path, updated)?;
             } else {
+                if !written_dedicated_files.insert(dest_path.clone()) {
+                    continue;
+                }
                 fs::write(&dest_path, content)?;
             }
 
             synced.push((agent_id.clone(), target.path.clone()));
+        }
+
+        // Lazy-sync shared specialist skills (e.g., 3D Game Art) to any agent that supports skills
+        if project_type == "game" && adapter.capabilities.skills {
+            if let Some(skill_target) = adapter.targets.iter().find(|t| t.kind == "skill") {
+                if let Some(skills_root) = Path::new(&skill_target.path)
+                    .parent()
+                    .and_then(|p| p.parent())
+                {
+                    for (skill_id, skill_content) in SHARED_SPECIALIST_SKILLS {
+                        let rel = skills_root.join(skill_id).join("SKILL.md");
+                        let dest_path = project_root.join(&rel);
+                        if !written_dedicated_files.insert(dest_path.clone()) {
+                            continue;
+                        }
+                        if let Some(parent) = dest_path.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+                        fs::write(&dest_path, skill_content)?;
+                        synced.push((agent_id.clone(), rel.to_string_lossy().into_owned()));
+                    }
+                }
+            }
         }
     }
 

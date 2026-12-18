@@ -21,6 +21,7 @@
 
 ## 4. Chi tiết Workflows
 - [workflows/engineering.md](../workflows/engineering.md)
+- [workflows/game-3d.md](../workflows/game-3d.md) (`Analyze → Implement → Render → Inspect → Critique → Improve`)
 - [workflows/review.md](../workflows/review.md)
 - [workflows/ui-ux.md](../workflows/ui-ux.md)
 - [workflows/testing-debug.md](../workflows/testing-debug.md)

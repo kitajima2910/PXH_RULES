@@ -17,6 +17,54 @@
       "compatibility": { "agents": ["all"] },
       "dependencies": [],
       "trusted": true
+    },
+    {
+      "id": "threejs-game-artist",
+      "name": "Three.js Game Artist",
+      "version": "1.0.0",
+      "description": "Senior 3D Artist & Three.js Game Developer cho anime 3D cinematic lookdev, PBR materials, lighting và shadows.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "blender-pipeline",
+      "name": "Blender Python Asset Pipeline",
+      "version": "1.0.0",
+      "description": "Technical Artist & Blender Python (bpy) cho tạo, kiểm tra và nâng cấp GLB/glTF, topology, UVs, materials và textures.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "threejs-visual-qa",
+      "name": "Three.js Visual QA",
+      "version": "1.0.0",
+      "description": "Kiểm chứng hình ảnh thực tế qua render, screenshot inspection, critique ánh sáng/vật liệu và WebGL console.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "h5-performance",
+      "name": "H5 & Mobile 3D Performance",
+      "version": "1.0.0",
+      "description": "Tối ưu draw calls, GPU memory, textures, shadows, post-processing và hiệu năng mobile cho Three.js/H5.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
     }
   ]
 }

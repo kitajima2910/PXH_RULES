@@ -247,3 +247,78 @@ fn test_engineering_docs_review_test_and_specialized_workflow() {
     assert_eq!(level_sec, "specialized");
     assert!(!ro_sec);
 }
+
+#[test]
+fn test_3d_game_art_shared_skills_across_all_adapters() {
+    let global_tmp = TempDir::new("pxh-rust-3d-global");
+    let game_proj = TempDir::new("pxh-rust-3d-game");
+    let tools_proj = TempDir::new("pxh-rust-3d-tools");
+
+    handle_install(&global_tmp.0).unwrap();
+
+    let specialist_ids = [
+        "threejs-game-artist",
+        "blender-pipeline",
+        "threejs-visual-qa",
+        "h5-performance",
+    ];
+
+    // 1. Installed globally and discoverable via pxh skills
+    let skills_out = handle_skills(&game_proj.0, &global_tmp.0, Some(SkillsAction::List)).unwrap();
+    for id in specialist_ids {
+        assert!(global_tmp
+            .0
+            .join("skills")
+            .join(id)
+            .join("SKILL.md")
+            .exists());
+        assert!(skills_out.contains(id), "Missing {id} in skills output");
+    }
+
+    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive all 4 skills
+    let all_agents: Vec<String> = [
+        "claude-code",
+        "codex",
+        "gemini-cli",
+        "opencode",
+        "cursor",
+        "antigravity",
+        "windsurf",
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect();
+
+    pxh::services::adapters::sync_adapters(&game_proj.0, &all_agents, "game").unwrap();
+
+    for skill_root in [
+        ".claude/skills",
+        ".agents/skills",
+        ".opencode/skills",
+        ".cursor/skills",
+    ] {
+        for id in specialist_ids {
+            assert!(
+                game_proj
+                    .0
+                    .join(skill_root)
+                    .join(id)
+                    .join("SKILL.md")
+                    .exists(),
+                "Expected {skill_root}/{id}/SKILL.md to exist for game project"
+            );
+        }
+    }
+
+    // Agents with skills: false must not receive fake skill folders
+    assert!(!game_proj.0.join(".gemini/skills").exists());
+    assert!(!game_proj.0.join(".windsurf/skills").exists());
+
+    // 3. Non-game project ("tools") must NOT eagerly load 3D game specialist skills
+    pxh::services::adapters::sync_adapters(&tools_proj.0, &["claude-code".to_string()], "tools")
+        .unwrap();
+    assert!(!tools_proj
+        .0
+        .join(".claude/skills/threejs-game-artist/SKILL.md")
+        .exists());
+}

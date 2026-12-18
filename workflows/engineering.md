@@ -19,5 +19,5 @@
 2. Implementation nằm đúng `SCOPE`, không rewrite ngoài yêu cầu.
 3. Tests và builds đạt yêu cầu; không bỏ qua test thất bại.
 4. Review findings mức `Critical` / `High` đã được xử lý hoặc giải trình rõ.
-5. Tài liệu (`PXH_HMC.md`, `SPEC.md`, `ROADMAP.md`, `TASKS.md`, `DECISIONS.md` nếu có) phản ánh source code thực tế.
-6. **Human Approval bắt buộc** trước khi merge, release, production deploy hoặc thực hiện thao tác phá hủy dữ liệu.
+5. Tài liệu (`README.md`, `PXH_HMC.md`, `SPEC.md`, `ROADMAP.md`, `TASKS.md`, `DECISIONS.md` nếu có) phản ánh source code thực tế; khi người dùng gọi `/pxh-hmc`, hoàn tất Doc Sync Checkpoint ([workflows/doc-sync.md](doc-sync.md)) trước khi commit/push/CI/CD.
+6. **Human Approval bắt buộc** trước khi merge, release, production deploy, commit/push hoặc thực hiện thao tác phá hủy dữ liệu.

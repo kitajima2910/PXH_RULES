@@ -20,6 +20,7 @@
 - `pxh hmc [prompt]`: Hiển thị Engineering Dashboard thực tế (Project Type, Workflow, Project Docs, Test Runner, Capabilities).
 
 ## 4. Chi tiết Workflows
+- [workflows/doc-sync.md](../workflows/doc-sync.md) (Doc Sync Checkpoint khi gọi `/pxh-hmc` trước commit/push/CI/CD)
 - [workflows/engineering.md](../workflows/engineering.md)
 - [workflows/game-3d.md](../workflows/game-3d.md) (`Analyze → Implement → Render → Inspect → Critique → Improve`)
 - [workflows/review.md](../workflows/review.md)

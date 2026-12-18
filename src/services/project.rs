@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::config::ResolvedConfig;
-use crate::services::engineering::{detect_test_runner, inspect_project_docs};
+use crate::services::engineering::{audit_project_docs, detect_test_runner, inspect_project_docs};
 use crate::services::tools::CapabilityStatus;
 
 #[derive(Debug, Clone)]
@@ -240,6 +240,7 @@ pub fn render_dashboard(
     read_only: bool,
 ) -> String {
     let docs = inspect_project_docs(&resolved.project_root);
+    let doc_audit = audit_project_docs(&resolved.project_root);
     let docs_summary: Vec<String> = docs
         .iter()
         .map(|d| format!("{}:{}", d.name, if d.exists { "yes" } else { "no" }))
@@ -321,6 +322,21 @@ pub fn render_dashboard(
     ));
     lines.push("Workflow       : Understand -> Specify -> Plan -> Test Strategy -> Implement -> Verify -> Review -> Report".to_string());
     lines.push(format!("Project Docs   : {}", docs_summary.join(" | ")));
+    lines.push(format!(
+        "Doc Sync Audit : {}",
+        if doc_audit.issues.is_empty() {
+            format!(
+                "OK ({} markdown file(s) scanned)",
+                doc_audit.scanned_files.len()
+            )
+        } else {
+            format!(
+                "{} issue(s) -> {}",
+                doc_audit.issues.len(),
+                doc_audit.issues.join("; ")
+            )
+        }
+    ));
     lines.push(format!("Test Runner    : {test_runner}"));
     lines.push(format!("Skills Found   : {skills_count}"));
     lines.push("--------------------------------------------------".to_string());

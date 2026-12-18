@@ -1,4 +1,4 @@
-# PXH-HMC — Universal AI Engineering System
+# PXH-HMC - Universal AI Engineering System
 
 Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Android** và nhiều **AI Coding Agents**, viết bằng **Rust** (standalone binary `pxh`, không cần cài Rust, Cargo hay Node.js), kết hợp kiến trúc PXH-HMC và Universal Engineering Workflow từ [PXH_HMC.md](PXH_HMC.md).
 
@@ -7,7 +7,7 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 | Thành phần | Vai trò |
 | :--- | :--- |
 | [PXH_HMC.md](PXH_HMC.md) | Quy tắc trung tâm (Single Source of Truth) cho toàn bộ dự án. |
-| `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules, doc templates (`SPEC`, `ROADMAP`, `TASKS`, `DECISIONS`) và JSON Schemas. |
+| `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules, shared 3D Game Art skills (`threejs-game-artist`, `blender-pipeline`, `threejs-visual-qa`, `h5-performance`), doc templates (`SPEC`, `ROADMAP`, `TASKS`, `DECISIONS`) và JSON Schemas. |
 | `src/config/` | Configuration Resolver (`~/.pxh/` + `.pxh/`), versioning, migration an toàn. |
 | `src/services/` | Tool Capability Registry (probe thực tế + fallback), Skill Discovery, Agent Adapters, Project Detector, Engineering Docs / Review / Test Runner. |
 | `src/commands/` | CLI handlers: `install`, `init`, `update`, `sync`, `doctor`, `skills`, `tools`, `validate`, `hmc`, `spec`, `roadmap`, `tasks`, `review`, `test`. |
@@ -18,7 +18,7 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 - **Quy trình 8 bước**: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.
 - **Adaptive Workflow 4 cấp độ**: `Quick`, `Standard`, `Full`, `Specialized` (UI/UX, Game 3D, Android, Backend, Database, Security).
 - **Ranh giới Intent**: Không tự ý sửa source code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.
-- **Verification & Human Approval**: Phân loại kết quả `Verified` / `Partially Verified` / `Not Verified`; yêu cầu sự xác nhận của người dùng trước khi merge, release, deploy production hoặc thực hiện thao tác phá hủy.
+- **Verification & Human Approval**: Phân loại kết quả `Verified` / `Partially Verified` / `Not Verified`; khi gọi `/pxh-hmc`, chạy Doc Sync Checkpoint ([workflows/doc-sync.md](workflows/doc-sync.md)) trước commit/push/CI/CD; yêu cầu xác nhận của người dùng trước khi commit, push, merge, release hoặc deploy.
 
 ## Hỗ trợ AI Coding Agents (CLI & Desktop)
 
@@ -32,17 +32,17 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.0.1`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.0.2`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.0.1-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.0.2-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH:
   [Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\pxh", "User")
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.0.1` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.0.2` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ## Sử dụng CLI & `/pxh-hmc`
 

@@ -70,6 +70,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
 pub const WORKFLOWS: &[(&str, &str)] = &[
     ("workflows/adaptive.json", ADAPTIVE_WORKFLOW_JSON),
     (
+        "workflows/doc-sync.md",
+        include_str!("../workflows/doc-sync.md"),
+    ),
+    (
         "workflows/engineering.md",
         include_str!("../workflows/engineering.md"),
     ),

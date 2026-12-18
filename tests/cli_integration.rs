@@ -322,3 +322,37 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         .join(".claude/skills/threejs-game-artist/SKILL.md")
         .exists());
 }
+
+#[test]
+fn test_doc_sync_audit_detects_broken_links_and_stale_versions() {
+    let proj_tmp = TempDir::new("pxh-rust-doc-audit");
+
+    fs::write(
+        proj_tmp.0.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.2\"\n",
+    )
+    .unwrap();
+    fs::write(
+        proj_tmp.0.join("README.md"),
+        "# Demo\nDownload pxh-v1.0.1-x86_64.zip\nSee [Guide](docs/missing.md)\n",
+    )
+    .unwrap();
+
+    let bad_audit = pxh::services::engineering::audit_project_docs(&proj_tmp.0);
+    assert_eq!(bad_audit.issues.len(), 2);
+
+    fs::create_dir_all(proj_tmp.0.join("docs")).unwrap();
+    fs::write(proj_tmp.0.join("docs/guide.md"), "# Guide\n").unwrap();
+    fs::write(
+        proj_tmp.0.join("README.md"),
+        "# Demo\nDownload pxh-v1.0.2-x86_64.zip\nSee [Guide](docs/guide.md)\n",
+    )
+    .unwrap();
+
+    let ok_audit = pxh::services::engineering::audit_project_docs(&proj_tmp.0);
+    assert!(
+        ok_audit.issues.is_empty(),
+        "Expected no doc audit issues, got: {:?}",
+        ok_audit.issues
+    );
+}

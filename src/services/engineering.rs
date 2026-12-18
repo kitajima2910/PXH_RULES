@@ -13,6 +13,12 @@ pub struct ProjectDocStatus {
 }
 
 #[derive(Debug, Clone)]
+pub struct DocSyncAudit {
+    pub scanned_files: Vec<String>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct TestRunnerInfo {
     pub name: String,
     pub command: String,
@@ -224,4 +230,104 @@ pub fn build_review_report(project_root: &Path, detected_agents: &[String]) -> S
         "==================================================".to_string(),
     ]
     .join("\n")
+}
+
+fn collect_markdown_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("md") {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                let rel = if prefix.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                out.push((rel, path));
+            }
+        }
+    }
+}
+
+fn extract_local_links(content: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    let mut rest = content;
+    while let Some(open_idx) = rest.find("](") {
+        let after = &rest[open_idx + 2..];
+        if let Some(close_idx) = after.find(')') {
+            let target = after[..close_idx].trim();
+            if !target.is_empty()
+                && !target.starts_with("http://")
+                && !target.starts_with("https://")
+                && !target.starts_with('#')
+                && !target.starts_with("mailto:")
+                && !target.starts_with("file://")
+                && !target.contains(' ')
+            {
+                let clean = target.split('#').next().unwrap_or(target).trim();
+                if !clean.is_empty() {
+                    links.push(clean.to_string());
+                }
+            }
+            rest = &after[close_idx + 1..];
+        } else {
+            break;
+        }
+    }
+    links
+}
+
+fn read_cargo_version(project_root: &Path) -> Option<String> {
+    let raw = fs::read_to_string(project_root.join("Cargo.toml")).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("version") {
+            let val = val.trim().strip_prefix('=')?.trim();
+            let ver = val.trim_matches('"').trim_matches('\'');
+            if !ver.is_empty() {
+                return Some(ver.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn audit_project_docs(project_root: &Path) -> DocSyncAudit {
+    let mut md_files = Vec::new();
+    collect_markdown_files(project_root, "", &mut md_files);
+    collect_markdown_files(&project_root.join("docs"), "docs", &mut md_files);
+    md_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let mut issues = Vec::new();
+    let scanned_files: Vec<String> = md_files.iter().map(|(rel, _)| rel.clone()).collect();
+
+    for (rel, path) in &md_files {
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
+        };
+        let parent = path.parent().unwrap_or(project_root);
+        for link in extract_local_links(&content) {
+            if !parent.join(&link).exists() {
+                issues.push(format!("{rel}: broken local link ({link})"));
+            }
+        }
+    }
+
+    if let Some(cargo_ver) = read_cargo_version(project_root) {
+        let readme_path = project_root.join("README.md");
+        if let Ok(readme) = fs::read_to_string(readme_path) {
+            if readme.contains("pxh-v") && !readme.contains(&format!("v{cargo_ver}")) {
+                issues.push(format!(
+                    "README.md: release reference does not match Cargo.toml v{cargo_ver}"
+                ));
+            }
+        }
+    }
+
+    DocSyncAudit {
+        scanned_files,
+        issues,
+    }
 }

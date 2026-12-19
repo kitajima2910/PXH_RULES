@@ -100,7 +100,7 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
         _ => {
             if target.kind == "skill" {
                 format!(
-                    "---\nname: pxh-hmc\ndescription: >-\n  Universal AI Engineering Orchestrator & Dashboard (Understand -> Specify -> Plan -> Test Strategy -> Implement -> Verify -> Review -> Report).\n---\n\n{hmc_command_body}\n\n## Project Context\n- Project Type: `{project_type}`\n"
+                    "---\nname: pxh-hmc\ndescription: >-\n  Universal AI Engineering Orchestrator & Dashboard (Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report).\n---\n\n{hmc_command_body}\n\n## Project Context\n- Project Type: `{project_type}`\n"
                 )
             } else if target.kind == "command" || target.kind == "workflow" {
                 format!("{hmc_command_body}\n")

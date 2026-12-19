@@ -1,7 +1,7 @@
 ---
 name: pxh-hmc
 description: >-
-  Universal AI Engineering Orchestrator & Dashboard (Understand -> Specify -> Plan -> Test Strategy -> Implement -> Verify -> Review -> Report).
+  Universal AI Engineering Orchestrator & Dashboard (Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report).
 ---
 
 # /pxh-hmc - Universal Orchestrator

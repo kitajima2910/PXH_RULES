@@ -111,6 +111,18 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     }
 }
 
+/// Ghi file chỉ khi nội dung thực sự thay đổi (bỏ qua khác biệt CRLF/LF),
+/// tránh làm bẩn mtime/index của git khi `pxh sync` chạy lại.
+fn write_if_changed(path: &Path, content: &str) -> Result<()> {
+    if let Ok(existing) = fs::read_to_string(path) {
+        if existing.replace("\r\n", "\n") == content.replace("\r\n", "\n") {
+            return Ok(());
+        }
+    }
+    fs::write(path, content)?;
+    Ok(())
+}
+
 pub fn sync_adapters(
     project_root: &Path,
     agent_ids: &[String],
@@ -144,12 +156,12 @@ pub fn sync_adapters(
                     String::new()
                 };
                 let updated = upsert_marker_block(&existing, &content);
-                fs::write(&dest_path, updated)?;
+                write_if_changed(&dest_path, &updated)?;
             } else {
                 if !written_dedicated_files.insert(dest_path.clone()) {
                     continue;
                 }
-                fs::write(&dest_path, content)?;
+                write_if_changed(&dest_path, &content)?;
             }
 
             synced.push((agent_id.clone(), target.path.clone()));
@@ -171,7 +183,7 @@ pub fn sync_adapters(
                         if let Some(parent) = dest_path.parent() {
                             fs::create_dir_all(parent)?;
                         }
-                        fs::write(&dest_path, skill_content)?;
+                        write_if_changed(&dest_path, skill_content)?;
                         synced.push((agent_id.clone(), rel.to_string_lossy().into_owned()));
                     }
                 }

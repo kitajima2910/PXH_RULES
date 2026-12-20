@@ -13,7 +13,7 @@ Khi task liên quan **front-end design** (giao diện, layout, landing page, das
 2. **Đã cài**: dùng skill để sinh Design System và khuyến nghị style/màu/typography theo project; sau đó vào bước Implementation và Visual QA như luồng chuẩn.
 3. **Chưa cài**: nêu lý do và đề xuất một cách cài, rồi **chờ người dùng duyệt**, không tự cài. Cách cài (theo README của skill):
    - Claude Code: `/plugin marketplace add nextlevelbuilder/ui-ux-pro-max-skill` rồi `/plugin install ui-ux-pro-max@ui-ux-pro-max-skill`.
-   - GitHub CLI: `gh skill install nextlevelbuilder/ui-ux-pro-max-skill .claude/skills/ui-ux-pro-max`.
+   - GitHub CLI: `gh skill install nextlevelbuilder/ui-ux-pro-max-skill ui-ux-pro-max --agent claude-code --scope project` (đổi `--agent` theo Agent đang dùng; `--scope user` để cài toàn cục).
    - npm CLI: `npm install -g ui-ux-pro-max-cli` rồi `uipro init --ai <agent>` trong project.
    - Yêu cầu Python 3.x để chạy script tra cứu của skill.
 4. **Không cài được hoặc người dùng từ chối**: áp dụng Fallback bên dưới; nêu rõ phần việc không có skill hỗ trợ.

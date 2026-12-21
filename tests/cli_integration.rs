@@ -614,3 +614,38 @@ fn test_npm_runner_is_executable_on_every_platform() {
     assert!(ok, "pxh test --run phải chạy được npm: {out}");
     assert!(out.contains("Verification Status: Verified"), "{out}");
 }
+
+#[test]
+fn test_vietnamese_add_prompt_plans_implement_and_unknown_prompt_warns() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+
+    let g = TempDir::new("pxh-vi-g");
+    let proj = TempDir::new("pxh-vi-p");
+    handle_install(&g.0).expect("install");
+    let plan = |p: &str| {
+        handle_engine(
+            &proj.0,
+            &g.0,
+            EngineAction::Plan {
+                prompt: vec![p.into()],
+                budget: 6000,
+            },
+        )
+        .unwrap()
+    };
+    // Regression v1.1.4: "thêm" bị xếp thành Ask/Read-Only và plan không có bước Implement.
+    let out = plan("thêm hàm truncate(str, n) vào src/strutil.js");
+    assert!(
+        out.contains("Build") && out.contains("Write-Allowed"),
+        "{out}"
+    );
+    assert!(out.contains("Implement"), "{out}");
+    assert!(!out.contains("CẢNH BÁO"));
+
+    let out = plan("hello xyz");
+    assert!(
+        out.contains("CẢNH BÁO") && out.contains("Read-Only"),
+        "{out}"
+    );
+    assert!(!out.contains("Implement"));
+}

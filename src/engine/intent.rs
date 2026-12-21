@@ -12,7 +12,30 @@ pub struct Classification {
     pub domains: Vec<&'static str>,
     /// 0..=10: dùng cho quyết định decomposition và escalation.
     pub complexity: u8,
+    /// false khi prompt không chứa từ khóa intent nào: `Ask` chỉ là mặc định an toàn (read-only),
+    /// không phải kết luận của bộ phân loại.
+    pub recognized: bool,
 }
+
+/// Cảnh báo hiển thị khi `recognized == false`.
+pub const UNRECOGNIZED_WARNING: &str = "Không nhận diện được intent từ prompt; mặc định Ask/Read-Only (sẽ KHÔNG có bước ghi). Nếu cần sửa code, viết lại prompt với động từ rõ ràng: tạo/thêm/sửa/xóa/cập nhật hoặc fix/add/implement/remove.";
+
+/// Câu hỏi/giải thích: thắng khi điểm >= điểm của các intent khác (an toàn: read-only).
+const ASK_PHRASES: &[&str] = &[
+    "giải thích",
+    "là gì",
+    "tại sao",
+    "vì sao",
+    "như thế nào",
+    "có nghĩa",
+    "explain",
+    "what is",
+    "what are",
+    "what does",
+    "why",
+    "how does",
+    "how do",
+];
 
 const INTENTS: &[(&str, &[&str])] = &[
     (
@@ -29,11 +52,29 @@ const INTENTS: &[(&str, &[&str])] = &[
             "fail",
             "exception",
             "regression",
+            "hỏng",
+            "sai",
+            "không chạy",
+            "không hoạt động",
+            "broken",
+            "wrong",
+            "fails",
+            "failing",
+            "loi",
+            "sua",
         ],
     ),
     (
         "Review",
-        &["review", "audit", "kiểm tra", "đánh giá", "check"],
+        &[
+            "review",
+            "audit",
+            "kiểm tra",
+            "đánh giá",
+            "check",
+            "xem lại",
+            "rà soát",
+        ],
     ),
     (
         "Plan",
@@ -61,11 +102,50 @@ const INTENTS: &[(&str, &[&str])] = &[
             "refactor",
             "evolve",
             "introduce",
+            "thêm",
+            "bổ sung",
+            "cài đặt",
+            "triển khai",
+            "cập nhật",
+            "hỗ trợ",
+            "tích hợp",
+            "cải thiện",
+            "tối ưu",
+            "chuyển",
+            "đổi",
+            "thay",
+            "xóa",
+            "loại bỏ",
+            "update",
+            "remove",
+            "delete",
+            "rename",
+            "migrate",
+            "optimize",
+            "improve",
+            "integrate",
+            "modify",
+            "replace",
+            "support",
+            "tao",
+            "bo sung",
+            "cai dat",
+            "trien khai",
+            "cap nhat",
+            "xoa",
         ],
     ),
     (
         "Analyze",
-        &["analyze", "analyse", "phân tích", "inspect", "khảo sát"],
+        &[
+            "analyze",
+            "analyse",
+            "phân tích",
+            "inspect",
+            "khảo sát",
+            "tìm hiểu",
+            "so sánh",
+        ],
     ),
 ];
 
@@ -103,16 +183,18 @@ fn tokenize(lower: &str) -> Vec<String> {
         .collect()
 }
 
-/// Từ khóa ASCII khớp theo token (hoặc tiền tố khi dài ≥5, vd. "implementing");
-/// cụm từ / ký tự không-ASCII khớp theo substring. Tránh "add" khớp "address".
+/// Từ đơn (toàn chữ/số, kể cả tiếng Việt có dấu) khớp theo token, hoặc theo tiền tố khi là ASCII dài
+/// ≥5 (vd. "implementing"). Cụm từ/ký tự đặc biệt khớp theo substring. Tránh "add" khớp "address"
+/// và "thêm" khớp bên trong từ khác.
 fn hits(lower: &str, tokens: &[String], kw: &str) -> bool {
-    let plain = kw.chars().all(|c| c.is_ascii_alphanumeric());
+    let plain = kw.chars().all(|c| c.is_alphanumeric());
     if !plain {
         return lower.contains(kw);
     }
+    let prefix_ok = kw.is_ascii() && kw.len() >= 5;
     tokens
         .iter()
-        .any(|t| t == kw || (kw.len() >= 5 && t.starts_with(kw)))
+        .any(|t| t == kw || (prefix_ok && t.starts_with(kw)))
 }
 
 fn score_table(
@@ -164,14 +246,21 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         .max()
         .unwrap_or(0);
 
-    let (intent, confidence) = if lower.is_empty() {
-        ("Analyze", 0.5)
+    let ask_score = ASK_PHRASES
+        .iter()
+        .filter(|k| hits(&lower, &tokens, k))
+        .count();
+    let (intent, confidence, recognized) = if lower.is_empty() {
+        ("Analyze", 0.5, true)
+    } else if ask_score > 0 && ask_score >= best.1 {
+        ("Ask", (0.5 + 0.1 * ask_score as f32).min(0.9), true)
     } else if best.1 == 0 {
-        ("Ask", 0.6)
+        ("Ask", 0.3, false)
     } else {
         (
             best.0,
             (0.5 + 0.5 * (best.1 - second) as f32 / best.1 as f32).min(1.0),
+            true,
         )
     };
 
@@ -201,6 +290,7 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         confidence,
         domains,
         complexity,
+        recognized,
     }
 }
 
@@ -243,5 +333,71 @@ mod tests {
         )
         .complexity;
         assert!(big > small);
+    }
+
+    fn check(prompt: &str, intent: &str, read_only: bool) {
+        let c = classify(prompt, "tools");
+        assert_eq!(c.intent, intent, "prompt: {prompt}");
+        assert_eq!(c.read_only, read_only, "prompt: {prompt}");
+        assert!(c.recognized, "prompt: {prompt}");
+    }
+
+    #[test]
+    fn vietnamese_build_verbs_are_recognized() {
+        for p in [
+            "thêm hàm truncate(str, n) vào src/strutil.js",
+            "bổ sung validate cho form đăng ký",
+            "cài đặt thư viện dayjs",
+            "triển khai cache cho API",
+            "cập nhật README",
+            "hỗ trợ tiếng Việt có dấu",
+            "tích hợp thanh toán",
+            "tối ưu truy vấn",
+            "xóa hàm cũ",
+            "loại bỏ dependency không dùng",
+            "chuyển sang TypeScript",
+            "cap nhat tai lieu",
+        ] {
+            check(p, "Build", false);
+        }
+    }
+
+    #[test]
+    fn vietnamese_debug_and_review_verbs() {
+        check("hàm add trả sai kết quả", "Debug", false);
+        check("trang đăng nhập bị hỏng", "Debug", false);
+        check("app không chạy trên Android", "Debug", false);
+        check("xem lại đoạn code này", "Review", true);
+        check("rà soát bảo mật module auth", "Review", true);
+        check("tìm hiểu cách module cache hoạt động", "Analyze", true);
+    }
+
+    #[test]
+    fn questions_win_over_verbs_so_read_only_stays_safe() {
+        check("giải thích thêm về hàm main", "Ask", true);
+        check("tại sao hàm này bị lỗi", "Ask", true);
+        check("explain how to add a route", "Ask", true);
+        check("what is the update flow", "Ask", true);
+        // Có nhiều động từ ghi hơn câu hỏi thì vẫn là task ghi.
+        check("sửa lỗi crash và giải thích nguyên nhân", "Debug", false);
+    }
+
+    #[test]
+    fn single_words_match_whole_tokens_only() {
+        // "thêm" không được khớp bên trong từ khác; "add" không khớp "address".
+        assert!(!classify("địa chỉ address", "tools").recognized);
+        // "them" không dấu trùng đại từ tiếng Anh nên cố ý không là từ khóa: ra cảnh báo thay vì đoán sai.
+        assert!(!classify("them ham moi", "tools").recognized);
+        assert!(classify("give them time", "tools").read_only);
+    }
+
+    #[test]
+    fn unrecognized_prompt_defaults_to_read_only_with_warning_flag() {
+        let c = classify("hello xyz", "tools");
+        assert_eq!(c.intent, "Ask");
+        assert!(c.read_only && !c.recognized);
+        assert!(c.confidence < 0.5);
+        // Prompt rỗng không phải là "không nhận diện được".
+        assert!(classify("", "tools").recognized);
     }
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 use clap::Subcommand;
 
 use crate::engine::context::{compile, render as render_context, DEFAULT_TOKEN_BUDGET};
-use crate::engine::intent::classify;
+use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
 use crate::engine::state::{
@@ -344,9 +344,17 @@ pub fn handle_engine(
                 run.tasks.len(),
                 class.confidence
             ));
+            if !class.recognized {
+                run.event("cảnh báo: intent không nhận diện được, mặc định Ask/Read-Only");
+            }
             let path = save(project_root, &mut run)?;
+            let warning = if class.recognized {
+                String::new()
+            } else {
+                format!("CẢNH BÁO: {UNRECOGNIZED_WARNING}\n\n")
+            };
             Ok(format!(
-                "{}\n\n{}\n\nCheckpoint: {}\nTiếp theo: `pxh engine resume` | gắn check: `pxh engine add-check <task> ...` | `pxh engine verify <task>`",
+                "{warning}{}\n\n{}\n\nCheckpoint: {}\nTiếp theo: `pxh engine resume` | gắn check: `pxh engine add-check <task> ...` | `pxh engine verify <task>`",
                 render_context(&ctx),
                 render_status(&run),
                 path.display()

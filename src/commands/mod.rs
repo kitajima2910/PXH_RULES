@@ -499,11 +499,12 @@ pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Resul
         .map(|c| c.id.as_str())
         .collect();
     Ok(format!(
-        "{dashboard}\nEngine         : confidence {:.2} | complexity {}/10 | tier gợi ý {} | domains {}\nUnverified Cap : {}\nEngine Commands: pxh engine context | plan | status | resume | add-check | verify | complete | escalate",
+        "{dashboard}\nEngine         : confidence {:.2} | complexity {}/10 | tier gợi ý {} | domains {}{}\nUnverified Cap : {}\nEngine Commands: pxh engine context | plan | status | resume | add-check | rm-check | verify | complete | ack | escalate | report",
         class.confidence,
         class.complexity,
         crate::engine::recovery::tier_for_complexity(class.complexity),
         if class.domains.is_empty() { "-".to_string() } else { class.domains.join(",") },
+        if class.recognized { String::new() } else { format!("\nCẢNH BÁO        : {}", crate::engine::intent::UNRECOGNIZED_WARNING) },
         if unverified.is_empty() { "none".to_string() } else { format!("{} (chỉ khai báo, chưa chứng minh chạy được)", unverified.join(", ")) },
     ))
 }

@@ -32,17 +32,17 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.1.0`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.1.1`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.1.0-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.1.1-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH:
   [Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\pxh", "User")
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.1.0` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.1.1` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ### Nâng cấp từ phiên bản cũ
 
@@ -75,6 +75,7 @@ pxh engine plan "mô tả task"      # classify + compile context + phân rã ta
 pxh engine resume                 # task sẵn sàng tiếp theo (kể cả sau khi mất phiên)
 pxh engine add-check <task> exists <path>   # gắn check deterministic
 pxh engine verify <task>          # chạy check, ghi evidence, retry/escalate theo policy
+pxh engine report --all           # số liệu đo được để so sánh model
 ```
 
 Sau khi `pxh init`, mở AI Agent trong project và gọi `/pxh-hmc <prompt>` (hoặc nhập prompt bình thường với Agent dùng rules/skills).

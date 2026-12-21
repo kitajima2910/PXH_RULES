@@ -493,3 +493,57 @@ fn test_capability_evidence_distinguishes_declared_from_executed() {
         }
     }
 }
+
+#[test]
+fn test_engine_report_and_escalation_instruction() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+
+    let g = TempDir::new("pxh-rep-g");
+    let proj = TempDir::new("pxh-rep-p");
+    handle_install(&g.0).expect("install");
+    let run = |a: EngineAction| handle_engine(&proj.0, &g.0, a);
+    run(EngineAction::Plan {
+        prompt: vec!["implement parser".into()],
+        budget: 6000,
+    })
+    .unwrap();
+    run(EngineAction::AddCheck {
+        task: "t1-understand".into(),
+        spec: vec!["exists".into(), "nope.txt".into()],
+        run: None,
+    })
+    .unwrap();
+    let first = run(EngineAction::Verify {
+        task: "t1-understand".into(),
+        run: None,
+    })
+    .unwrap();
+    assert!(first.contains("FAIL"));
+    // Lỗi lặp lại giống hệt -> escalate, và hướng dẫn phải bảo DỪNG + đổi model.
+    let second = run(EngineAction::Verify {
+        task: "t1-understand".into(),
+        run: None,
+    })
+    .unwrap();
+    assert!(second.contains("ESCALATE") && second.contains("DỪNG"));
+    let resume = run(EngineAction::Resume { run: None }).unwrap();
+    assert!(resume.contains("DỪNG"));
+
+    let report = run(EngineAction::Report {
+        run: None,
+        all: true,
+        json: true,
+    })
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(v[0]["escalations"], 1);
+    assert_eq!(v[0]["tasks_verified"], 0);
+    assert_eq!(v[0]["completed"], false);
+    assert!(run(EngineAction::Report {
+        run: None,
+        all: false,
+        json: false
+    })
+    .unwrap()
+    .contains("PXH Engine Report"));
+}

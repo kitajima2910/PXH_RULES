@@ -383,6 +383,32 @@ pub fn load(project_root: &Path, id: Option<&str>) -> Result<Run> {
     Ok(run)
 }
 
+/// Tải mọi run hợp lệ (bỏ qua file hỏng) theo thứ tự thời gian.
+pub fn load_all(project_root: &Path) -> Result<Vec<Run>> {
+    let dir = runs_dir(project_root);
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .map_err(|_| {
+            PxhError::Validation("chưa có run nào (chạy `pxh engine plan <prompt>`)".into())
+        })?
+        .flatten()
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|n| n.strip_suffix(".json"))
+                .map(String::from)
+        })
+        .collect();
+    names.sort();
+    let runs: Vec<Run> = names
+        .iter()
+        .filter_map(|n| load(project_root, Some(n)).ok())
+        .collect();
+    if runs.is_empty() {
+        return Err(PxhError::Validation("không có run hợp lệ nào".into()));
+    }
+    Ok(runs)
+}
+
 pub fn render_status(run: &Run) -> String {
     let m = run.metrics();
     let mut l = vec![

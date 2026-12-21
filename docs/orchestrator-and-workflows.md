@@ -39,6 +39,10 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 - `pxh engine verify <task>`: chạy check, ghi evidence, áp dụng recovery policy.
 - `pxh engine complete <task> --note "..."`: chỉ cho task không có check; kết quả là *attested*, không bao giờ *verified*.
 - `pxh engine escalate <task> --reason "..."`: nâng tier thủ công.
+- `pxh engine report [--run ID | --all] [--json]`: số liệu đo được mỗi run (verdict, verified/total, first-pass, retries, escalations, tier cao nhất, context token/giảm). Dùng cùng một bộ task cho nhiều model rồi so `--json` để có số liệu thật; engine không tự benchmark.
+
+### Vòng lặp cho model nhỏ
+`resume` in chỉ dẫn dạng mệnh lệnh cho từng task (làm gì, gắn check nào, khi fail sửa đúng lỗi nào). Khi policy ra `Escalate` hoặc `AskHuman`, chỉ dẫn là **DỪNG**: đổi sang model tier cao hơn (engine không tự đổi model) hoặc hỏi người dùng. Skill `/pxh-hmc` ghi quy trình bắt buộc này cho intent Build/Debug.
 
 ### Nguyên tắc trung thực của verdict
 - `Verified`: mọi task đã xong và không task nào chỉ là attested; `Partially Verified`: có evidence nhưng còn task chưa xong/attested; `Not Verified`: chưa có evidence nào.

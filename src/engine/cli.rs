@@ -6,7 +6,8 @@ use clap::Subcommand;
 
 use crate::engine::context::{compile, render as render_context, DEFAULT_TOKEN_BUDGET};
 use crate::engine::intent::classify;
-use crate::engine::plan::{decompose, validate_dag};
+use crate::engine::plan::{decompose, validate_dag, Status, Task};
+use crate::engine::recovery::Action;
 use crate::engine::state::{
     load, new_run_id, render_status, save, ContextSummary, Run, STATE_VERSION,
 };
@@ -67,6 +68,16 @@ pub enum EngineAction {
         note: String,
         #[arg(long)]
         run: Option<String>,
+    },
+    /// Báo cáo số liệu đo được của một run hoặc tổng hợp mọi run (`--all`)
+    Report {
+        #[arg(long)]
+        run: Option<String>,
+        /// Tổng hợp mọi run trong .pxh/runs
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Nâng tier model của task thủ công (kèm lý do)
     Escalate {
@@ -134,6 +145,136 @@ fn capability_notes(
         }
     }
     notes
+}
+
+/// Chỉ dẫn dạng mệnh lệnh cho đúng một task, để model nhỏ chỉ cần làm theo.
+pub fn instruction_for(t: &Task) -> Vec<String> {
+    let id = &t.id;
+    let mut l = Vec::new();
+    match &t.next_action {
+        Some(Action::AskHuman { reason }) => {
+            l.push(format!("DỪNG. Hỏi người dùng, không tự thử tiếp: {reason}"));
+            return l;
+        }
+        Some(Action::Escalate { to, reason }) => {
+            l.push(format!(
+                "DỪNG model hiện tại. Task này vượt khả năng ở tier trước ({reason}). Chuyển sang model tier `{to}` (mạnh hơn) rồi chạy `pxh engine resume`."
+            ));
+            return l;
+        }
+        Some(Action::Retry { focus }) => {
+            l.push(format!(
+                "Lần verify trước FAIL. Chỉ sửa đúng lỗi này rồi chạy lại `pxh engine verify {id}`:"
+            ));
+            l.push(format!("    {}", focus.replace('\n', "\n    ")));
+            return l;
+        }
+        None => {}
+    }
+    if t.executor == "deterministic" && !t.checks.is_empty() {
+        l.push(format!(
+            "Không cần suy luận. Chạy: `pxh engine verify {id}`"
+        ));
+        return l;
+    }
+    l.push(format!(
+        "1. Làm: {} - đáp ứng đủ các AC ở trên, không vượt SCOPE.",
+        t.title
+    ));
+    if t.checks.is_empty() {
+        let hint = if t.title.contains("Implement") || t.title == "Minimal Patch" {
+            format!("`pxh engine add-check {id} tests` (hoặc `cmd <program> <args>`, `exists <path>`, `contains <path> <text>`)")
+        } else {
+            format!("`pxh engine add-check {id} exists|contains|cmd ...` nếu kiểm tra tự động được")
+        };
+        l.push(format!(
+            "2. Gắn check: {hint}. Rồi `pxh engine verify {id}`."
+        ));
+        l.push(format!(
+            "3. Nếu không thể tự động hóa: `pxh engine complete {id} --note \"<kết quả cụ thể>\"` (chỉ tính là attested)."
+        ));
+    } else {
+        l.push(format!("2. Chạy: `pxh engine verify {id}`"));
+    }
+    l
+}
+
+/// Số liệu của một run (đo được, không ước đoán).
+fn run_report(r: &Run) -> serde_json::Value {
+    let m = r.metrics();
+    let first_pass = r
+        .tasks
+        .iter()
+        .filter(|t| t.verified && t.attempts == 1)
+        .count();
+    let highest = r
+        .tasks
+        .iter()
+        .map(|t| t.tier.as_str())
+        .max_by_key(|t| crate::engine::recovery::tier_index(t))
+        .unwrap_or("economy");
+    serde_json::json!({
+        "run": r.id,
+        "intent": r.intent,
+        "level": r.level,
+        "complexity": r.complexity,
+        "verdict": m.verdict,
+        "tasks_total": m.tasks_total,
+        "tasks_done": m.tasks_done,
+        "tasks_verified": m.tasks_verified,
+        "tasks_attested": m.tasks_attested,
+        "verification_coverage": m.verification_coverage,
+        "first_pass_verified": first_pass,
+        "retries": m.retries,
+        "escalations": m.escalations,
+        "highest_tier": highest,
+        "deterministic_tasks": m.deterministic_tasks,
+        "context_tokens": m.est_context_tokens,
+        "context_reduction": m.context_reduction,
+        "completed": m.tasks_done == m.tasks_total && m.tasks_total > 0,
+    })
+}
+
+fn render_report(rows: &[serde_json::Value]) -> String {
+    let n = rows.len() as f64;
+    let sum = |k: &str| {
+        rows.iter()
+            .map(|r| r[k].as_f64().unwrap_or(0.0))
+            .sum::<f64>()
+    };
+    let completed = rows
+        .iter()
+        .filter(|r| r["completed"].as_bool() == Some(true))
+        .count();
+    let mut l = vec![format!("PXH Engine Report ({} run)", rows.len())];
+    for r in rows {
+        l.push(format!(
+            "- {} | {} | {} | verified {}/{} | first-pass {} | retries {} | escalations {} | tier cao nhất {} | context ~{} tok (-{:.0}%)",
+            r["run"].as_str().unwrap_or("?"),
+            r["intent"].as_str().unwrap_or("?"),
+            r["verdict"].as_str().unwrap_or("?"),
+            r["tasks_verified"],
+            r["tasks_total"],
+            r["first_pass_verified"],
+            r["retries"],
+            r["escalations"],
+            r["highest_tier"].as_str().unwrap_or("?"),
+            r["context_tokens"],
+            r["context_reduction"].as_f64().unwrap_or(0.0) * 100.0
+        ));
+    }
+    if n > 0.0 {
+        l.push(format!(
+            "Tổng: hoàn tất {completed}/{} run | coverage TB {:.0}% | retries {} | escalations {} | context giảm TB {:.0}%",
+            rows.len(),
+            sum("verification_coverage") / n * 100.0,
+            sum("retries") as u32,
+            sum("escalations") as u32,
+            sum("context_reduction") / n * 100.0
+        ));
+    }
+    l.push("Lưu ý: số liệu đo trên các run thực tế của máy này; để so sánh model hãy chạy cùng bộ task và dùng `--json`.".into());
+    l.join("\n")
 }
 
 pub fn handle_engine(
@@ -218,27 +359,26 @@ pub fn handle_engine(
                 ));
             }
             let mut l = vec![format!(
-                "Resume run {} - {} task sẵn sàng:",
+                "Resume run {} - {} task sẵn sàng. Làm LẦN LƯỢT từng task, không nhảy bước:",
                 r.id,
                 ready.len()
             )];
             for t in ready {
                 l.push(format!(
-                    "- {} ({}, tier {}, {} lần thử)",
+                    "\n>> {} ({}, tier {}, đã thử {} lần)",
                     t.id, t.title, t.tier, t.attempts
                 ));
                 for a in &t.acceptance {
-                    l.push(format!("    AC: {a}"));
+                    l.push(format!("   AC: {a}"));
                 }
-                if let Some(a) = &t.next_action {
-                    l.push(format!("    Recovery: {a:?}"));
+                for line in instruction_for(t) {
+                    l.push(format!("   {line}"));
                 }
             }
-            l.push(
-                "Context cần nạp: `pxh engine context --json <prompt>` (đã tóm tắt trong run)."
-                    .into(),
-            );
-            l.push(format!("Context items: {}", r.context.items.join(", ")));
+            l.push(format!(
+                "\nContext cần nạp (đã chọn sẵn, đừng đọc thêm toàn repo): {}",
+                r.context.items.join(", ")
+            ));
             Ok(l.join("\n"))
         }
         EngineAction::AddCheck { task, spec, run } => {
@@ -255,8 +395,14 @@ pub fn handle_engine(
             save(project_root, &mut r)?;
             let msg = out?;
             let m = r.metrics();
+            let next = r
+                .tasks
+                .iter()
+                .find(|t| t.id == task && t.status == Status::Failed)
+                .map(|t| format!("\n{}", instruction_for(t).join("\n")))
+                .unwrap_or_default();
             Ok(format!(
-                "{msg}\nVerdict hiện tại: {} (coverage {:.0}%)",
+                "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%)",
                 m.verdict,
                 m.verification_coverage * 100.0
             ))
@@ -266,6 +412,19 @@ pub fn handle_engine(
             let msg = r.complete_task(&task, &note)?;
             save(project_root, &mut r)?;
             Ok(msg)
+        }
+        EngineAction::Report { run, all, json } => {
+            let runs: Vec<Run> = if all {
+                crate::engine::state::load_all(project_root)?
+            } else {
+                vec![load(project_root, run.as_deref())?]
+            };
+            let rows: Vec<_> = runs.iter().map(run_report).collect();
+            if json {
+                Ok(serde_json::to_string_pretty(&rows)?)
+            } else {
+                Ok(render_report(&rows))
+            }
         }
         EngineAction::Escalate { task, reason, run } => {
             let mut r = load(project_root, run.as_deref())?;
@@ -279,6 +438,40 @@ pub fn handle_engine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blank_task() -> Task {
+        crate::engine::plan::decompose(
+            &classify("implement feature", "tools"),
+            Path::new("."),
+            false,
+        )
+        .remove(0)
+    }
+
+    #[test]
+    fn instruction_stops_on_escalate_and_ask_human() {
+        let mut t = blank_task();
+        t.next_action = Some(Action::Escalate {
+            to: "standard".into(),
+            reason: "lặp lỗi".into(),
+        });
+        let i = instruction_for(&t).join("\n");
+        assert!(i.contains("DỪNG") && i.contains("standard"));
+        t.next_action = Some(Action::AskHuman {
+            reason: "thiếu tool".into(),
+        });
+        assert!(instruction_for(&t).join("\n").contains("Hỏi người dùng"));
+        t.next_action = Some(Action::Retry {
+            focus: "error: x".into(),
+        });
+        assert!(instruction_for(&t).join("\n").contains("error: x"));
+    }
+
+    #[test]
+    fn instruction_for_fresh_ai_task_lists_steps() {
+        let i = instruction_for(&blank_task()).join("\n");
+        assert!(i.contains("add-check") && i.contains("complete"));
+    }
 
     #[test]
     fn parse_check_variants() {

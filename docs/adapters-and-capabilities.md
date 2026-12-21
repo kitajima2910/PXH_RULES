@@ -20,6 +20,14 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `threejs-visual-qa`
 - `h5-performance`
 
+## Capability Evidence
+`pxh tools` / `pxh hmc` không tin riêng registry: mỗi capability kèm mức bằng chứng của provider đang active.
+- `executed`: CLI có trên PATH và `--version` chạy thành công (timeout 5s).
+- `resolved`: có trên PATH nhưng `--version` thất bại.
+- `installed`: package có trong `node_modules`.
+- `declared`: chỉ được khai báo (`package.json`, hoặc tên MCP xuất hiện trong file cấu hình MCP) — **chưa chứng minh dùng được**. Vẫn `AVAILABLE` để tương thích ngược nhưng `pxh hmc` liệt kê ở `Unverified Cap` và `pxh engine plan` ghi chú không tính là verified.
+Khi nhiều provider cùng khả dụng, provider có bằng chứng mạnh hơn được chọn.
+
 ## 2. Thứ tự tìm kiếm Skill (Skill Discovery)
 
 1. `Project-local`: `.pxh/skills/`

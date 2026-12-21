@@ -1,0 +1,17 @@
+//! PXH Intelligence Engine: orchestration deterministic bằng Rust, AI chỉ dùng cho reasoning.
+//!
+//! context  -> chọn đúng rules/skills/source (Context Compiler)
+//! intent   -> phân loại intent/level/domain/complexity có chấm điểm
+//! plan     -> decomposition thành DAG task + acceptance criteria + check
+//! verify   -> thực thi check, ghi evidence
+//! recovery -> retry/escalation/ask-human theo policy
+//! state    -> checkpoint & resume (.pxh/runs/)
+
+pub mod cli;
+pub mod context;
+pub mod exec;
+pub mod intent;
+pub mod plan;
+pub mod recovery;
+pub mod state;
+pub mod verify;

@@ -158,76 +158,8 @@ pub fn classify_intent_and_workflow(
     prompt: &str,
     project_type: &str,
 ) -> (&'static str, &'static str, bool) {
-    let lower = prompt.trim().to_lowercase();
-    let intent = if lower.is_empty() {
-        "Analyze"
-    } else if [
-        "debug", "fix", "bug", "error", "lỗi", "sửa", "crash", "console",
-    ]
-    .iter()
-    .any(|k| lower.contains(k))
-    {
-        "Debug"
-    } else if ["review", "audit", "kiểm tra", "đánh giá", "check"]
-        .iter()
-        .any(|k| lower.contains(k))
-    {
-        "Review"
-    } else if ["plan", "kế hoạch", "thiết kế", "architecture", "kiến trúc"]
-        .iter()
-        .any(|k| lower.contains(k))
-    {
-        "Plan"
-    } else if [
-        "build",
-        "create",
-        "implement",
-        "add",
-        "tạo",
-        "xây dựng",
-        "viết",
-        "nâng cấp",
-    ]
-    .iter()
-    .any(|k| lower.contains(k))
-    {
-        "Build"
-    } else if ["analyze", "phân tích", "inspect", "khảo sát"]
-        .iter()
-        .any(|k| lower.contains(k))
-    {
-        "Analyze"
-    } else {
-        "Ask"
-    };
-
-    let is_specialized_domain = project_type == "android"
-        || project_type == "game"
-        || [
-            "ui/ux",
-            "stitch",
-            "playwright",
-            "backend",
-            "database",
-            "sql",
-            "security",
-            "auth",
-        ]
-        .iter()
-        .any(|k| lower.contains(k));
-
-    let level = if is_specialized_domain {
-        "specialized"
-    } else if intent == "Ask" {
-        "quick"
-    } else if intent == "Plan" || (intent == "Build" && lower.len() > 80) {
-        "full"
-    } else {
-        "standard"
-    };
-
-    let read_only = matches!(intent, "Ask" | "Analyze" | "Plan" | "Review");
-    (intent, level, read_only)
+    let c = crate::engine::intent::classify(prompt, project_type);
+    (c.intent, c.level, c.read_only)
 }
 
 pub fn render_dashboard(
@@ -344,7 +276,7 @@ pub fn render_dashboard(
 
     for cap in capabilities {
         let status = match &cap.active_provider {
-            Some(p) => format!("AVAILABLE ({p})"),
+            Some(p) => format!("AVAILABLE ({p}) [evidence: {}]", cap.evidence),
             None => format!("UNAVAILABLE -> fallback: {}", cap.fallback),
         };
         lines.push(format!("  - {:<12}: {}", cap.id, status));

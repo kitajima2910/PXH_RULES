@@ -1,0 +1,288 @@
+//! Verification Engine: chạy check deterministic và ghi evidence thực thi.
+//! Không có evidence thì không có "Verified".
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::engine::exec::{run_with_timeout, tail};
+use crate::services::engineering::{audit_project_docs, detect_test_runner};
+
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
+const EXCERPT_CHARS: usize = 1500;
+
+/// Chỉ cho phép các chương trình này (không qua shell) để state file bị sửa tay
+/// cũng không biến thành đường thực thi tùy ý.
+const PROGRAM_ALLOWLIST: &[&str] = &[
+    "cargo", "npm", "pytest", "node", "python", "python3", "go", "git",
+];
+const GIT_READONLY: &[&str] = &["status", "diff", "log", "show", "rev-parse"];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Check {
+    TestRunner,
+    DocSync,
+    FileExists { path: String },
+    FileContains { path: String, needle: String },
+    Command { program: String, args: Vec<String> },
+}
+
+impl Check {
+    pub fn label(&self) -> String {
+        match self {
+            Check::TestRunner => "test_runner".into(),
+            Check::DocSync => "doc_sync".into(),
+            Check::FileExists { path } => format!("file_exists:{path}"),
+            Check::FileContains { path, needle } => format!("file_contains:{path}:{needle}"),
+            Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Evidence {
+    pub check: String,
+    pub passed: bool,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u128,
+    pub excerpt: String,
+    pub at: u64,
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Chỉ nhận đường dẫn tương đối nằm trong project.
+pub fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
+    let p = Path::new(rel);
+    if rel.is_empty()
+        || p.is_absolute()
+        || p.components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    Some(root.join(p))
+}
+
+pub fn validate_check(check: &Check) -> Result<(), String> {
+    match check {
+        Check::Command { program, args } => {
+            if !PROGRAM_ALLOWLIST.contains(&program.as_str()) {
+                return Err(format!(
+                    "chương trình '{program}' không nằm trong allowlist ({})",
+                    PROGRAM_ALLOWLIST.join(", ")
+                ));
+            }
+            if program == "git"
+                && !args
+                    .first()
+                    .is_some_and(|a| GIT_READONLY.contains(&a.as_str()))
+            {
+                return Err(format!("git chỉ cho phép: {}", GIT_READONLY.join(", ")));
+            }
+            Ok(())
+        }
+        Check::FileExists { path } | Check::FileContains { path, .. } => {
+            if safe_join(Path::new("."), path).is_none() {
+                Err(format!(
+                    "đường dẫn không hợp lệ (phải tương đối, không chứa '..'): {path}"
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+fn fail(check: &Check, msg: String) -> Evidence {
+    Evidence {
+        check: check.label(),
+        passed: false,
+        exit_code: None,
+        duration_ms: 0,
+        excerpt: msg,
+        at: now_secs(),
+    }
+}
+
+pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
+    if let Err(e) = validate_check(check) {
+        return fail(check, format!("bị từ chối: {e}"));
+    }
+    match check {
+        Check::TestRunner => match detect_test_runner(project_root) {
+            None => fail(check, "không phát hiện test runner".into()),
+            Some(r) if !r.available => fail(check, format!("{} chưa có trên PATH", r.command)),
+            Some(r) => exec_evidence(check, project_root, &r.command, &r.args),
+        },
+        Check::DocSync => {
+            let audit = audit_project_docs(project_root);
+            Evidence {
+                check: check.label(),
+                passed: audit.issues.is_empty(),
+                exit_code: None,
+                duration_ms: 0,
+                excerpt: if audit.issues.is_empty() {
+                    format!("{} markdown file(s) khớp", audit.scanned_files.len())
+                } else {
+                    audit.issues.join("; ")
+                },
+                at: now_secs(),
+            }
+        }
+        Check::FileExists { path } => {
+            let ok = safe_join(project_root, path).is_some_and(|p| p.exists());
+            Evidence {
+                check: check.label(),
+                passed: ok,
+                exit_code: None,
+                duration_ms: 0,
+                excerpt: if ok {
+                    "tồn tại".into()
+                } else {
+                    "không tồn tại".into()
+                },
+                at: now_secs(),
+            }
+        }
+        Check::FileContains { path, needle } => {
+            let found = safe_join(project_root, path)
+                .and_then(|p| fs::read_to_string(p).ok())
+                .map(|c| c.contains(needle.as_str()));
+            let (passed, msg) = match found {
+                Some(true) => (true, "tìm thấy".to_string()),
+                Some(false) => (false, "không tìm thấy nội dung".to_string()),
+                None => (false, "không đọc được file".to_string()),
+            };
+            Evidence {
+                check: check.label(),
+                passed,
+                exit_code: None,
+                duration_ms: 0,
+                excerpt: msg,
+                at: now_secs(),
+            }
+        }
+        Check::Command { program, args } => exec_evidence(check, project_root, program, args),
+    }
+}
+
+fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> Evidence {
+    let r = run_with_timeout(program, args, root, COMMAND_TIMEOUT);
+    let excerpt = if let Some(e) = &r.spawn_error {
+        format!("không chạy được: {e}")
+    } else if r.timed_out {
+        format!(
+            "timeout sau {}s\n{}",
+            COMMAND_TIMEOUT.as_secs(),
+            tail(&r.output, EXCERPT_CHARS)
+        )
+    } else {
+        tail(&r.output, EXCERPT_CHARS)
+    };
+    Evidence {
+        check: check.label(),
+        passed: r.success,
+        exit_code: r.exit_code,
+        duration_ms: r.duration_ms,
+        excerpt,
+        at: now_secs(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_path_traversal_and_absolute() {
+        assert!(safe_join(Path::new("."), "../x").is_none());
+        assert!(safe_join(Path::new("."), "a/../../x").is_none());
+        assert!(safe_join(Path::new("."), "src/lib.rs").is_some());
+        #[cfg(windows)]
+        assert!(safe_join(Path::new("."), "C:\\x").is_none());
+        #[cfg(not(windows))]
+        assert!(safe_join(Path::new("."), "/etc/passwd").is_none());
+    }
+
+    #[test]
+    fn allowlist_blocks_shell_and_mutating_git() {
+        let c = |p: &str, a: &[&str]| Check::Command {
+            program: p.into(),
+            args: a.iter().map(|s| s.to_string()).collect(),
+        };
+        assert!(validate_check(&c("rm", &["-rf", "."])).is_err());
+        assert!(validate_check(&c("powershell", &[])).is_err());
+        assert!(validate_check(&c("git", &["push"])).is_err());
+        assert!(validate_check(&c("git", &["status"])).is_ok());
+        assert!(validate_check(&c("cargo", &["test"])).is_ok());
+    }
+
+    #[test]
+    fn rejected_check_yields_failed_evidence() {
+        let e = run_check(
+            Path::new("."),
+            &Check::Command {
+                program: "rm".into(),
+                args: vec![],
+            },
+        );
+        assert!(!e.passed);
+        assert!(e.excerpt.contains("bị từ chối"));
+    }
+
+    #[test]
+    fn file_checks_use_real_filesystem() {
+        let root = std::env::temp_dir().join(format!("pxh-verify-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), "hello world").unwrap();
+        assert!(
+            run_check(
+                &root,
+                &Check::FileExists {
+                    path: "a.txt".into()
+                }
+            )
+            .passed
+        );
+        assert!(
+            !run_check(
+                &root,
+                &Check::FileExists {
+                    path: "b.txt".into()
+                }
+            )
+            .passed
+        );
+        assert!(
+            run_check(
+                &root,
+                &Check::FileContains {
+                    path: "a.txt".into(),
+                    needle: "world".into()
+                }
+            )
+            .passed
+        );
+        assert!(
+            !run_check(
+                &root,
+                &Check::FileContains {
+                    path: "a.txt".into(),
+                    needle: "nope".into()
+                }
+            )
+            .passed
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+}

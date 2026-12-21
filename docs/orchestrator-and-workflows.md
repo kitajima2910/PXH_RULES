@@ -19,7 +19,34 @@
 - `pxh test [--run]`: Kiểm tra test runner thực tế (`cargo test`, `npm test`, `pytest`) và phân loại `Verified` / `Partially Verified` / `Not Verified`.
 - `pxh hmc [prompt]`: Hiển thị Engineering Dashboard thực tế (Project Type, Workflow, Project Docs, Test Runner, Capabilities).
 
-## 4. Chi tiết Workflows
+## 4. PXH Intelligence Engine (`pxh engine`)
+Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provider/model; AI chỉ được dùng cho các task cần reasoning (`executor: ai`). Mã nguồn: `src/engine/`.
+
+| Module | Chức năng thực tế |
+| --- | --- |
+| `intent` | Chấm điểm intent theo token (không khớp nhầm `add` trong `address`), thêm `confidence`, `domains`, `complexity` (0–10). `classify_intent_and_workflow` giữ nguyên chữ ký và gọi lại module này. |
+| `context` | Context Compiler: chọn rules theo intent/domain, tối đa 3 skill trusted khớp, tối đa 8 source file xếp hạng theo term khớp path/nội dung, trong ngân sách token ước lượng (`bytes/4`, mặc định 6000). Báo `reduction` so với nạp toàn bộ corpus. |
+| `plan` | Phân rã level trong `workflows/adaptive.json` thành DAG task (dependency, acceptance criteria, check). Intent read-only không bao giờ sinh bước ghi. Task `Verify`/`Doc Sync` là `deterministic` (không tốn model call). Kiểm tra id trùng, dependency thiếu, chu trình. |
+| `verify` | Check: `test_runner`, `doc_sync`, `file_exists`, `file_contains`, `command`. `command` chạy không qua shell, có timeout 300s, chỉ cho `cargo, npm, pytest, node, python, python3, go, git` (git chỉ `status/diff/log/show/rev-parse`). Đường dẫn phải tương đối, không chứa `..`. Mỗi lần chạy ghi evidence (exit code, thời lượng, trích output). |
+| `recovery` | Sau khi check fail: `Retry` (context thu hẹp vào lỗi, tối đa 2 lần/tier) → `Escalate` (economy → standard → premium khi lỗi lặp lại giống hệt hoặc hết retry) → `AskHuman` (tier cao nhất, thiếu tool, check bị từ chối). Tier là mức trừu tượng; adapter/người dùng ánh xạ sang model cụ thể. Tier khởi đầu theo `complexity` (+1 khi context vượt ngân sách). |
+| `state` | Checkpoint nguyên tử (ghi tạm + rename) vào `.pxh/runs/<id>.json` (đã thêm vào `.gitignore`). `pxh engine resume` tải lại sau khi mất phiên; state bị sửa tay vẫn bị validate lại DAG và allowlist khi load. |
+
+### Lệnh
+- `pxh engine context [--json] [--budget N] <prompt>`: chỉ compile context.
+- `pxh engine plan <prompt>`: classify + compile + decompose + tạo run.
+- `pxh engine status [--run ID] [--json]` / `resume [--run ID]`: trạng thái và task sẵn sàng.
+- `pxh engine add-check <task> exists <path> | contains <path> <text> | cmd <program> [args] | tests | docs`.
+- `pxh engine verify <task>`: chạy check, ghi evidence, áp dụng recovery policy.
+- `pxh engine complete <task> --note "..."`: chỉ cho task không có check; kết quả là *attested*, không bao giờ *verified*.
+- `pxh engine escalate <task> --reason "..."`: nâng tier thủ công.
+
+### Nguyên tắc trung thực của verdict
+- `Verified`: mọi task đã xong và không task nào chỉ là attested; `Partially Verified`: có evidence nhưng còn task chưa xong/attested; `Not Verified`: chưa có evidence nào.
+- Review luôn là attested: engine không thể chứng minh reviewer độc lập, nên không bao giờ tự tuyên bố "independent review".
+- Metrics (`status`): `verification_coverage` (task verified / tổng), `retries`, `escalations`, `context_reduction`, số task deterministic (không tốn model call). Các số này đo trên từng run thực tế, chưa có benchmark so sánh model.
+- Human Approval và Global Security Lock không bị engine thay đổi; engine không tự commit/merge/release/deploy.
+
+## 5. Chi tiết Workflows
 - [workflows/doc-sync.md](../workflows/doc-sync.md) (Doc Sync Checkpoint khi gọi `/pxh-hmc` trước commit/push/CI/CD)
 - [workflows/architecture.md](../workflows/architecture.md) (tự khảo sát project và đề xuất giải pháp về cấu trúc source, chất lượng code, design pattern)
 - [workflows/engineering.md](../workflows/engineering.md)

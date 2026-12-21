@@ -8,6 +8,7 @@ use crate::assets::{
     SHARED_SPECIALIST_SKILLS, SKILLS_REGISTRY_JSON, TOOLS_REGISTRY_JSON, WORKFLOWS,
 };
 use crate::config::{get_global_dir, resolve_config, PXH_VERSION};
+use crate::engine::cli::{handle_engine, EngineAction};
 use crate::error::{PxhError, Result};
 use crate::services::adapters::{load_adapters, sync_adapters};
 use crate::services::engineering::{
@@ -88,6 +89,11 @@ pub enum Commands {
     },
     /// Display Independent Review checklist and real-time git working tree status
     Review,
+    /// PXH Intelligence Engine: context compiler, task plan, verify, recovery, resume
+    Engine {
+        #[command(subcommand)]
+        action: EngineAction,
+    },
     /// Inspect test strategy and optionally run detected project tests
     Test {
         /// Execute the detected test runner
@@ -372,7 +378,7 @@ pub fn handle_tools(project_root: &Path, global_dir: &Path) -> Result<String> {
     let mut lines = vec!["PXH-HMC Tool Capabilities (Probed Real-Time):".to_string()];
     for cap in caps {
         let status = match cap.active_provider {
-            Some(p) => format!("AVAILABLE ({p})"),
+            Some(p) => format!("AVAILABLE ({p}) [evidence: {}]", cap.evidence),
             None => format!("UNAVAILABLE (fallback: {})", cap.fallback),
         };
         lines.push(format!("- {}: {status}", cap.id));
@@ -477,7 +483,7 @@ pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Resul
     let skills = discover_skills(project_root, global_dir)?;
     let (intent, level, read_only) = classify_intent_and_workflow(prompt, &ctx.project_type);
 
-    Ok(render_dashboard(
+    let dashboard = render_dashboard(
         &resolved,
         &ctx,
         &caps,
@@ -485,6 +491,20 @@ pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Resul
         intent,
         level,
         read_only,
+    );
+    let class = crate::engine::intent::classify(prompt, &ctx.project_type);
+    let unverified: Vec<&str> = caps
+        .iter()
+        .filter(|c| c.available && !c.verified())
+        .map(|c| c.id.as_str())
+        .collect();
+    Ok(format!(
+        "{dashboard}\nEngine         : confidence {:.2} | complexity {}/10 | tier gợi ý {} | domains {}\nUnverified Cap : {}\nEngine Commands: pxh engine context | plan | status | resume | add-check | verify | complete | escalate",
+        class.confidence,
+        class.complexity,
+        crate::engine::recovery::tier_for_complexity(class.complexity),
+        if class.domains.is_empty() { "-".to_string() } else { class.domains.join(",") },
+        if unverified.is_empty() { "none".to_string() } else { format!("{} (chỉ khai báo, chưa chứng minh chạy được)", unverified.join(", ")) },
     ))
 }
 
@@ -521,6 +541,7 @@ pub fn dispatch(
         Commands::Roadmap { init } => handle_doc_command(project_root, "ROADMAP.md", init),
         Commands::Tasks { init } => handle_doc_command(project_root, "TASKS.md", init),
         Commands::Review => Ok(handle_review(project_root)),
+        Commands::Engine { action } => handle_engine(project_root, &global_dir, action),
         Commands::Test { run } => {
             let (out, ok) = handle_test(project_root, run)?;
             if !ok {

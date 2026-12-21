@@ -1,3 +1,6 @@
 /target
 **/*.rs.bk
 .DS_Store
+
+# PXH engine run state (local checkpoints)
+.pxh/runs/

@@ -1,0 +1,332 @@
+//! Task decomposition: workflow level -> DAG task có dependency, acceptance criteria và check.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::assets::ADAPTIVE_WORKFLOW_JSON;
+use crate::engine::intent::Classification;
+use crate::engine::recovery::{tier_for_complexity, tier_index, Action, TIERS};
+use crate::engine::verify::{Check, Evidence};
+use crate::services::engineering::detect_test_runner;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Pending,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    /// `ai` = cần reasoning; `deterministic` = Rust tự kiểm tra, không tốn model call.
+    pub executor: String,
+    pub tier: String,
+    pub depends_on: Vec<String>,
+    pub acceptance: Vec<String>,
+    pub checks: Vec<Check>,
+    pub status: Status,
+    pub attempts: u32,
+    pub attempts_at_tier: u32,
+    /// true chỉ khi mọi check đã pass với evidence thực thi.
+    pub verified: bool,
+    pub evidence: Vec<Evidence>,
+    pub last_signature: Option<String>,
+    pub next_action: Option<Action>,
+    pub note: Option<String>,
+}
+
+pub fn workflow_steps(level: &str) -> Vec<String> {
+    serde_json::from_str::<Value>(ADAPTIVE_WORKFLOW_JSON)
+        .ok()
+        .and_then(|v| {
+            v.get("levels")?
+                .get(level)?
+                .get("steps")?
+                .as_array()
+                .cloned()
+        })
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_write_step(step: &str) -> bool {
+    matches!(
+        step,
+        "Minimal Patch" | "Implement" | "Specialized Implement"
+    )
+}
+
+fn acceptance_for(step: &str) -> Vec<String> {
+    let v: &[&str] = match step {
+        "Understand" => &["TARGET, EXPECTED RESULT, SCOPE được xác định", "Context Compiler output được dùng thay vì đọc toàn repo"],
+        "Specify" | "Specify & Plan" | "Plan" => &["Task contract và các bước được ghi lại", "Phương án có thể kiểm chứng"],
+        "Domain Probe" => &["Capability thực tế của domain đã được kiểm tra (evidence: executed/installed)"],
+        "Test Strategy" => &["Mỗi acceptance criteria có check cụ thể (`engine add-check`) hoặc lý do không tự động hóa được"],
+        "Minimal Patch" | "Implement" | "Specialized Implement" => &["Chỉ sửa trong SCOPE", "Không thêm dependency/feature ngoài yêu cầu"],
+        "Verify" => &["Test runner phát hiện thực tế đã chạy và pass"],
+        "Review" | "Independent Review" => &["Findings theo Correctness/Security/Performance/Maintainability/Regression", "Không tuyên bố 'independent' nếu không có evidence thực thi từ reviewer riêng"],
+        "Report" => &["Báo cáo Verified / Partially Verified / Not Verified kèm evidence", "Nêu rõ phần chưa verify được"],
+        _ => &["Hoàn thành bước theo workflow"],
+    };
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+fn slug(step: &str) -> String {
+    step.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Sinh DAG từ workflow level. Intent read-only không bao giờ có bước ghi.
+pub fn decompose(
+    class: &Classification,
+    project_root: &Path,
+    extra_context_pressure: bool,
+) -> Vec<Task> {
+    let base_tier = {
+        let t =
+            tier_index(tier_for_complexity(class.complexity)) + usize::from(extra_context_pressure);
+        TIERS[t.min(TIERS.len() - 1)]
+    };
+    let has_runner = detect_test_runner(project_root).is_some();
+
+    let mut tasks: Vec<Task> = Vec::new();
+    let mut ids: BTreeMap<String, String> = BTreeMap::new(); // step -> id
+    let mk = |id: String,
+              title: String,
+              executor: &str,
+              tier: &str,
+              deps: Vec<String>,
+              acc: Vec<String>,
+              checks: Vec<Check>| Task {
+        id,
+        title,
+        executor: executor.into(),
+        tier: tier.into(),
+        depends_on: deps,
+        acceptance: acc,
+        checks,
+        status: Status::Pending,
+        attempts: 0,
+        attempts_at_tier: 0,
+        verified: false,
+        evidence: vec![],
+        last_signature: None,
+        next_action: None,
+        note: None,
+    };
+
+    let steps: Vec<String> = workflow_steps(class.level)
+        .into_iter()
+        .filter(|s| !(class.read_only && is_write_step(s)))
+        .collect();
+
+    for step in steps {
+        let n = tasks.len() + 1;
+        let id = format!("t{n}-{}", slug(&step));
+        let prev = tasks.last().map(|t| t.id.clone());
+        let mut deps: Vec<String> = prev.clone().into_iter().collect();
+        let (executor, mut tier, mut checks) = match step.as_str() {
+            "Verify" => (
+                if has_runner { "deterministic" } else { "ai" },
+                "economy".to_string(),
+                if has_runner {
+                    vec![Check::TestRunner]
+                } else {
+                    vec![]
+                },
+            ),
+            "Understand" | "Report" | "Domain Probe" => ("ai", "economy".to_string(), vec![]),
+            "Review" | "Independent Review" => (
+                "ai",
+                if tier_index(base_tier) < 1 {
+                    "standard".to_string()
+                } else {
+                    base_tier.to_string()
+                },
+                vec![],
+            ),
+            _ => ("ai", base_tier.to_string(), vec![]),
+        };
+        if step == "Verify" && !has_runner {
+            tier = base_tier.to_string();
+            checks.clear();
+        }
+        if matches!(step.as_str(), "Review" | "Independent Review") {
+            // Review phụ thuộc cả Verify lẫn Doc Sync (nếu có).
+            for k in ["Verify", "Doc Sync"] {
+                if let Some(v) = ids.get(k) {
+                    if !deps.contains(v) {
+                        deps.push(v.clone());
+                    }
+                }
+            }
+        }
+        ids.insert(step.clone(), id.clone());
+        let title = step.clone();
+        tasks.push(mk(
+            id.clone(),
+            title,
+            executor,
+            &tier,
+            deps,
+            acceptance_for(&step),
+            checks,
+        ));
+
+        // Doc Sync deterministic ngay sau Verify khi có thay đổi ghi.
+        if step == "Verify" && !class.read_only && class.level != "quick" {
+            let ds_id = format!("t{}-doc-sync", tasks.len() + 1);
+            ids.insert("Doc Sync".into(), ds_id.clone());
+            tasks.push(mk(
+                ds_id,
+                "Doc Sync".into(),
+                "deterministic",
+                "economy",
+                vec![id],
+                vec!["README/LICENSE/*.md khớp source thực tế (workflows/doc-sync.md)".into()],
+                vec![Check::DocSync],
+            ));
+        }
+    }
+    tasks
+}
+
+/// Kiểm tra DAG: id duy nhất, dependency tồn tại, không có chu trình.
+pub fn validate_dag(tasks: &[Task]) -> Result<(), String> {
+    let ids: BTreeSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    if ids.len() != tasks.len() {
+        return Err("id task bị trùng".into());
+    }
+    for t in tasks {
+        for d in &t.depends_on {
+            if !ids.contains(d.as_str()) {
+                return Err(format!("{} phụ thuộc task không tồn tại: {d}", t.id));
+            }
+            if d == &t.id {
+                return Err(format!("{} phụ thuộc chính nó", t.id));
+            }
+        }
+    }
+    // Kahn
+    let mut indeg: BTreeMap<&str, usize> = tasks
+        .iter()
+        .map(|t| (t.id.as_str(), t.depends_on.len()))
+        .collect();
+    let mut queue: Vec<&str> = indeg
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(k, _)| *k)
+        .collect();
+    let mut seen = 0;
+    while let Some(n) = queue.pop() {
+        seen += 1;
+        for t in tasks.iter().filter(|t| t.depends_on.iter().any(|d| d == n)) {
+            let e = indeg.get_mut(t.id.as_str()).unwrap();
+            *e -= 1;
+            if *e == 0 {
+                queue.push(t.id.as_str());
+            }
+        }
+    }
+    if seen != tasks.len() {
+        return Err("dependency có chu trình".into());
+    }
+    Ok(())
+}
+
+/// Task sẵn sàng: chưa xong (pending, hoặc failed) và mọi dependency đã done.
+pub fn runnable(tasks: &[Task]) -> Vec<&Task> {
+    let done: BTreeSet<&str> = tasks
+        .iter()
+        .filter(|t| t.status == Status::Done)
+        .map(|t| t.id.as_str())
+        .collect();
+    tasks
+        .iter()
+        .filter(|t| {
+            t.status != Status::Done && t.depends_on.iter().all(|d| done.contains(d.as_str()))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::intent::classify;
+
+    fn tmp_empty() -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("pxh-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn read_only_plan_has_no_write_steps() {
+        let c = classify("review the architecture", "tools");
+        let tasks = decompose(&c, &tmp_empty(), false);
+        assert!(!tasks.iter().any(|t| is_write_step(&t.title)));
+        assert!(validate_dag(&tasks).is_ok());
+    }
+
+    #[test]
+    fn build_plan_has_doc_sync_and_valid_dag() {
+        let c = classify(
+            "implement a cache layer for the parser module with tests",
+            "tools",
+        );
+        let tasks = decompose(&c, &tmp_empty(), false);
+        assert!(tasks.iter().any(|t| t.title == "Implement"));
+        assert!(tasks
+            .iter()
+            .any(|t| t.title == "Doc Sync" && t.checks == vec![Check::DocSync]));
+        assert!(validate_dag(&tasks).is_ok());
+        let review = tasks.iter().find(|t| t.title == "Review").unwrap();
+        assert!(review.depends_on.len() >= 2);
+    }
+
+    #[test]
+    fn cycle_and_missing_dep_detected() {
+        let c = classify("implement feature", "tools");
+        let mut tasks = decompose(&c, &tmp_empty(), false);
+        let last = tasks.last().unwrap().id.clone();
+        tasks[0].depends_on.push(last);
+        assert!(validate_dag(&tasks).is_err());
+        let mut tasks = decompose(&c, &tmp_empty(), false);
+        tasks[1].depends_on.push("nope".into());
+        assert!(validate_dag(&tasks).unwrap_err().contains("không tồn tại"));
+    }
+
+    #[test]
+    fn runnable_respects_dependencies() {
+        let c = classify("implement feature", "tools");
+        let mut tasks = decompose(&c, &tmp_empty(), false);
+        assert_eq!(runnable(&tasks).len(), 1);
+        tasks[0].status = Status::Done;
+        assert_eq!(runnable(&tasks)[0].id, tasks[1].id);
+    }
+
+    #[test]
+    fn context_pressure_raises_tier() {
+        let c = classify("fix typo", "tools");
+        let a = decompose(&c, &tmp_empty(), false);
+        let b = decompose(&c, &tmp_empty(), true);
+        let imp = |v: &Vec<Task>| tier_index(&v.iter().find(|t| t.title == "Plan").unwrap().tier);
+        assert_eq!(imp(&b), imp(&a) + 1);
+    }
+}

@@ -356,3 +356,140 @@ fn test_doc_sync_audit_detects_broken_links_and_stale_versions() {
         ok_audit.issues
     );
 }
+
+#[test]
+fn test_engine_plan_verify_resume_flow_with_real_evidence() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+
+    let global_tmp = TempDir::new("pxh-eng-global");
+    let proj = TempDir::new("pxh-eng-proj");
+    handle_install(&global_tmp.0).expect("install");
+    fs::create_dir_all(proj.0.join("src")).unwrap();
+    fs::write(
+        proj.0.join("src").join("parser.rs"),
+        "pub fn parse_tokens() {}\n",
+    )
+    .unwrap();
+    fs::write(proj.0.join("README.md"), "# demo\n").unwrap();
+
+    let run = |a: EngineAction| handle_engine(&proj.0, &global_tmp.0, a);
+
+    let plan = run(EngineAction::Plan {
+        prompt: vec!["implement parser tokens caching".into()],
+        budget: 6000,
+    })
+    .expect("plan");
+    assert!(
+        plan.contains("src/parser.rs"),
+        "context compiler must pick the matching file"
+    );
+    assert!(plan.contains("t1-understand"));
+    assert!(proj.0.join(".pxh").join("runs").exists());
+
+    // Chưa có check => không thể verify; complete chỉ là attested.
+    assert!(run(EngineAction::Verify {
+        task: "t1-understand".into(),
+        run: None
+    })
+    .is_err());
+    run(EngineAction::AddCheck {
+        task: "t1-understand".into(),
+        spec: vec!["exists".into(), "src/parser.rs".into()],
+        run: None,
+    })
+    .unwrap();
+    let ok = run(EngineAction::Verify {
+        task: "t1-understand".into(),
+        run: None,
+    })
+    .unwrap();
+    assert!(ok.contains("PASS"));
+
+    // Dependency chưa xong thì bị chặn.
+    assert!(run(EngineAction::Complete {
+        task: "t3-test-strategy".into(),
+        note: "x".into(),
+        run: None
+    })
+    .is_err());
+
+    // Check fail -> evidence + recovery action; không bao giờ "Verified".
+    run(EngineAction::AddCheck {
+        task: "t2-plan".into(),
+        spec: vec!["exists".into(), "does-not-exist.txt".into()],
+        run: None,
+    })
+    .unwrap();
+    let fail = run(EngineAction::Verify {
+        task: "t2-plan".into(),
+        run: None,
+    })
+    .unwrap();
+    assert!(fail.contains("FAIL") && fail.contains("RETRY"));
+
+    // Bị chính sách từ chối: lệnh ngoài allowlist.
+    assert!(run(EngineAction::AddCheck {
+        task: "t2-plan".into(),
+        spec: vec!["cmd".into(), "rm".into(), "-rf".into(), ".".into()],
+        run: None,
+    })
+    .is_err());
+
+    // Resume sau khi "mất phiên": tải lại từ checkpoint trên đĩa.
+    let resume = run(EngineAction::Resume { run: None }).unwrap();
+    assert!(resume.contains("t2-plan"));
+    let status = run(EngineAction::Status {
+        run: None,
+        json: false,
+    })
+    .unwrap();
+    assert!(status.contains("Partially Verified") || status.contains("Not Verified"));
+    assert!(!status.contains("Verdict: Verified"));
+}
+
+#[test]
+fn test_read_only_intent_plan_never_contains_write_steps() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+
+    let global_tmp = TempDir::new("pxh-eng-g2");
+    let proj = TempDir::new("pxh-eng-p2");
+    handle_install(&global_tmp.0).expect("install");
+    let out = handle_engine(
+        &proj.0,
+        &global_tmp.0,
+        EngineAction::Plan {
+            prompt: vec!["review kiến trúc hiện tại".into()],
+            budget: 6000,
+        },
+    )
+    .unwrap();
+    assert!(out.contains("Read-Only"));
+    assert!(!out.contains("Implement"));
+}
+
+#[test]
+fn test_capability_evidence_distinguishes_declared_from_executed() {
+    use pxh::services::tools::probe_capabilities;
+
+    let global_tmp = TempDir::new("pxh-cap-g");
+    let proj = TempDir::new("pxh-cap-p");
+    handle_install(&global_tmp.0).expect("install");
+    // Chỉ khai báo trong package.json, không có node_modules => declared, không phải installed.
+    fs::write(
+        proj.0.join("package.json"),
+        r#"{"devDependencies":{"@playwright/test":"1.0.0"}}"#,
+    )
+    .unwrap();
+    let caps = probe_capabilities(&proj.0, &global_tmp.0).unwrap();
+    let qa = caps.iter().find(|c| c.id == "browser_qa").unwrap();
+    assert!(qa.available);
+    if qa.active_provider.as_deref() == Some("playwright-pkg") {
+        assert_eq!(qa.evidence, "declared");
+        assert!(!qa.verified());
+    }
+    for c in &caps {
+        if c.evidence == "executed" {
+            assert!(c.verified());
+        }
+    }
+}

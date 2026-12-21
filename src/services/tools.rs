@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::assets::TOOLS_REGISTRY_JSON;
+use crate::engine::exec::run_with_timeout;
 use crate::error::Result;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,7 +43,28 @@ pub struct CapabilityStatus {
     pub description: String,
     pub available: bool,
     pub active_provider: Option<String>,
+    /// Mức bằng chứng của provider đang active:
+    /// `executed` (chạy được `--version`), `resolved` (có trên PATH), `installed` (có trong node_modules),
+    /// `declared` (chỉ được khai báo trong package.json/MCP config, chưa chứng minh dùng được), `none`.
+    pub evidence: &'static str,
     pub fallback: String,
+}
+
+impl CapabilityStatus {
+    /// true khi có bằng chứng thực tế, không chỉ là khai báo.
+    pub fn verified(&self) -> bool {
+        self.available && self.evidence != "declared"
+    }
+}
+
+fn evidence_rank(e: &str) -> u8 {
+    match e {
+        "executed" => 4,
+        "installed" => 3,
+        "resolved" => 2,
+        "declared" => 1,
+        _ => 0,
+    }
 }
 
 pub fn load_tools_registry(global_dir: &Path) -> Result<ToolsRegistry> {
@@ -52,6 +75,24 @@ pub fn load_tools_registry(global_dir: &Path) -> Result<ToolsRegistry> {
         TOOLS_REGISTRY_JSON.to_string()
     };
     Ok(serde_json::from_str(&raw)?)
+}
+
+/// `executed` > `resolved` > none. Chạy `--version` có timeout để loại shim hỏng.
+fn cli_evidence(cmd: &str) -> &'static str {
+    if !is_cli_available(cmd) {
+        return "none";
+    }
+    let r = run_with_timeout(
+        cmd,
+        &["--version".to_string()],
+        Path::new("."),
+        Duration::from_secs(5),
+    );
+    if r.success {
+        "executed"
+    } else {
+        "resolved"
+    }
 }
 
 fn is_cli_available(cmd: &str) -> bool {
@@ -68,7 +109,21 @@ fn is_cli_available(cmd: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn is_npm_package_available(pkg_name: &str, project_root: &Path) -> bool {
+fn npm_evidence(pkg_name: &str, project_root: &Path) -> &'static str {
+    let mut nm_path = project_root.join("node_modules");
+    for part in pkg_name.split('/') {
+        nm_path = nm_path.join(part);
+    }
+    if nm_path.exists() {
+        "installed"
+    } else if is_npm_package_declared(pkg_name, project_root) {
+        "declared"
+    } else {
+        "none"
+    }
+}
+
+fn is_npm_package_declared(pkg_name: &str, project_root: &Path) -> bool {
     let pkg_json = project_root.join("package.json");
     if pkg_json.exists() {
         if let Ok(content) = fs::read_to_string(&pkg_json) {
@@ -88,11 +143,7 @@ fn is_npm_package_available(pkg_name: &str, project_root: &Path) -> bool {
         }
     }
 
-    let mut nm_path = project_root.join("node_modules");
-    for part in pkg_name.split('/') {
-        nm_path = nm_path.join(part);
-    }
-    nm_path.exists()
+    false
 }
 
 fn collect_mcp_texts(project_root: &Path) -> Vec<String> {
@@ -134,22 +185,32 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
 
     for (cap_id, cap_def) in registry.capabilities {
         let mut active_provider = None;
+        let mut best = "none";
 
         for provider in &cap_def.providers {
-            let available = match provider.provider_type.as_str() {
-                "cli" => provider.command.as_deref().is_some_and(is_cli_available),
+            let evidence = match provider.provider_type.as_str() {
+                "cli" => provider.command.as_deref().map_or("none", cli_evidence),
                 "npm" => provider
                     .package
                     .as_deref()
-                    .is_some_and(|p| is_npm_package_available(p, project_root)),
-                "mcp" => provider.mcp_name.as_deref().is_some_and(|name| {
-                    let needle = name.to_lowercase();
-                    mcp_texts.iter().any(|t| t.contains(&needle))
-                }),
-                _ => false,
+                    .map_or("none", |p| npm_evidence(p, project_root)),
+                "mcp" => {
+                    let mentioned = provider.mcp_name.as_deref().is_some_and(|name| {
+                        let needle = name.to_lowercase();
+                        mcp_texts.iter().any(|t| t.contains(&needle))
+                    });
+                    if mentioned {
+                        "declared"
+                    } else {
+                        "none"
+                    }
+                }
+                _ => "none",
             };
 
-            if available && active_provider.is_none() {
+            // Provider có bằng chứng mạnh hơn thắng; hòa thì giữ thứ tự registry.
+            if evidence_rank(evidence) > evidence_rank(best) {
+                best = evidence;
                 active_provider = Some(provider.id.clone());
             }
         }
@@ -159,6 +220,7 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
             description: cap_def.description,
             available: active_provider.is_some(),
             active_provider,
+            evidence: best,
             fallback: cap_def.fallback,
         });
     }

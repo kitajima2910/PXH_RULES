@@ -649,3 +649,66 @@ fn test_vietnamese_add_prompt_plans_implement_and_unknown_prompt_warns() {
     );
     assert!(!out.contains("Implement"));
 }
+
+#[test]
+fn test_python_unittest_runner_detected_without_pytest_config() {
+    use pxh::services::engineering::detect_test_runner;
+
+    let root = TempDir::new("pxh-py-det");
+    assert!(detect_test_runner(&root.0).is_none());
+
+    // test*.py ở root -> python -m unittest
+    fs::write(root.0.join("test_a.py"), "import unittest\n").unwrap();
+    let r = detect_test_runner(&root.0).expect("phải nhận ra unittest");
+    assert_eq!(r.name, "python unittest");
+    assert_eq!(r.args, vec!["-m", "unittest"]);
+
+    // test*.py trong tests/ -> discover -s tests
+    let nested = TempDir::new("pxh-py-det2");
+    fs::create_dir_all(nested.0.join("tests")).unwrap();
+    fs::write(nested.0.join("tests").join("test_b.py"), "").unwrap();
+    let r = detect_test_runner(&nested.0).unwrap();
+    assert_eq!(r.args, vec!["-m", "unittest", "discover", "-s", "tests"]);
+
+    // pyproject.toml vẫn ưu tiên pytest (tương thích ngược)
+    fs::write(root.0.join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
+    assert_eq!(detect_test_runner(&root.0).unwrap().name, "pytest");
+}
+
+#[test]
+fn test_python_unittest_runs_and_engine_verify_is_deterministic() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+
+    let has_python = std::process::Command::new(if cfg!(windows) { "where" } else { "which" })
+        .arg("python")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_python {
+        return;
+    }
+    let g = TempDir::new("pxh-py-g");
+    let proj = TempDir::new("pxh-py-p");
+    handle_install(&g.0).expect("install");
+    fs::write(
+        proj.0.join("test_ok.py"),
+        "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\nif __name__ == '__main__':\n    unittest.main()\n",
+    )
+    .unwrap();
+    let (out, ok) = handle_test(&proj.0, true).unwrap();
+    assert!(ok && out.contains("Verification Status: Verified"), "{out}");
+
+    // Verify task phải là deterministic (có check test_runner) thay vì task AI không check.
+    let plan = handle_engine(
+        &proj.0,
+        &g.0,
+        EngineAction::Plan {
+            prompt: vec!["thêm hàm mới".into()],
+            budget: 6000,
+        },
+    )
+    .unwrap();
+    assert!(
+        plan.contains("Verify (tier economy, deterministic"),
+        "{plan}"
+    );
+}

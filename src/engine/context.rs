@@ -190,11 +190,27 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, std::path::PathBuf, u64)
     }
 }
 
+/// `name` (đã lowercase) xuất hiện nguyên văn trong prompt như một tên file/đường dẫn, không phải
+/// phần cuối của tên khác (vd. `durations.py` không khớp trong `test_durations.py`).
+fn mentions_file(prompt_lc: &str, name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let is_name_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+    prompt_lc.match_indices(name).any(|(i, m)| {
+        let before = prompt_lc[..i].chars().next_back();
+        let after = prompt_lc[i + m.len()..].chars().next();
+        !before.is_some_and(is_name_char) && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
 fn score_sources(
     project_root: &Path,
     terms: &[String],
     soft: &[String],
+    prompt: &str,
 ) -> (Vec<Candidate>, usize) {
+    let prompt_lc = prompt.to_lowercase();
     let mut files = Vec::new();
     walk(project_root, project_root, &mut files);
     let mut total_bytes = 0usize;
@@ -228,9 +244,16 @@ fn score_sources(
                 matched.push(t.clone());
             }
         }
+        // File được gọi đích danh trong prompt (tên file hoặc đường dẫn) luôn được chọn.
+        let base = lc_rel.rsplit('/').next().unwrap_or(&lc_rel);
+        let named = mentions_file(&prompt_lc, &lc_rel) || mentions_file(&prompt_lc, base);
+        if named {
+            score += 10;
+            matched.push("tên file trong prompt".to_string());
+        }
         // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
         let need = if terms.len() >= 4 { 2 } else { 1 };
-        if score > 0 && matched.len() >= need {
+        if score > 0 && (named || matched.len() >= need) {
             cands.push(Candidate {
                 rel,
                 bytes: len as usize,
@@ -330,7 +353,7 @@ pub fn compile(
     }
 
     // Source files.
-    let (cands, corpus_bytes) = score_sources(project_root, &terms, &soft);
+    let (cands, corpus_bytes) = score_sources(project_root, &terms, &soft, prompt);
     full += est_tokens(corpus_bytes);
     let mut picked = 0;
     for c in cands {
@@ -446,9 +469,45 @@ mod tests {
             "we should add more docs and add examples later\n",
         )
         .unwrap();
-        let (c, _) = score_sources(&root, &[], &["add".to_string()]);
+        let (c, _) = score_sources(&root, &[], &["add".to_string()], "");
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].rel, "math.rs");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mentions_file_respects_boundaries() {
+        let p = "thêm hàm vào durations.py và sửa test_durations.py";
+        assert!(mentions_file(p, "durations.py"));
+        assert!(!mentions_file("sửa test_durations.py", "durations.py"));
+        assert!(mentions_file("xem src/pricing.rs đi", "src/pricing.rs"));
+        assert!(mentions_file("xem src/pricing.rs đi", "pricing.rs"));
+        assert!(!mentions_file("xem pricing.rsx", "pricing.rs"));
+        assert!(!mentions_file("", "a.rs"));
+    }
+
+    #[test]
+    fn file_named_in_prompt_is_selected_even_with_one_term() {
+        let root = std::env::temp_dir().join(format!("pxh-named-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("durations.py"),
+            "def format_seconds(t):\n    return t\n",
+        )
+        .unwrap();
+        fs::write(root.join("other.py"), "print('x')\n").unwrap();
+        // Prompt dài (≥4 term) mà file chỉ khớp 1 term qua tên: trước đây bị loại.
+        let prompt = "thêm hàm parse_duration trong durations.py đổi chuỗi ra giây";
+        let terms = extract_terms(prompt);
+        assert!(terms.len() >= 4);
+        let (c, _) = score_sources(&root, &terms, &[], prompt);
+        assert!(
+            c.iter().any(|x| x.rel == "durations.py"),
+            "{:?}",
+            c.iter().map(|x| &x.rel).collect::<Vec<_>>()
+        );
+        assert!(!c.iter().any(|x| x.rel == "other.py"));
         let _ = fs::remove_dir_all(&root);
     }
 

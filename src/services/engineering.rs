@@ -131,7 +131,46 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
         });
     }
 
-    None
+    detect_python_unittest(project_root)
+}
+
+fn has_test_py(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                e.path().is_file() && n.starts_with("test") && n.ends_with(".py")
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Project Python không có cấu hình pytest nhưng có `test*.py`: dùng `python -m unittest`
+/// (root) hoặc `python -m unittest discover -s tests` (thư mục tests/).
+fn detect_python_unittest(project_root: &Path) -> Option<TestRunnerInfo> {
+    let args: Vec<String> = if has_test_py(project_root) {
+        vec!["-m".into(), "unittest".into()]
+    } else if has_test_py(&project_root.join("tests")) {
+        vec![
+            "-m".into(),
+            "unittest".into(),
+            "discover".into(),
+            "-s".into(),
+            "tests".into(),
+        ]
+    } else {
+        return None;
+    };
+    let command = ["python", "python3"]
+        .into_iter()
+        .find(|c| has_binary(c))
+        .unwrap_or("python");
+    Some(TestRunnerInfo {
+        name: "python unittest".to_string(),
+        command: command.to_string(),
+        args,
+        available: has_binary(command),
+    })
 }
 
 pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {

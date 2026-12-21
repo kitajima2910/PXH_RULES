@@ -39,6 +39,7 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 - `pxh engine verify <task>`: chạy check, ghi evidence, áp dụng recovery policy.
 - `pxh engine complete <task> --note "..."`: chỉ cho task không có check; kết quả là *attested*, không bao giờ *verified*.
 - `pxh engine escalate <task> --reason "..."`: nâng tier thủ công.
+- `pxh engine ack <task>`: bắt buộc sau khi policy ra `Escalate` — xác nhận đã đổi sang model đủ tier; `verify` bị chặn cho tới khi ack. Đây chỉ là cam kết của agent/người dùng (engine không biết model thật đang chạy), không phải bằng chứng. `AskHuman` không ack được, cần người dùng quyết định.
 - `pxh engine report [--run ID | --all] [--json]`: số liệu đo được mỗi run (verdict, verified/total, first-pass, retries, escalations, tier cao nhất, context token/giảm). Dùng cùng một bộ task cho nhiều model rồi so `--json` để có số liệu thật; engine không tự benchmark.
 
 ### Vòng lặp cho model nhỏ

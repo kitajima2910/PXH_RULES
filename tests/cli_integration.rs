@@ -527,7 +527,26 @@ fn test_engine_report_and_escalation_instruction() {
     .unwrap();
     assert!(second.contains("ESCALATE") && second.contains("DỪNG"));
     let resume = run(EngineAction::Resume { run: None }).unwrap();
-    assert!(resume.contains("DỪNG"));
+    assert!(resume.contains("DỪNG") && resume.contains("engine ack"));
+    // Chốt chặn: chưa ack thì verify bị từ chối; ack xong thì tiếp tục được.
+    assert!(run(EngineAction::Verify {
+        task: "t1-understand".into(),
+        run: None
+    })
+    .is_err());
+    run(EngineAction::Ack {
+        task: "t1-understand".into(),
+        run: None,
+    })
+    .unwrap();
+    let after = run(EngineAction::Resume { run: None }).unwrap();
+    assert!(!after.contains("DỪNG") && after.contains("sửa đúng lỗi này"));
+    run(EngineAction::Escalate {
+        task: "t1-understand".into(),
+        reason: "thử thủ công".into(),
+        run: None,
+    })
+    .unwrap();
 
     let report = run(EngineAction::Report {
         run: None,
@@ -536,7 +555,7 @@ fn test_engine_report_and_escalation_instruction() {
     })
     .unwrap();
     let v: serde_json::Value = serde_json::from_str(&report).unwrap();
-    assert_eq!(v[0]["escalations"], 1);
+    assert_eq!(v[0]["escalations"], 2);
     assert_eq!(v[0]["tasks_verified"], 0);
     assert_eq!(v[0]["completed"], false);
     assert!(run(EngineAction::Report {

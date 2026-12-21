@@ -79,6 +79,12 @@ pub enum EngineAction {
         #[arg(long)]
         json: bool,
     },
+    /// Xác nhận đã đổi sang model đủ tier sau Escalate (bắt buộc trước khi verify tiếp)
+    Ack {
+        task: String,
+        #[arg(long)]
+        run: Option<String>,
+    },
     /// Nâng tier model của task thủ công (kèm lý do)
     Escalate {
         task: String,
@@ -158,7 +164,7 @@ pub fn instruction_for(t: &Task) -> Vec<String> {
         }
         Some(Action::Escalate { to, reason }) => {
             l.push(format!(
-                "DỪNG model hiện tại. Task này vượt khả năng ở tier trước ({reason}). Chuyển sang model tier `{to}` (mạnh hơn) rồi chạy `pxh engine resume`."
+                "DỪNG model hiện tại. Task này vượt khả năng ở tier trước ({reason}). Task đã được nâng lên tier `{to}`. Nếu model đang chạy chưa đạt tier này: đổi sang model mạnh hơn. Khi đã dùng model đủ tier, chạy `pxh engine ack {id}` rồi `pxh engine verify {id}` (verify bị chặn cho tới khi ack)."
             ));
             return l;
         }
@@ -425,6 +431,12 @@ pub fn handle_engine(
             } else {
                 Ok(render_report(&rows))
             }
+        }
+        EngineAction::Ack { task, run } => {
+            let mut r = load(project_root, run.as_deref())?;
+            let msg = r.ack_task(&task)?;
+            save(project_root, &mut r)?;
+            Ok(msg)
         }
         EngineAction::Escalate { task, reason, run } => {
             let mut r = load(project_root, run.as_deref())?;

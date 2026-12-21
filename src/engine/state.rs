@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::context::CompiledContext;
+use crate::engine::exec::tail;
 use crate::engine::plan::{runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{classify_failure, decide, next_tier, signature, Action};
 use crate::engine::verify::{now_secs, run_check, validate_check, Check};
@@ -184,9 +185,47 @@ impl Run {
         }
     }
 
+    /// Xác nhận đã chuyển sang model đủ tier sau `Escalate`. Chỉ là cam kết của agent/người dùng
+    /// (engine không biết model thật đang chạy), không phải bằng chứng. `AskHuman` không ack được.
+    pub fn ack_task(&mut self, task_id: &str) -> Result<String> {
+        let t = self.task_mut(task_id)?;
+        match &t.next_action {
+            Some(Action::Escalate { .. }) => {
+                let focus = t
+                    .evidence
+                    .iter()
+                    .rev()
+                    .find(|e| !e.passed)
+                    .map(|e| tail(&e.excerpt, 600))
+                    .unwrap_or_default();
+                let tier = t.tier.clone();
+                t.next_action = Some(Action::Retry { focus });
+                let msg = format!("{task_id}: ack escalate, tiếp tục ở tier {tier}");
+                self.event(msg.clone());
+                Ok(msg)
+            }
+            Some(Action::AskHuman { reason }) => Err(PxhError::Validation(format!(
+                "task {task_id} cần người dùng quyết định, không tự ack được: {reason}"
+            ))),
+            _ => Err(PxhError::Validation(format!(
+                "task {task_id} không có escalation nào cần ack"
+            ))),
+        }
+    }
+
     /// Chạy mọi check của task, ghi evidence, áp dụng recovery policy khi fail.
     pub fn verify_task(&mut self, project_root: &Path, task_id: &str) -> Result<String> {
         self.deps_done(task_id)?;
+        if let Some(Action::Escalate { to, .. }) = self
+            .tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .and_then(|t| t.next_action.clone())
+        {
+            return Err(PxhError::Validation(format!(
+                "task {task_id} đang chờ escalate lên tier `{to}`: đổi sang model đủ tier rồi chạy `pxh engine ack {task_id}` trước khi verify"
+            )));
+        }
         let checks = self.task_mut(task_id)?.checks.clone();
         if checks.is_empty() {
             return Err(PxhError::Validation(format!(
@@ -563,11 +602,23 @@ mod tests {
         ));
         assert_eq!(run.escalations, 1);
         assert_eq!(run.tasks[0].tier, "standard");
-        run.verify_task(&root, &id0).unwrap();
+        // Chưa ack thì không được verify tiếp (chốt chặn escalate).
+        assert!(run
+            .verify_task(&root, &id0)
+            .unwrap_err()
+            .to_string()
+            .contains("ack"));
+        run.ack_task(&id0).unwrap();
+        assert!(matches!(
+            run.tasks[0].next_action,
+            Some(Action::Retry { .. })
+        ));
         run.verify_task(&root, &id0).unwrap();
         assert_eq!(run.tasks[0].tier, "premium");
+        run.ack_task(&id0).unwrap();
         run.verify_task(&root, &id0).unwrap();
-        run.verify_task(&root, &id0).unwrap();
+        // AskHuman không tự ack được.
+        assert!(run.ack_task(&id0).is_err());
         assert!(matches!(
             run.tasks[0].next_action,
             Some(Action::AskHuman { .. })

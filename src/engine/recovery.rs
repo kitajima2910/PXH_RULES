@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::exec::tail;
+use crate::engine::exec::focus_lines;
 use crate::engine::verify::Evidence;
 
 pub const TIERS: [&str; 3] = ["economy", "standard", "premium"];
@@ -118,7 +118,7 @@ pub fn decide(
         };
     }
     Action::Retry {
-        focus: tail(excerpt, 600),
+        focus: focus_lines(excerpt, 600),
     }
 }
 

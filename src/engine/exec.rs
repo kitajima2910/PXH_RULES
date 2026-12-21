@@ -1,7 +1,7 @@
 //! Thực thi tiến trình có kiểm soát (không qua shell, có timeout, giới hạn output).
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,6 +36,30 @@ fn read_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>
     })
 }
 
+/// Trên Windows nhiều công cụ (npm, npx, yarn...) là `.cmd`/`.bat`, mà `Command::new("npm")` chỉ
+/// tìm `.exe` nên báo "program not found". Tìm trong PATH theo thứ tự `.exe`, `.cmd`, `.bat`.
+/// Nơi khác (hoặc khi program đã có đường dẫn/đuôi file) giữ nguyên.
+pub fn resolve_program(program: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let p = Path::new(program);
+        if p.extension().is_some() || p.components().count() > 1 {
+            return p.to_path_buf();
+        }
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                for ext in ["exe", "cmd", "bat"] {
+                    let cand = dir.join(format!("{program}.{ext}"));
+                    if cand.is_file() {
+                        return cand;
+                    }
+                }
+            }
+        }
+    }
+    PathBuf::from(program)
+}
+
 /// Chạy `program args` trong `cwd`; kill khi quá `timeout`.
 pub fn run_with_timeout(
     program: &str,
@@ -44,7 +68,7 @@ pub fn run_with_timeout(
     timeout: Duration,
 ) -> ExecResult {
     let start = Instant::now();
-    let spawned = Command::new(program)
+    let spawned = Command::new(resolve_program(program))
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -118,9 +142,125 @@ pub fn tail(s: &str, max: usize) -> String {
     format!("...{t}")
 }
 
+const FAILURE_MARKERS: &[&str] = &[
+    "not ok",
+    "error",
+    "failed",
+    "failure",
+    "panicked",
+    "assert",
+    "expected",
+    "left:",
+    "right:",
+    "traceback",
+    "exception",
+    "✖",
+    "×",
+];
+
+/// Trích các dòng quanh chỗ lỗi (kèm 1 dòng trước, 3 dòng sau), tối đa `max` ký tự.
+/// Output ngắn thì giữ nguyên; không có dấu hiệu lỗi thì lấy phần đuôi.
+pub fn focus_lines(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let lines: Vec<&str> = s.lines().collect();
+    let hit = |l: &str| {
+        let l = l.to_lowercase();
+        FAILURE_MARKERS.iter().any(|m| l.contains(m))
+    };
+    let mut keep = vec![false; lines.len()];
+    let mut any = false;
+    for (i, l) in lines.iter().enumerate() {
+        if hit(l) {
+            any = true;
+            for k in keep
+                .iter_mut()
+                .take((i + 4).min(lines.len()))
+                .skip(i.saturating_sub(1))
+            {
+                *k = true;
+            }
+        }
+    }
+    if !any {
+        return tail(s, max);
+    }
+    let mut out = String::new();
+    let mut gap = false;
+    for (i, l) in lines.iter().enumerate() {
+        if keep[i] {
+            if gap && !out.is_empty() {
+                out.push_str("...\n");
+            }
+            gap = false;
+            if out.chars().count() + l.chars().count() + 1 > max {
+                break;
+            }
+            out.push_str(l);
+            out.push('\n');
+        } else {
+            gap = true;
+        }
+    }
+    out.trim_end().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_lines_finds_failure_not_tail_summary() {
+        let mut out = String::from("TAP version 13\n");
+        for i in 0..80 {
+            out.push_str(&format!("ok {i} - fine test number {i}\n"));
+        }
+        out.push_str(
+            "not ok 81 - trims dashes\n  error: 'Expected values to be strictly equal'\n  expected: 'hi-there'\n",
+        );
+        for i in 0..80 {
+            out.push_str(&format!("# duration_ms {i}.5\n"));
+        }
+        let f = focus_lines(&out, 400);
+        assert!(f.contains("not ok 81") && f.contains("hi-there"));
+        assert!(!f.contains("duration_ms 79"));
+    }
+
+    #[test]
+    fn focus_lines_short_output_unchanged_and_no_marker_uses_tail() {
+        assert_eq!(focus_lines("ok", 100), "ok");
+        let long = "x\n".repeat(500);
+        assert!(focus_lines(&long, 50).starts_with("..."));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_cmd_shims_on_windows() {
+        // `npm` là npm.cmd trên Windows; chỉ kiểm tra khi máy có npm.
+        if Command::new("where")
+            .arg("npm")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            let p = resolve_program("npm");
+            assert!(
+                p.extension().is_some(),
+                "phải resolve ra file có đuôi: {p:?}"
+            );
+            let r = run_with_timeout(
+                "npm",
+                &["--version".into()],
+                Path::new("."),
+                Duration::from_secs(30),
+            );
+            assert!(
+                r.success,
+                "npm --version phải chạy được: {:?}",
+                r.spawn_error
+            );
+        }
+    }
 
     #[test]
     fn tail_keeps_end() {

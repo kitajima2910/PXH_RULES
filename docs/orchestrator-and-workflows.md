@@ -27,7 +27,7 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 | `intent` | Chấm điểm intent theo token (không khớp nhầm `add` trong `address`), thêm `confidence`, `domains`, `complexity` (0–10). `classify_intent_and_workflow` giữ nguyên chữ ký và gọi lại module này. |
 | `context` | Context Compiler: chọn rules theo intent/domain, tối đa 3 skill trusted khớp, tối đa 8 source file xếp hạng theo term khớp path/nội dung, trong ngân sách token ước lượng (`bytes/4`, mặc định 6000). Báo `reduction` so với nạp toàn bộ corpus. Động từ chung (`add`, `fix`, `build`...) không bị bỏ hẳn: chúng là "soft term", chỉ được tính khi xuất hiện như định danh trong code (`fn add`, `add(`, `add_item`), không tính khi chỉ là văn xuôi. |
 | `plan` | Phân rã level trong `workflows/adaptive.json` thành DAG task (dependency, acceptance criteria, check). Intent read-only không bao giờ sinh bước ghi. Task `Verify`/`Doc Sync` là `deterministic` (không tốn model call). Kiểm tra id trùng, dependency thiếu, chu trình. |
-| `verify` | Check: `test_runner`, `doc_sync`, `file_exists`, `file_contains`, `command`. `command` chạy không qua shell, có timeout 300s, chỉ cho `cargo, npm, pytest, node, python, python3, go, git` (git chỉ `status/diff/log/show/rev-parse`). Đường dẫn phải tương đối, không chứa `..`. Mỗi lần chạy ghi evidence (exit code, thời lượng, trích output). |
+| `verify` | Check: `test_runner`, `doc_sync`, `file_exists`, `file_contains`, `command`. `command` chạy không qua shell (trên Windows tự resolve `.exe`/`.cmd`/`.bat` trong PATH, nên `npm`, `npx` chạy được), có timeout 300s, chỉ cho `cargo, npm, pytest, node, python, python3, go, git` (git chỉ `status/diff/log/show/rev-parse`). Đường dẫn phải tương đối, không chứa `..`. Mỗi lần chạy ghi evidence (exit code, thời lượng, trích các dòng quanh chỗ lỗi như `not ok`, `panicked`, `expected`, không chỉ phần đuôi output). `add-check ... cmd <program> [args]` nhận đối số bắt đầu bằng `-` (vd. `cmd node --test`); nếu cần `--run ID` thì đặt trước task. |
 | `recovery` | Sau khi check fail: `Retry` (context thu hẹp vào lỗi, tối đa 2 lần/tier) → `Escalate` (economy → standard → premium khi lỗi lặp lại giống hệt hoặc hết retry) → `AskHuman` (tier cao nhất, thiếu tool, check bị từ chối). Tier là mức trừu tượng; adapter/người dùng ánh xạ sang model cụ thể. Tier khởi đầu theo `complexity` (+1 khi context vượt ngân sách). |
 | `state` | Checkpoint nguyên tử (ghi tạm + rename) vào `.pxh/runs/<id>.json` (đã thêm vào `.gitignore`). `pxh engine resume` tải lại sau khi mất phiên; state bị sửa tay vẫn bị validate lại DAG và allowlist khi load. |
 
@@ -36,6 +36,7 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 - `pxh engine plan <prompt>`: classify + compile + decompose + tạo run.
 - `pxh engine status [--run ID] [--json]` / `resume [--run ID]`: trạng thái và task sẵn sàng.
 - `pxh engine add-check <task> exists <path> | contains <path> <text> | cmd <program> [args] | tests | docs`.
+- `pxh engine rm-check <task> <index>`: gỡ check theo số thứ tự 1-based (xem `status`). Không lách được chốt chặn Escalate.
 - `pxh engine verify <task>`: chạy check, ghi evidence, áp dụng recovery policy.
 - `pxh engine complete <task> --note "..."`: chỉ cho task không có check; kết quả là *attested*, không bao giờ *verified*.
 - `pxh engine escalate <task> --reason "..."`: nâng tier thủ công.

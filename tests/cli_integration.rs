@@ -566,3 +566,51 @@ fn test_engine_report_and_escalation_instruction() {
     .unwrap()
     .contains("PXH Engine Report"));
 }
+
+#[test]
+fn test_add_check_accepts_hyphen_args_and_rm_check() {
+    use clap::Parser;
+    use pxh::commands::{Cli, Commands};
+    use pxh::engine::cli::EngineAction;
+
+    let cli = Cli::try_parse_from([
+        "pxh",
+        "engine",
+        "add-check",
+        "t4-implement",
+        "cmd",
+        "node",
+        "--test",
+    ])
+    .expect("`--test` sau program phải được giữ nguyên, không cần `--`");
+    match cli.command {
+        Commands::Engine {
+            action: EngineAction::AddCheck { spec, .. },
+        } => {
+            assert_eq!(spec, vec!["cmd", "node", "--test"]);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert!(Cli::try_parse_from(["pxh", "engine", "rm-check", "t4-implement", "1"]).is_ok());
+}
+
+#[test]
+fn test_npm_runner_is_executable_on_every_platform() {
+    // Regression: trên Windows `npm` là npm.cmd nên trước đây báo "program not found".
+    let has_npm = std::process::Command::new(if cfg!(windows) { "where" } else { "which" })
+        .arg("npm")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_npm {
+        return;
+    }
+    let proj = TempDir::new("pxh-npm-proj");
+    fs::write(
+        proj.0.join("package.json"),
+        r#"{"name":"t","version":"1.0.0","scripts":{"test":"node -e \"process.exit(0)\""}}"#,
+    )
+    .unwrap();
+    let (out, ok) = handle_test(&proj.0, true).unwrap();
+    assert!(ok, "pxh test --run phải chạy được npm: {out}");
+    assert!(out.contains("Verification Status: Verified"), "{out}");
+}

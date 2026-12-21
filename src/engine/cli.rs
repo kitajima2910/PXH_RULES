@@ -50,8 +50,17 @@ pub enum EngineAction {
     /// Gắn check deterministic vào task: exists <path> | contains <path> <text> | cmd <program> [args...]
     AddCheck {
         task: String,
-        #[arg(required = true)]
+        /// Mọi đối số sau `cmd <program>` được giữ nguyên kể cả khi bắt đầu bằng `-`;
+        /// nếu cần `--run ID` thì đặt TRƯỚC task.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         spec: Vec<String>,
+        #[arg(long)]
+        run: Option<String>,
+    },
+    /// Gỡ check khỏi task theo số thứ tự 1-based (xem `pxh engine status`)
+    RmCheck {
+        task: String,
+        index: usize,
         #[arg(long)]
         run: Option<String>,
     },
@@ -431,6 +440,12 @@ pub fn handle_engine(
             } else {
                 Ok(render_report(&rows))
             }
+        }
+        EngineAction::RmCheck { task, index, run } => {
+            let mut r = load(project_root, run.as_deref())?;
+            let msg = r.remove_check(&task, index)?;
+            save(project_root, &mut r)?;
+            Ok(msg)
         }
         EngineAction::Ack { task, run } => {
             let mut r = load(project_root, run.as_deref())?;

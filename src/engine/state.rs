@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::context::CompiledContext;
-use crate::engine::exec::tail;
 use crate::engine::plan::{runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{classify_failure, decide, next_tier, signature, Action};
 use crate::engine::verify::{now_secs, run_check, validate_check, Check};
@@ -158,6 +157,34 @@ impl Run {
         Ok(())
     }
 
+    /// Gỡ check (1-based). Task đã verified phải verify/complete lại; lỗi Retry cũ bị xóa vì
+    /// thuộc về check đã gỡ. Escalate/AskHuman giữ nguyên để không lách chốt chặn.
+    pub fn remove_check(&mut self, task_id: &str, index: usize) -> Result<String> {
+        let t = self.task_mut(task_id)?;
+        if index == 0 || index > t.checks.len() {
+            return Err(PxhError::Validation(format!(
+                "task {task_id} có {} check; index hợp lệ: 1..={}",
+                t.checks.len(),
+                t.checks.len()
+            )));
+        }
+        let removed = t.checks.remove(index - 1);
+        if t.status == Status::Done {
+            t.status = Status::Pending;
+        }
+        t.verified = false;
+        if matches!(t.next_action, Some(Action::Retry { .. })) {
+            t.next_action = None;
+            t.last_signature = None;
+            if t.status == Status::Failed {
+                t.status = Status::Pending;
+            }
+        }
+        let msg = format!("{task_id}: đã gỡ check [{index}] {}", removed.label());
+        self.event(msg.clone());
+        Ok(msg)
+    }
+
     fn deps_done(&self, task_id: &str) -> Result<()> {
         let t = self
             .tasks
@@ -196,7 +223,7 @@ impl Run {
                     .iter()
                     .rev()
                     .find(|e| !e.passed)
-                    .map(|e| tail(&e.excerpt, 600))
+                    .map(|e| crate::engine::exec::focus_lines(&e.excerpt, 600))
                     .unwrap_or_default();
                 let tier = t.tier.clone();
                 t.next_action = Some(Action::Retry { focus });
@@ -486,8 +513,8 @@ pub fn render_status(run: &Run) -> String {
             for a in &t.acceptance {
                 l.push(format!("      - AC: {a}"));
             }
-            for c in &t.checks {
-                l.push(format!("      - check: {}", c.label()));
+            for (i, c) in t.checks.iter().enumerate() {
+                l.push(format!("      - check[{}]: {}", i + 1, c.label()));
             }
         }
         if let Some(a) = &t.next_action {
@@ -636,6 +663,47 @@ mod tests {
         });
         save(&root, &mut run).unwrap();
         assert!(load(&root, None).is_err());
+    }
+
+    #[test]
+    fn remove_check_resets_state_and_validates_index() {
+        let root = tmp("rm");
+        let mut run = make_run(&root);
+        let id0 = run.tasks[0].id.clone();
+        run.add_check(
+            &id0,
+            Check::FileExists {
+                path: "missing.txt".into(),
+            },
+        )
+        .unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        assert_eq!(run.tasks[0].status, Status::Failed);
+        assert!(run.remove_check(&id0, 0).is_err());
+        assert!(run.remove_check(&id0, 2).is_err());
+        run.remove_check(&id0, 1).unwrap();
+        assert!(run.tasks[0].checks.is_empty());
+        assert_eq!(run.tasks[0].status, Status::Pending);
+        assert!(run.tasks[0].next_action.is_none());
+        // Không thể dùng rm-check để lách chốt chặn Escalate.
+        run.add_check(
+            &id0,
+            Check::FileExists {
+                path: "missing.txt".into(),
+            },
+        )
+        .unwrap();
+        // attempts_at_tier vẫn giữ lượt thử trước đó nên lần fail này đã chạm ngưỡng.
+        run.verify_task(&root, &id0).unwrap();
+        assert!(matches!(
+            run.tasks[0].next_action,
+            Some(Action::Escalate { .. })
+        ));
+        run.remove_check(&id0, 1).unwrap();
+        assert!(matches!(
+            run.tasks[0].next_action,
+            Some(Action::Escalate { .. })
+        ));
     }
 
     #[test]

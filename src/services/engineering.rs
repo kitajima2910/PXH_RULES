@@ -153,7 +153,7 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
         ));
     }
 
-    let output = Command::new(&runner.command)
+    let output = Command::new(crate::engine::exec::resolve_program(&runner.command))
         .args(&runner.args)
         .current_dir(project_root)
         .output()?;

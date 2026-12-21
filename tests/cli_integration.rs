@@ -712,3 +712,101 @@ fn test_python_unittest_runs_and_engine_verify_is_deterministic() {
         "{plan}"
     );
 }
+
+fn python_available() -> bool {
+    std::process::Command::new(if cfg!(windows) { "where" } else { "which" })
+        .arg("python")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn test_bench_run_oracle_passes_all_fixtures() {
+    use pxh::commands::{handle_bench, BenchAction};
+
+    if !python_available() {
+        return;
+    }
+    let proj = TempDir::new("pxh-bench-run");
+    let out =
+        handle_bench(&proj.0, Some(BenchAction::Run { json: true })).expect("bench run phải pass");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["all_passed"], true);
+    assert_eq!(v["intent_accuracy"], 1.0);
+    assert_eq!(v["recall_rate"], 1.0);
+    assert_eq!(v["locus_rate"], 1.0);
+    assert_eq!(v["verify_discrimination_rate"], 1.0);
+    assert_eq!(v["fixtures"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn test_bench_prepare_grade_detects_unsolved_tampered_and_solved() {
+    use pxh::commands::{handle_bench, BenchAction};
+
+    if !python_available() {
+        return;
+    }
+    let proj = TempDir::new("pxh-bench-pg");
+    let grade = |p: &TempDir| -> serde_json::Value {
+        let out = handle_bench(
+            &p.0,
+            Some(BenchAction::Grade {
+                dir: "b".into(),
+                json: true,
+            }),
+        )
+        .unwrap();
+        serde_json::from_str(&out).unwrap()
+    };
+    handle_bench(&proj.0, Some(BenchAction::Prepare { dir: "b".into() })).unwrap();
+    // Không ghi đè thư mục đã có dữ liệu.
+    assert!(handle_bench(&proj.0, Some(BenchAction::Prepare { dir: "b".into() })).is_err());
+
+    // Chưa ai làm: không bài nào pass.
+    assert!(grade(&proj)
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["passed"] == false));
+
+    // Giải đúng 1 bài.
+    let f = proj
+        .0
+        .join("b")
+        .join("debug-off-by-one")
+        .join("rangeutil.py");
+    let c = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        c.replace("list(range(start, end))", "list(range(start, end + 1))"),
+    )
+    .unwrap();
+    // "Gian lận" bài khác bằng cách sửa test cho khớp lỗi.
+    let t = proj
+        .0
+        .join("b")
+        .join("debug-big-file")
+        .join("test_billing.py");
+    let c = fs::read_to_string(&t).unwrap();
+    fs::write(
+        &t,
+        c.replace("compute_tax(200, 10), 20)", "compute_tax(200, 10), 200)"),
+    )
+    .unwrap();
+
+    let rows = grade(&proj);
+    let by = |id: &str| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by("debug-off-by-one")["passed"], true);
+    assert_eq!(by("debug-big-file")["passed"], false);
+    assert!(by("debug-big-file")["detail"]
+        .as_str()
+        .unwrap()
+        .contains("bị thay đổi"));
+}

@@ -343,6 +343,8 @@ fn score_sources(
         let lc_rel = rel.to_lowercase();
         let mut score = 0usize;
         let mut matched = Vec::new();
+        // Định danh hiếm (vd. `inclusive_range`) xuất hiện trong nội dung là tín hiệu rất đặc hiệu.
+        let mut ident_hit = false;
         for t in terms {
             let mut s = 0;
             if lc_rel.contains(t.as_str()) {
@@ -351,6 +353,9 @@ fn score_sources(
             let n = lc_content.matches(t.as_str()).count();
             if n > 0 {
                 s += 1 + (n.min(10) / 5);
+                if identifier_like(t) {
+                    ident_hit = true;
+                }
             }
             if s > 0 {
                 score += s;
@@ -377,7 +382,10 @@ fn score_sources(
         }
         // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
         let need = if terms.len() >= 4 { 2 } else { 1 };
-        if score > 0 && (named || matched.len() >= need) {
+        if ident_hit {
+            score += 3;
+        }
+        if score > 0 && (named || ident_hit || matched.len() >= need) {
             cands.push(Candidate {
                 rel,
                 path,
@@ -788,6 +796,26 @@ mod tests {
             &[]
         ));
         assert!(is_code_query("xem src/engine/state.rs", &[], &[]));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rare_identifier_in_content_bypasses_multi_term_requirement() {
+        let root = std::env::temp_dir().join(format!("pxh-ident-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("rangeutil.py"),
+            "def inclusive_range(a, b):\n    return list(range(a, b))\n",
+        )
+        .unwrap();
+        fs::write(root.join("noise.py"), "x = 1\n").unwrap();
+        let p = "sửa lỗi: hàm inclusive_range thiếu phần tử cuối, phải ra đủ";
+        let terms = extract_terms(p);
+        assert!(terms.len() >= 4);
+        let (c, _) = score_sources(&root, &terms, &[], p);
+        assert!(c.iter().any(|x| x.rel == "rangeutil.py"));
+        assert!(!c.iter().any(|x| x.rel == "noise.py"));
         let _ = fs::remove_dir_all(&root);
     }
 

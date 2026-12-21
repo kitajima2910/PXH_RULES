@@ -94,11 +94,33 @@ pub enum Commands {
         #[command(subcommand)]
         action: EngineAction,
     },
+    /// Benchmark nhỏ: đo engine bằng fixture oracle, hoặc tạo/chấm bài cho model bất kỳ
+    Bench {
+        #[command(subcommand)]
+        action: Option<BenchAction>,
+    },
     /// Inspect test strategy and optionally run detected project tests
     Test {
         /// Execute the detected test runner
         #[arg(long)]
         run: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BenchAction {
+    /// Chạy fixture oracle (deterministic): intent, context recall/locus, verify fail->pass
+    Run {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tạo các bài code có lỗi/thiếu vào thư mục rỗng để agent/model tự làm
+    Prepare { dir: String },
+    /// Chấm các bài trong thư mục bằng test thật
+    Grade {
+        dir: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -476,6 +498,34 @@ pub fn handle_test(project_root: &Path, run: bool) -> Result<(String, bool)> {
     }
 }
 
+pub fn handle_bench(project_root: &Path, action: Option<BenchAction>) -> Result<String> {
+    use crate::engine::bench;
+    match action.unwrap_or(BenchAction::Run { json: false }) {
+        BenchAction::Run { json } => {
+            let r = bench::run()?;
+            let out = if json {
+                serde_json::to_string_pretty(&r)?
+            } else {
+                bench::render_report(&r)
+            };
+            if r.all_passed {
+                Ok(out)
+            } else {
+                Err(PxhError::Validation(out))
+            }
+        }
+        BenchAction::Prepare { dir } => bench::prepare(&project_root.join(dir)),
+        BenchAction::Grade { dir, json } => {
+            let rows = bench::grade(&project_root.join(dir))?;
+            if json {
+                Ok(serde_json::to_string_pretty(&rows)?)
+            } else {
+                Ok(bench::render_grade(&rows))
+            }
+        }
+    }
+}
+
 pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Result<String> {
     let resolved = resolve_config(project_root, Some(global_dir))?;
     let ctx = detect_project_context(project_root);
@@ -499,7 +549,7 @@ pub fn handle_hmc(project_root: &Path, global_dir: &Path, prompt: &str) -> Resul
         .map(|c| c.id.as_str())
         .collect();
     Ok(format!(
-        "{dashboard}\nEngine         : confidence {:.2} | complexity {}/10 | tier gợi ý {} | domains {}{}\nUnverified Cap : {}\nEngine Commands: pxh engine context | plan | status | resume | add-check | rm-check | verify | complete | ack | escalate | report",
+        "{dashboard}\nEngine         : confidence {:.2} | complexity {}/10 | tier gợi ý {} | domains {}{}\nUnverified Cap : {}\nEngine Commands: pxh engine context | plan | status | resume | add-check | rm-check | verify | complete | ack | escalate | report | pxh bench run|prepare|grade",
         class.confidence,
         class.complexity,
         crate::engine::recovery::tier_for_complexity(class.complexity),
@@ -542,6 +592,7 @@ pub fn dispatch(
         Commands::Roadmap { init } => handle_doc_command(project_root, "ROADMAP.md", init),
         Commands::Tasks { init } => handle_doc_command(project_root, "TASKS.md", init),
         Commands::Review => Ok(handle_review(project_root)),
+        Commands::Bench { action } => handle_bench(project_root, action),
         Commands::Engine { action } => handle_engine(project_root, &global_dir, action),
         Commands::Test { run } => {
             let (out, ok) = handle_test(project_root, run)?;

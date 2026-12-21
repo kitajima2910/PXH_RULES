@@ -30,48 +30,22 @@ const TEXT_EXT: &[&str] = &[
     "php", "sql", "txt",
 ];
 const STOPWORDS: &[&str] = &[
-    "the",
-    "and",
-    "for",
-    "with",
-    "that",
-    "this",
-    "from",
-    "into",
-    "các",
-    "của",
-    "và",
-    "cho",
-    "một",
-    "những",
-    "trong",
-    "khi",
-    "được",
-    "không",
-    "file",
-    "code",
-    "project",
-    "task",
-    "all",
-    "use",
+    "the", "and", "for", "with", "that", "this", "from", "into", "các", "của", "và", "cho", "một",
+    "những", "trong", "khi", "được", "không", "file", "code", "project", "task", "all", "use",
     // từ chỉ hành động/chung chung: không giúp định vị file
+    "build", "tạo", "sửa", "thêm", "viết", "src", "test", "tests", "need", "should", "lỗi",
+];
+
+/// Động từ/từ chung chung: bỏ qua trong văn xuôi, nhưng vẫn là tín hiệu mạnh khi xuất hiện
+/// như một định danh trong code (vd. `fn add`, `add(`, `add_item`).
+const SOFT_TERMS: &[&str] = &[
     "add",
     "fix",
     "implement",
     "create",
     "build",
-    "tạo",
-    "sửa",
-    "thêm",
-    "viết",
-    "src",
-    "test",
-    "tests",
     "make",
     "update",
-    "need",
-    "should",
-    "lỗi",
     "bug",
 ];
 
@@ -92,12 +66,41 @@ pub struct CompiledContext {
     /// 1 - selected/full (0..1): phần context được loại bỏ.
     pub reduction: f32,
     pub terms: Vec<String>,
+    /// Từ mềm chỉ được tính khi xuất hiện như định danh trong code.
+    pub soft_terms: Vec<String>,
     pub items: Vec<ContextItem>,
     pub dropped_for_budget: Vec<String>,
 }
 
 pub fn est_tokens(bytes: usize) -> usize {
     bytes.div_ceil(4)
+}
+
+/// Từ mềm có trong prompt (xem `SOFT_TERMS`).
+pub fn extract_soft_terms(prompt: &str) -> Vec<String> {
+    let lower = prompt.to_lowercase();
+    let words: BTreeSet<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .collect();
+    SOFT_TERMS
+        .iter()
+        .filter(|t| words.contains(*t))
+        .map(|t| t.to_string())
+        .collect()
+}
+
+/// `t` xuất hiện như định danh trong code (không tính văn xuôi).
+fn is_identifier_use(lc_content: &str, t: &str) -> bool {
+    [
+        format!("{t}("),
+        format!("fn {t}"),
+        format!("def {t}"),
+        format!("function {t}"),
+        format!("{t}_"),
+        format!("_{t}"),
+    ]
+    .iter()
+    .any(|p| lc_content.contains(p.as_str()))
 }
 
 pub fn extract_terms(prompt: &str) -> Vec<String> {
@@ -108,7 +111,11 @@ pub fn extract_terms(prompt: &str) -> Vec<String> {
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
     {
         let w = w.trim_matches(|c| c == '-' || c == '_');
-        if w.chars().count() >= 3 && !STOPWORDS.contains(&w) && seen.insert(w.to_string()) {
+        if w.chars().count() >= 3
+            && !STOPWORDS.contains(&w)
+            && !SOFT_TERMS.contains(&w)
+            && seen.insert(w.to_string())
+        {
             out.push(w.to_string());
         }
     }
@@ -183,7 +190,11 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, std::path::PathBuf, u64)
     }
 }
 
-fn score_sources(project_root: &Path, terms: &[String]) -> (Vec<Candidate>, usize) {
+fn score_sources(
+    project_root: &Path,
+    terms: &[String],
+    soft: &[String],
+) -> (Vec<Candidate>, usize) {
     let mut files = Vec::new();
     walk(project_root, project_root, &mut files);
     let mut total_bytes = 0usize;
@@ -208,6 +219,12 @@ fn score_sources(project_root: &Path, terms: &[String]) -> (Vec<Candidate>, usiz
             }
             if s > 0 {
                 score += s;
+                matched.push(t.clone());
+            }
+        }
+        for t in soft {
+            if is_identifier_use(&lc_content, t) {
+                score += 3;
                 matched.push(t.clone());
             }
         }
@@ -240,6 +257,7 @@ pub fn compile(
     budget_tokens: usize,
 ) -> CompiledContext {
     let terms = extract_terms(prompt);
+    let soft = extract_soft_terms(prompt);
     let mut items = Vec::new();
     let mut dropped = Vec::new();
     let mut used = 0usize;
@@ -312,7 +330,7 @@ pub fn compile(
     }
 
     // Source files.
-    let (cands, corpus_bytes) = score_sources(project_root, &terms);
+    let (cands, corpus_bytes) = score_sources(project_root, &terms, &soft);
     full += est_tokens(corpus_bytes);
     let mut picked = 0;
     for c in cands {
@@ -346,6 +364,7 @@ pub fn compile(
         full_corpus_tokens: full,
         reduction,
         terms,
+        soft_terms: soft,
         items,
         dropped_for_budget: dropped,
     }
@@ -368,6 +387,12 @@ pub fn render(ctx: &CompiledContext) -> String {
             ctx.terms.join(", ")
         }
     ));
+    if !ctx.soft_terms.is_empty() {
+        l.push(format!(
+            "Soft terms (chỉ tính khi là định danh trong code): {}",
+            ctx.soft_terms.join(", ")
+        ));
+    }
     for i in &ctx.items {
         l.push(format!(
             "  [{:<6}] {} (~{} tok) - {}",
@@ -391,6 +416,40 @@ mod tests {
     fn terms_dedupe_and_filter() {
         let t = extract_terms("Fix the parser parser và cache src");
         assert_eq!(t, vec!["parser", "cache"]);
+    }
+
+    #[test]
+    fn soft_terms_kept_separately() {
+        assert_eq!(extract_soft_terms("sửa hàm add và fix"), vec!["add", "fix"]);
+        assert!(extract_terms("sửa hàm add").iter().all(|t| t != "add"));
+    }
+
+    #[test]
+    fn soft_term_only_counts_as_identifier() {
+        assert!(is_identifier_use("pub fn add(a: i32)", "add"));
+        assert!(is_identifier_use("let x = add_item(1);", "add"));
+        assert!(!is_identifier_use("we should add more docs here", "add"));
+    }
+
+    #[test]
+    fn identifier_file_outranks_prose_for_soft_term() {
+        let root = std::env::temp_dir().join(format!("pxh-soft-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("math.rs"),
+            "pub fn add(a: i32, b: i32) -> i32 { a - b }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("notes.md"),
+            "we should add more docs and add examples later\n",
+        )
+        .unwrap();
+        let (c, _) = score_sources(&root, &[], &["add".to_string()]);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].rel, "math.rs");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

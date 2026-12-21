@@ -34,7 +34,20 @@ const STOPWORDS: &[&str] = &[
     "những", "trong", "khi", "được", "không", "file", "code", "project", "task", "all", "use",
     // từ chỉ hành động/chung chung: không giúp định vị file
     "build", "tạo", "sửa", "thêm", "viết", "src", "test", "tests", "need", "should", "lỗi",
+    // từ nối/hư từ tiếng Việt và tiếng Anh chung chung: gây nhiễu xếp hạng
+    "tại", "sao", "xem", "sau", "nhận", "hàm", "vẫn", "đúng", "đang", "này", "đó", "thì", "nào",
+    "có", "sẽ", "đã", "rồi", "nếu", "hoặc", "mà", "để", "từ", "với", "về", "ra", "vào", "lên",
+    "như", "cũng", "chỉ", "còn", "giúp", "hãy", "làm", "cần", "phải", "muốn", "thế", "nhưng",
+    "vậy", "đây", "mọi", "bằng", "khác", "gì", "how", "why", "what", "please", "does", "not",
+    "are", "was", "can", "you", "but", "have", "has", "when", "then",
 ];
+
+/// File lớn hơn mức này (hoặc không vừa ngân sách còn lại) chỉ được trích đoạn quanh chỗ khớp.
+const MAX_FULL_FILE_TOKENS: usize = 1200;
+const MAX_EXCERPT_TOKENS: usize = 1500;
+const EXCERPT_BEFORE: usize = 3;
+const EXCERPT_AFTER: usize = 40;
+const OUTLINE_LINES: usize = 60;
 
 /// Động từ/từ chung chung: bỏ qua trong văn xuôi, nhưng vẫn là tín hiệu mạnh khi xuất hiện
 /// như một định danh trong code (vd. `fn add`, `add(`, `add_item`).
@@ -55,6 +68,9 @@ pub struct ContextItem {
     pub name: String,
     pub est_tokens: usize,
     pub reason: String,
+    /// Khi chỉ trích đoạn: các khoảng dòng `[từ, đến]` (1-based, gồm cả hai đầu). Rỗng = cả file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<[usize; 2]>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -151,6 +167,7 @@ fn rules_for(intent: &str, project_type: &str, domains: &[&str]) -> Vec<(&'stati
 
 struct Candidate {
     rel: String,
+    path: std::path::PathBuf,
     bytes: usize,
     score: usize,
     matched: Vec<String>,
@@ -204,6 +221,107 @@ fn mentions_file(prompt_lc: &str, name: &str) -> bool {
     })
 }
 
+fn is_doc(lc_rel: &str) -> bool {
+    lc_rel.ends_with(".md") || lc_rel.ends_with(".txt")
+}
+
+/// Prompt có định danh (`ack_task`), từ mềm dạng định danh, hoặc tên file/đường dẫn.
+fn is_code_query(prompt: &str, terms: &[String], soft: &[String]) -> bool {
+    terms.iter().any(|t| t.contains('_'))
+        || !soft.is_empty()
+        || prompt.split_whitespace().any(|w| {
+            let w = w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '.' || c == '/'));
+            w.contains('/')
+                || w.rsplit_once('.')
+                    .is_some_and(|(stem, ext)| !stem.is_empty() && TEXT_EXT.contains(&ext))
+        })
+}
+
+fn identifier_like(t: &str) -> bool {
+    t.contains('_') || t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_alphabetic())
+}
+
+/// Chọn các khoảng dòng quanh chỗ khớp (ưu tiên định danh), tối đa `max_tokens`.
+/// Trả về (khoảng dòng 1-based, số byte đã chọn). Không có chỗ khớp: lấy phần đầu làm outline.
+fn excerpt_ranges(
+    content: &str,
+    anchors: &[String],
+    max_tokens: usize,
+) -> (Vec<[usize; 2]>, usize) {
+    let lines: Vec<&str> = content.lines().collect();
+    if lines.is_empty() {
+        return (vec![], 0);
+    }
+    let lc: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
+    let mut scored: Vec<(usize, usize)> = lc
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let s = anchors
+                .iter()
+                .filter(|a| l.contains(a.as_str()))
+                .map(|a| if identifier_like(a) { 3 } else { 1 })
+                .sum::<usize>();
+            (s, i)
+        })
+        .filter(|(s, _)| *s > 0)
+        .collect();
+    let max_bytes = max_tokens * 4;
+    let mut ranges: Vec<(usize, usize)> = Vec::new(); // 0-based, gồm cả hai đầu
+    let mut bytes = 0usize;
+    let span_bytes = |a: usize, b: usize| lines[a..=b].iter().map(|l| l.len() + 1).sum::<usize>();
+    if scored.is_empty() {
+        let end = lines.len().min(OUTLINE_LINES) - 1;
+        let mut e = end;
+        while e > 0 && span_bytes(0, e) > max_bytes {
+            e -= 1;
+        }
+        return (vec![[1, e + 1]], span_bytes(0, e));
+    }
+    // Điểm cao trước; hòa thì dòng đứng trước.
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, i) in scored {
+        if ranges.iter().any(|(a, b)| i >= *a && i <= *b) {
+            continue;
+        }
+        let a = i.saturating_sub(EXCERPT_BEFORE);
+        let b = (i + EXCERPT_AFTER).min(lines.len() - 1);
+        // Cắt phần chồng với đoạn đã chọn.
+        let (mut a, mut b) = (a, b);
+        for (ra, rb) in &ranges {
+            if a >= *ra && a <= *rb {
+                a = rb + 1;
+            }
+            if b >= *ra && b <= *rb && *ra > a {
+                b = ra - 1;
+            }
+        }
+        if a > b {
+            continue;
+        }
+        // Cửa sổ không vừa ngân sách còn lại thì co dần phần phía sau, miễn vẫn bao dòng khớp.
+        while b > i && bytes + span_bytes(a, b) > max_bytes {
+            b -= 1;
+        }
+        let cost = span_bytes(a, b);
+        if a > b || bytes + cost > max_bytes {
+            continue;
+        }
+        bytes += cost;
+        ranges.push((a, b));
+    }
+    ranges.sort();
+    // Gộp các đoạn liền kề.
+    let mut merged: Vec<[usize; 2]> = Vec::new();
+    for (a, b) in ranges {
+        match merged.last_mut() {
+            Some(last) if a <= last[1] => last[1] = last[1].max(b + 1),
+            _ => merged.push([a + 1, b + 1]),
+        }
+    }
+    (merged, bytes)
+}
+
 fn score_sources(
     project_root: &Path,
     terms: &[String],
@@ -211,6 +329,7 @@ fn score_sources(
     prompt: &str,
 ) -> (Vec<Candidate>, usize) {
     let prompt_lc = prompt.to_lowercase();
+    let code_query = is_code_query(prompt, terms, soft);
     let mut files = Vec::new();
     walk(project_root, project_root, &mut files);
     let mut total_bytes = 0usize;
@@ -244,6 +363,11 @@ fn score_sources(
                 matched.push(t.clone());
             }
         }
+        // Query mang tính code (định danh/đường dẫn): tài liệu markdown/text bị giảm trọng số để
+        // không lấn át mã nguồn chỉ vì chứa các từ thường.
+        if code_query && is_doc(&lc_rel) && score > 1 {
+            score /= 2;
+        }
         // File được gọi đích danh trong prompt (tên file hoặc đường dẫn) luôn được chọn.
         let base = lc_rel.rsplit('/').next().unwrap_or(&lc_rel);
         let named = mentions_file(&prompt_lc, &lc_rel) || mentions_file(&prompt_lc, base);
@@ -256,6 +380,7 @@ fn score_sources(
         if score > 0 && (named || matched.len() >= need) {
             cands.push(Candidate {
                 rel,
+                path,
                 bytes: len as usize,
                 score,
                 matched,
@@ -292,6 +417,7 @@ pub fn compile(
         name: "PXH_HMC.md".into(),
         est_tokens: hmc_tokens,
         reason: "nguồn quy tắc trung tâm".into(),
+        ranges: vec![],
     });
     used += hmc_tokens;
 
@@ -310,6 +436,7 @@ pub fn compile(
                     name: name.into(),
                     est_tokens: t,
                     reason,
+                    ranges: vec![],
                 });
             } else {
                 dropped.push(name.to_string());
@@ -346,6 +473,7 @@ pub fn compile(
                 name: s.id.clone(),
                 est_tokens: t,
                 reason: format!("khớp {sc} tín hiệu"),
+                ranges: vec![],
             });
         } else {
             dropped.push(format!("skill:{}", s.id));
@@ -356,24 +484,67 @@ pub fn compile(
     let (cands, corpus_bytes) = score_sources(project_root, &terms, &soft, prompt);
     full += est_tokens(corpus_bytes);
     let mut picked = 0;
+    let anchors: Vec<String> = terms.iter().chain(soft.iter()).cloned().collect();
     for c in cands {
         if picked >= MAX_SELECTED_FILES {
             dropped.push(c.rel);
             continue;
         }
-        let t = est_tokens(c.bytes);
-        if used + t <= budget_tokens {
-            used += t;
+        let full_t = est_tokens(c.bytes);
+        let remaining = budget_tokens.saturating_sub(used);
+        if full_t <= MAX_FULL_FILE_TOKENS && full_t <= remaining {
+            used += full_t;
             picked += 1;
             items.push(ContextItem {
                 kind: "source",
                 name: c.rel,
-                est_tokens: t,
+                est_tokens: full_t,
                 reason: format!("khớp: {}", c.matched.join(", ")),
+                ranges: vec![],
             });
-        } else {
-            dropped.push(c.rel);
+            continue;
         }
+        // File lớn hoặc không vừa ngân sách: chỉ trích đoạn quanh chỗ khớp.
+        let allow = remaining.min(MAX_EXCERPT_TOKENS);
+        if allow < 100 {
+            dropped.push(c.rel);
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&c.path) else {
+            dropped.push(c.rel);
+            continue;
+        };
+        // Term trùng với chính đường dẫn file (vd. `engine`, `state` trong src/engine/state.rs)
+        // khớp mọi dòng `use`/import nên không giúp định vị; chỉ giữ nếu là định danh.
+        let lc_rel = c.rel.to_lowercase();
+        let file_anchors: Vec<String> = anchors
+            .iter()
+            .filter(|a| identifier_like(a) || !lc_rel.contains(a.as_str()))
+            .cloned()
+            .collect();
+        let (ranges, bytes) = excerpt_ranges(&content, &file_anchors, allow);
+        if ranges.is_empty() || bytes == 0 {
+            dropped.push(c.rel);
+            continue;
+        }
+        let t = est_tokens(bytes);
+        used += t;
+        picked += 1;
+        let span = ranges
+            .iter()
+            .map(|r| format!("{}-{}", r[0], r[1]))
+            .collect::<Vec<_>>()
+            .join(",");
+        items.push(ContextItem {
+            kind: "source",
+            name: c.rel,
+            est_tokens: t,
+            reason: format!(
+                "trích đoạn dòng {span} (file ~{full_t} tok) - khớp: {}",
+                c.matched.join(", ")
+            ),
+            ranges,
+        });
     }
 
     let reduction = if full == 0 {
@@ -419,7 +590,22 @@ pub fn render(ctx: &CompiledContext) -> String {
     for i in &ctx.items {
         l.push(format!(
             "  [{:<6}] {} (~{} tok) - {}",
-            i.kind, i.name, i.est_tokens, i.reason
+            i.kind,
+            if i.ranges.is_empty() {
+                i.name.clone()
+            } else {
+                format!(
+                    "{}:{}",
+                    i.name,
+                    i.ranges
+                        .iter()
+                        .map(|r| format!("{}-{}", r[0], r[1]))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            },
+            i.est_tokens,
+            i.reason
         ));
     }
     if !ctx.dropped_for_budget.is_empty() {
@@ -508,6 +694,100 @@ mod tests {
             c.iter().map(|x| &x.rel).collect::<Vec<_>>()
         );
         assert!(!c.iter().any(|x| x.rel == "other.py"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn big_source() -> String {
+        let mut s = String::new();
+        for i in 0..400 {
+            s.push_str(&format!("fn filler_{i}() {{ let x = {i}; }}\n"));
+        }
+        s.push_str("fn ack_task(id: &str) {\n    // xác nhận escalate\n    do_it(id);\n}\n");
+        for i in 0..400 {
+            s.push_str(&format!("fn tail_{i}() {{ let y = {i}; }}\n"));
+        }
+        s
+    }
+
+    #[test]
+    fn excerpt_targets_identifier_and_respects_budget() {
+        let src = big_source();
+        let (r, bytes) = excerpt_ranges(&src, &["ack_task".to_string(), "task".to_string()], 300);
+        assert!(!r.is_empty());
+        assert!(bytes <= 300 * 4, "bytes {bytes}");
+        // Đoạn phải bao dòng chứa ack_task (dòng 401).
+        assert!(r.iter().any(|x| x[0] <= 401 && 401 <= x[1]), "{r:?}");
+        // Và nhỏ hơn nhiều so với cả file.
+        assert!(bytes < src.len() / 5);
+    }
+
+    #[test]
+    fn excerpt_without_anchor_returns_outline() {
+        let (r, bytes) = excerpt_ranges(&big_source(), &["khong_co_dau_hieu".to_string()], 300);
+        assert_eq!(r[0][0], 1);
+        assert!(bytes > 0 && bytes <= 300 * 4);
+    }
+
+    #[test]
+    fn large_named_file_gets_excerpt_instead_of_being_dropped() {
+        let root = std::env::temp_dir().join(format!("pxh-big-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src").join("state.rs"), big_source()).unwrap();
+        let class = crate::engine::intent::classify("xem hàm ack_task trong src/state.rs", "tools");
+        let ctx = compile(
+            "xem hàm ack_task trong src/state.rs",
+            &root,
+            "tools",
+            &class,
+            &[],
+            3000,
+        );
+        let item = ctx
+            .items
+            .iter()
+            .find(|i| i.name == "src/state.rs")
+            .expect("phải được chọn");
+        assert!(!item.ranges.is_empty(), "phải là trích đoạn");
+        assert!(item.est_tokens < 1600, "{}", item.est_tokens);
+        assert!(ctx.selected_tokens <= 3000);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn vietnamese_filler_words_are_not_terms() {
+        let t = extract_terms("tại sao verify bị chặn sau khi escalate, xem hàm ack_task");
+        assert_eq!(t, vec!["verify", "chặn", "escalate", "ack_task"]);
+    }
+
+    #[test]
+    fn docs_downweighted_for_code_queries_only() {
+        let root = std::env::temp_dir().join(format!("pxh-docw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let body = "verify escalate flow verify escalate\n";
+        fs::write(root.join("guide.md"), body.repeat(6)).unwrap();
+        fs::write(
+            root.join("engine.rs"),
+            "fn ack_task() { verify(); escalate(); }\n",
+        )
+        .unwrap();
+        let p = "verify escalate ack_task";
+        let (terms, soft) = (extract_terms(p), extract_soft_terms(p));
+        assert!(is_code_query(p, &terms, &soft));
+        let (c, _) = score_sources(&root, &terms, &soft, p);
+        assert_eq!(
+            c[0].rel,
+            "engine.rs",
+            "code phải đứng trước tài liệu: {:?}",
+            c.iter().map(|x| (&x.rel, x.score)).collect::<Vec<_>>()
+        );
+        assert!(!is_code_query(
+            "giải thích quy trình",
+            &extract_terms("giải thích quy trình"),
+            &[]
+        ));
+        assert!(is_code_query("xem src/engine/state.rs", &[], &[]));
         let _ = fs::remove_dir_all(&root);
     }
 

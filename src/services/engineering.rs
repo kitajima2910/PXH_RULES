@@ -4,6 +4,7 @@ use std::process::Command;
 
 use crate::assets::DOC_TEMPLATES;
 use crate::engine::exec::strip_ansi;
+use crate::engine::jvm::{is_wrapper, no_background, wrapper_file};
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::error::{PxhError, Result};
 
@@ -155,7 +156,71 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
         }
     }
 
-    detect_python(project_root)
+    let python = [
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "pytest.ini",
+        "tox.ini",
+    ]
+    .iter()
+    .any(|f| project_root.join(f).exists());
+    if python {
+        return detect_python(project_root);
+    }
+    // Project Java/Go thường kèm vài script Python: file build ở gốc mới cho biết test chính.
+    detect_jvm(project_root)
+        .or_else(|| detect_go(project_root))
+        .or_else(|| detect_python(project_root))
+}
+
+/// Maven/Gradle: dùng wrapper của project nếu có (đúng phiên bản), không thì bản cài trên máy.
+/// Cả hai mặc định dừng ở module hỏng đầu tiên nên phải yêu cầu chạy tiếp.
+fn detect_jvm(root: &Path) -> Option<TestRunnerInfo> {
+    const MAVEN: &[&str] = &["pom.xml"];
+    const GRADLE: &[&str] = &[
+        "settings.gradle",
+        "settings.gradle.kts",
+        "build.gradle",
+        "build.gradle.kts",
+    ];
+    let runner = |files: &[&str], name: &str, wrapper: &str, tool: &str, args: &[&str]| {
+        if !files.iter().any(|f| root.join(f).exists()) {
+            return None;
+        }
+        let wrapped = root.join(wrapper_file(wrapper)).exists();
+        Some(TestRunnerInfo {
+            name: name.to_string(),
+            command: if wrapped { wrapper } else { tool }.to_string(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            extra_runs: vec![],
+            note: None,
+            available: wrapped || has_binary(tool),
+        })
+    };
+    let maven = ["-B", "--fail-at-end", "test"];
+    let gradle = ["test", "--continue", "--console=plain"];
+    let mut found: Vec<TestRunnerInfo> = [
+        runner(MAVEN, "Maven", "mvnw", "mvn", &maven),
+        runner(GRADLE, "Gradle", "gradlew", "gradle", &gradle),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // Project có cả hai: ưu tiên cái kèm wrapper, rồi cái chạy được trên máy này.
+    found.sort_by_key(|r| (!is_wrapper(&r.command), !r.available));
+    found.into_iter().next()
+}
+
+fn detect_go(root: &Path) -> Option<TestRunnerInfo> {
+    root.join("go.mod").exists().then(|| TestRunnerInfo {
+        name: "go test".to_string(),
+        command: "go".to_string(),
+        args: vec!["test".to_string(), "./...".to_string()],
+        extra_runs: vec![],
+        note: None,
+        available: has_binary("go"),
+    })
 }
 
 const MAX_PY_DEPTH: usize = 12;
@@ -311,10 +376,14 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
     let mut no_tests = false;
     let mut text = Vec::new();
     for args in runner.runs() {
-        let output = Command::new(crate::engine::exec::resolve_program(&runner.command))
-            .args(args)
-            .current_dir(project_root)
-            .output()?;
+        let output = Command::new(crate::engine::exec::resolve_in(
+            project_root,
+            &runner.command,
+        ))
+        .args(args)
+        .args(no_background(&runner.command))
+        .current_dir(project_root)
+        .output()?;
         ok &= output.status.success();
         let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
         let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));

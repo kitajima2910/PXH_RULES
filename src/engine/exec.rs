@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::engine::js_focus::{failing_tests, js_focus};
+use crate::engine::jvm;
 use crate::engine::testcount::executed;
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -119,12 +120,31 @@ fn is_test_failure(l: &str) -> bool {
         .iter()
         .any(|p| t.starts_with(p))
         || t.ends_with("... FAILED")
+        || t.ends_with("<<< FAILURE!")
+        || t.ends_with("<<< ERROR!")
         || t.contains("panicked at ")
+}
+
+/// Máy thiếu JDK/Android SDK phù hợp hoặc không có mạng để tải thư viện.
+fn jvm_environment_error(l: &str) -> bool {
+    l.contains("JAVA_HOME") && (l.contains(" not ") || l.contains("invalid"))
+        || l.contains("SDK location not found")
+        || l.contains("Unsupported class file major version")
+        || l.contains("Could not determine java version")
+        || l.contains("release version ") && l.contains(" not supported")
+        || l.contains("java.net.UnknownHostException")
 }
 
 /// Lệnh test không khởi chạy được trên máy này (thiếu công cụ, cú pháp của shell khác, npm script
 /// không tồn tại): trả về dòng báo lỗi. None nếu đã có test chạy và fail.
 pub fn launch_failure(output: &str) -> Option<&str> {
+    let jvm = output
+        .lines()
+        .map(str::trim)
+        .find(|l| jvm_environment_error(l));
+    if jvm.is_some() && failing_tests(output).is_empty() {
+        return jvm;
+    }
     if output.lines().any(is_test_failure) {
         return None;
     }
@@ -183,6 +203,15 @@ pub fn resolve_program(program: &str) -> PathBuf {
     PathBuf::from(program)
 }
 
+/// Như `resolve_program`, nhưng `mvnw`/`gradlew` là script nằm trong chính project.
+pub fn resolve_in(root: &Path, program: &str) -> PathBuf {
+    if !jvm::is_wrapper(program) {
+        return resolve_program(program);
+    }
+    let p = root.join(jvm::wrapper_file(program));
+    std::path::absolute(&p).unwrap_or(p)
+}
+
 /// Trên Windows `kill` chỉ dừng `npm`/`cmd`, còn tiến trình test bên trong vẫn chạy và giữ pipe mở.
 fn kill_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
@@ -202,8 +231,9 @@ pub fn run_with_timeout(
     timeout: Duration,
 ) -> ExecResult {
     let start = Instant::now();
-    let spawned = Command::new(resolve_program(program))
+    let spawned = Command::new(resolve_in(cwd, program))
         .args(args)
+        .args(jvm::no_background(program))
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -506,6 +536,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
     if let Some(p) = pytest_focus(s, max)
         .or_else(|| tap_focus(s, max))
         .or_else(|| js_focus(s, max))
+        .or_else(|| jvm::jvm_focus(s, max))
     {
         return p;
     }

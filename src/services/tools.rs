@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::assets::TOOLS_REGISTRY_JSON;
 use crate::engine::exec::run_with_timeout;
 use crate::error::Result;
+use crate::services::engineering::detect_test_runner;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolsRegistry {
@@ -213,6 +214,13 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
                 best = evidence;
                 active_provider = Some(provider.id.clone());
             }
+        }
+
+        // Có `node` trên máy không có nghĩa là project Java này test được.
+        if cap_id == "testing" {
+            let runner = detect_test_runner(project_root).filter(|r| r.available);
+            best = if runner.is_some() { "resolved" } else { "none" };
+            active_provider = runner.map(|r| r.name);
         }
 
         results.push(CapabilityStatus {

@@ -1261,3 +1261,54 @@ fn test_resume_admits_missing_source_and_empty_test_strategy_warns() {
     let out = complete("t3-test-strategy");
     assert!(!out.contains("CẢNH BÁO"), "{out}");
 }
+
+#[test]
+fn test_jvm_and_go_projects_have_a_test_runner() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+    use pxh::services::engineering::detect_test_runner;
+
+    let proj = TempDir::new("pxh-jvm-p");
+    let line = || detect_test_runner(&proj.0).map(|r| r.command_line());
+    fs::write(proj.0.join("test_tool.py"), "import unittest\n").unwrap();
+    fs::write(proj.0.join("go.mod"), "module x\n").unwrap();
+    assert_eq!(line().unwrap(), "go test ./...");
+    fs::write(proj.0.join("build.gradle"), "").unwrap();
+    assert_eq!(line().unwrap(), "gradle test --continue --console=plain");
+    let wrapper = if cfg!(windows) {
+        "gradlew.bat"
+    } else {
+        "gradlew"
+    };
+    fs::write(proj.0.join(wrapper), "").unwrap();
+    assert!(line().unwrap().starts_with("gradlew test"));
+    assert!(detect_test_runner(&proj.0).unwrap().available);
+    fs::write(proj.0.join("pom.xml"), "").unwrap();
+    // Có cả hai thì dùng cái kèm wrapper.
+    assert!(line().unwrap().starts_with("gradlew test"));
+    fs::remove_file(proj.0.join(wrapper)).unwrap();
+    fs::remove_file(proj.0.join("build.gradle")).unwrap();
+    assert_eq!(line().unwrap(), "mvn -B --fail-at-end test");
+    // Project Python có file cấu hình thì vẫn là Python.
+    fs::write(proj.0.join("pyproject.toml"), "[project]\n").unwrap();
+    assert!(!line().unwrap().contains("mvn"));
+
+    // Không có test runner: nói ngay lúc plan.
+    let g = TempDir::new("pxh-jvm-g");
+    let empty = TempDir::new("pxh-jvm-e");
+    handle_install(&g.0).expect("install");
+    let out = handle_engine(
+        &empty.0,
+        &g.0,
+        EngineAction::Plan {
+            prompt: vec!["Sửa lỗi cộng sai".into()],
+            budget: 6000,
+            no_baseline: false,
+        },
+    )
+    .unwrap();
+    assert!(
+        out.contains("Không nhận ra test runner của project"),
+        "{out}"
+    );
+    assert!(!out.contains("Test runner phát hiện thực tế"), "{out}");
+}

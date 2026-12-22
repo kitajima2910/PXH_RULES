@@ -70,6 +70,9 @@ pub struct Run {
     /// Kết quả test runner lúc tạo plan, trước khi sửa code.
     #[serde(default)]
     pub test_baseline: Option<Evidence>,
+    /// Lúc tạo plan không nhận ra test runner nào của project.
+    #[serde(default)]
+    pub no_test_runner: bool,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -132,7 +135,12 @@ impl Run {
         let with_checks = self.tasks.iter().filter(|t| !t.checks.is_empty()).count();
         let retries = self.tasks.iter().map(|t| t.retries).sum();
         let all_done = done == total && total > 0;
-        let verdict = if verified == 0 {
+        // Doc Sync chỉ chứng minh tài liệu khớp, không nói gì về code.
+        let code_verified = self
+            .tasks
+            .iter()
+            .any(|t| t.is_fresh_verified() && t.checks.iter().any(|c| *c != Check::DocSync));
+        let verdict = if !code_verified {
             "Not Verified"
         } else if all_done && attested == 0 && stale == 0 {
             "Verified"
@@ -623,6 +631,8 @@ pub fn load_all(project_root: &Path) -> Result<Vec<Run>> {
     Ok(runs)
 }
 
+const NO_RUNNER: &str = "Không nhận ra test runner của project: bước Verify KHÔNG tự chạy test. Gắn lệnh test của project bằng `pxh engine add-check <task> cmd ...`; nếu không có cách nào chạy test thì báo rõ là chưa kiểm chứng.";
+
 pub fn render_status(run: &Run) -> String {
     let m = run.metrics();
     let mut l = vec![
@@ -635,6 +645,12 @@ pub fn render_status(run: &Run) -> String {
     ];
     if let Some(b) = &run.test_baseline {
         l.push(baseline::describe(b));
+    }
+    if run.no_test_runner {
+        l.push(NO_RUNNER.into());
+    }
+    if m.verdict == "Not Verified" && m.tasks_verified > 0 {
+        l.push("Lý do Not Verified: mới chỉ có tài liệu được kiểm chứng, chưa có bằng chứng thực thi nào về code.".into());
     }
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));
@@ -725,6 +741,7 @@ mod tests {
             capability_notes: vec![],
             doc_baseline: vec![],
             test_baseline: None,
+            no_test_runner: false,
             tasks: decompose(&c, root),
             escalations: 0,
             events: vec![],
@@ -892,6 +909,22 @@ mod tests {
         let told = crate::engine::cli::instruction_for(&run.tasks[0]).join("\n");
         assert!(told.contains("Lỗi của lần chạy gần nhất"), "{told}");
         assert!(render_status(&run).contains("lỗi: "));
+    }
+
+    #[test]
+    fn verified_docs_alone_say_nothing_about_the_code() {
+        let root = tmp("docs-only");
+        fs::write(root.join("README.md"), "# x\n").unwrap();
+        let mut run = make_run(&root);
+        let id0 = run.tasks[0].id.clone();
+        run.add_check(&id0, Check::DocSync).unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        assert_eq!(run.metrics().tasks_verified, 1);
+        assert_eq!(run.metrics().verdict, "Not Verified");
+        assert!(render_status(&run).contains("mới chỉ có tài liệu"));
+        run.add_check(&id0, exists("README.md")).unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        assert_eq!(run.metrics().verdict, "Partially Verified");
     }
 
     fn exists(p: &str) -> Check {

@@ -3,23 +3,28 @@
 //! Rút gọn lần hai trên kết quả của lần một vẫn cho cùng danh sách test.
 
 use crate::engine::exec::strip_ansi;
+use crate::engine::jvm;
 use crate::engine::testcount::failed;
 
-const MAX_BLOCK_LINES: usize = 14;
+pub(crate) const MAX_BLOCK_LINES: usize = 14;
 const MAX_LINE_CHARS: usize = 200;
 
-struct Block {
-    head: String,
-    body: Vec<String>,
+pub(crate) struct Block {
+    pub head: String,
+    pub body: Vec<String>,
 }
 
 /// None nếu output không phải của Jest/Vitest/Mocha hoặc không có test nào fail.
 pub fn js_focus(s: &str, max: usize) -> Option<String> {
     let clean = strip_ansi(s);
     let blocks = blocks(&clean);
-    if blocks.is_empty() {
-        return None;
-    }
+    // Dòng tổng kết đứng đầu để luôn biết còn bao nhiêu test fail ngoài phần trích.
+    let summary = clean.lines().rfind(|l| failed(l) > 0);
+    (!blocks.is_empty()).then(|| render(summary, &blocks, max))
+}
+
+/// Dòng tổng kết rồi từng khối, chia đều cho tối đa 3 khối đầu.
+pub(crate) fn render(summary: Option<&str>, blocks: &[Block], max: usize) -> String {
     let mut out = String::new();
     let mut used = 0;
     let mut push = |l: &str, limit: usize| {
@@ -33,8 +38,7 @@ pub fn js_focus(s: &str, max: usize) -> Option<String> {
         out.push('\n');
         true
     };
-    // Dòng tổng kết đứng đầu để luôn biết còn bao nhiêu test fail ngoài phần trích.
-    if let Some(l) = clean.lines().rfind(|l| failed(l) > 0) {
+    if let Some(l) = summary {
         push(l, max);
     }
     // Chia đều cho tối đa 3 test đầu, để một diff dài không che mất test khác.
@@ -50,15 +54,20 @@ pub fn js_focus(s: &str, max: usize) -> Option<String> {
             }
         }
     }
-    Some(out.trim_end().to_string())
+    out.trim_end().to_string()
 }
 
 /// Tên các test fail, dùng để làm tiêu đề và nhận ra lỗi lặp lại.
 pub fn failing_tests(s: &str) -> Vec<String> {
-    blocks(&strip_ansi(s))
+    let clean = strip_ansi(s);
+    let names: Vec<String> = blocks(&clean)
         .into_iter()
         .map(|b| b.head.trim().to_string())
-        .collect()
+        .collect();
+    if names.is_empty() {
+        return jvm::failing(&clean);
+    }
+    names
 }
 
 fn blocks(clean: &str) -> Vec<Block> {
@@ -164,7 +173,7 @@ fn unhandled(title: &str, rest: &[&str]) -> Option<String> {
 }
 
 /// Mở khối mới; Jest in lại mọi lỗi ở cuối (`Summary of all failing tests`) nên bỏ khối trùng tên.
-fn start(out: &mut Vec<Block>, head: String) -> bool {
+pub(crate) fn start(out: &mut Vec<Block>, head: String) -> bool {
     if out.iter().any(|b| b.head == head) {
         return false;
     }

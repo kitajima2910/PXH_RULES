@@ -414,6 +414,8 @@ pub fn handle_engine(
                 capability_notes: capability_notes(&class.domains, &caps),
                 doc_baseline: crate::services::engineering::audit_project_docs(project_root).issues,
                 test_baseline: None,
+                no_test_runner: !class.read_only
+                    && crate::services::engineering::detect_test_runner(project_root).is_none(),
                 tasks,
                 escalations: 0,
                 events: vec![],

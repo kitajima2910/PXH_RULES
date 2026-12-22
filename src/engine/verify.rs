@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::baseline::{failing_names, line_hashes};
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
+use crate::engine::jvm;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::services::engineering::{audit_project_docs, detect_test_runner};
 
@@ -21,8 +22,10 @@ pub const LAUNCH_FAILED: &str = "lệnh test không khởi chạy được";
 /// Chỉ cho phép các chương trình này (không qua shell) để state file bị sửa tay
 /// cũng không biến thành đường thực thi tùy ý.
 const PROGRAM_ALLOWLIST: &[&str] = &[
-    "cargo", "npm", "pytest", "node", "python", "python3", "go", "git",
+    "cargo", "npm", "pytest", "node", "python", "python3", "go", "git", "mvn", "mvnw", "gradle",
+    "gradlew",
 ];
+const JVM_PROGRAMS: &[&str] = &["mvn", "mvnw", "gradle", "gradlew"];
 const GIT_READONLY: &[&str] = &["status", "diff", "log", "show", "rev-parse"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -99,6 +102,9 @@ pub fn validate_check(check: &Check) -> Result<(), String> {
             {
                 return Err(format!("git chỉ cho phép: {}", GIT_READONLY.join(", ")));
             }
+            if JVM_PROGRAMS.contains(&program.as_str()) {
+                return jvm::validate(program, args);
+            }
             Ok(())
         }
         Check::FileExists { path } | Check::FileContains { path, .. } => {
@@ -131,6 +137,7 @@ pub fn runs_no_test(check: &Check) -> Option<&str> {
         }
         "pytest" | "python" | "python3" => has(&["--collect-only", "--collectonly", "--co"]),
         "go" if args.first().is_some_and(|a| a == "test") => has(&["-list", "--list", "-c"]),
+        p if JVM_PROGRAMS.contains(&p) => jvm::compiles_only(args),
         "npm" | "node" => has(&["--listTests", "--dry-run"]),
         _ => None,
     }
@@ -278,7 +285,17 @@ fn exec_evidence(
     args: &[String],
     timeout: Duration,
 ) -> Evidence {
-    let r = run_with_timeout(program, args, root, timeout);
+    let since = SystemTime::now();
+    let mut r = run_with_timeout(program, args, root, timeout);
+    if JVM_PROGRAMS.contains(&program) {
+        r.output = jvm::relative_paths(root, &r.output);
+    }
+    if !r.success && program.starts_with("gradle") {
+        let reported = jvm::gradle_failures(root, since);
+        if !reported.is_empty() {
+            r.output = format!("{reported}\n\n{}", r.output);
+        }
+    }
     let excerpt = if let Some(e) = &r.spawn_error {
         format!("không chạy được: {e}")
     } else if r.timed_out {

@@ -148,6 +148,8 @@ fn acceptance_for(step: &str) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
+const NO_RUNNER_AC: &str = "Không nhận ra test runner: gắn lệnh test bằng `engine add-check`, hoặc ghi rõ là CHƯA kiểm chứng bằng test";
+
 fn slug(step: &str) -> String {
     step.to_lowercase()
         .chars()
@@ -251,7 +253,11 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
             executor,
             &tier,
             deps,
-            acceptance_for(&step),
+            if step == "Verify" && !has_runner {
+                vec![NO_RUNNER_AC.to_string()]
+            } else {
+                acceptance_for(&step)
+            },
             checks,
         ));
 

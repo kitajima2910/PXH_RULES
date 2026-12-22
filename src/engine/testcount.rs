@@ -1,6 +1,8 @@
 //! Đếm số test thực sự đã chạy từ dòng tổng kết của test runner. Nhiều runner thoát mã 0 cả khi không
 //! chạy test nào (bộ lọc gõ sai tên, mọi test bị skip, project chưa có test): đó không phải là pass.
 
+use crate::engine::jvm;
+
 pub const NO_TESTS_HINT: &str = "không có test nào được chạy. Kiểm tra lại tên/bộ lọc test và các test bị skip; nếu project chưa có test thì viết test cho thay đổi này";
 
 /// Output có dòng tổng kết của test runner nhưng cộng lại không có test nào được chạy.
@@ -16,12 +18,19 @@ pub fn ran_no_tests(output: &str, args: &[String]) -> bool {
     if args.iter().any(|a| a.starts_with("--test-name-pattern")) {
         total -= output.lines().filter(|l| is_node_file_entry(l)).count() as i64;
     }
+    // Maven build xong mà không nhắc gì tới test: project chưa có test nào.
+    if !seen && output.contains("BUILD SUCCESS") && jvm::compiles_only(args).is_none() {
+        return true;
+    }
     seen && total <= 0
 }
 
 /// Dòng tổng kết: số test đã chạy mà dòng này đóng góp. `None` nếu không phải dòng tổng kết.
 pub fn executed(line: &str) -> Option<i64> {
     let l = line.trim();
+    if let Some(n) = jvm::executed(l) {
+        return Some(n);
+    }
     // cargo
     if let Some(r) = l.strip_prefix("test result: ") {
         return Some(sum(r, &["passed", "failed", "measured"]));

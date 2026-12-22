@@ -505,10 +505,12 @@ fn window(lines: &[&str], i: usize) -> (usize, usize) {
 pub(crate) fn is_test_path(lc_rel: &str) -> bool {
     let base = lc_rel.rsplit('/').next().unwrap_or(lc_rel);
     let stem = base.split('.').next().unwrap_or(base);
-    lc_rel
-        .split('/')
-        .any(|d| matches!(d, "test" | "tests" | "__tests__" | "spec" | "specs"))
-        || stem.starts_with("test_")
+    lc_rel.split('/').any(|d| {
+        matches!(
+            d,
+            "test" | "tests" | "androidtest" | "__tests__" | "spec" | "specs"
+        )
+    }) || stem.starts_with("test_")
         || stem.ends_with("_test")
         || base.contains(".test.")
         || base.contains(".spec.")

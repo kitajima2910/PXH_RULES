@@ -72,6 +72,26 @@ fn f_big() -> Vec<(String, String)> {
     ]
 }
 
+/// Hai lớp có phương thức trùng tên trong một file dài; prompt nêu rõ lớp. Mô phỏng ca đã trượt khi thử
+/// trên dự án thật: đoạn trích dừng ở lớp đầu, còn lỗi nằm ở lớp sau.
+fn f_same_method() -> Vec<(String, String)> {
+    let mut b = String::from("\"\"\"Bộ đệm ghi/đọc: write, seek, read.\"\"\"\n");
+    let class = |name: &str, count: &str| {
+        let mut c = format!("\n\nclass {name}:\n    \"\"\"Bộ đệm {name}: write rồi seek rồi read.\"\"\"\n\n    def __init__(self):\n        self.data = []\n        self.pos = 0\n");
+        for i in 0..25 {
+            c.push_str(&format!("\n    def helper_{i}(self):\n        \"\"\"write/seek/read phụ {i}.\"\"\"\n        value = self.pos + {i}\n        return value\n"));
+        }
+        c.push_str(&format!("\n    def write(self, items):\n        self.data.extend(items)\n        self.pos += len(items)\n        return {count}\n\n    def seek(self, pos):\n        self.pos = pos\n        return self.pos\n"));
+        c
+    };
+    b.push_str(&class("ByteBuffer", "len(items)"));
+    b.push_str(&class("TextBuffer", "len(self.data)"));
+    vec![
+        ("buffers.py".into(), b),
+        s("test_buffers.py", "import unittest\nfrom buffers import ByteBuffer, TextBuffer\n\n\nclass T(unittest.TestCase):\n    def test_bytes(self):\n        b = ByteBuffer()\n        b.write([1, 2])\n        self.assertEqual(b.write([3]), 1)\n\n    def test_text(self):\n        t = TextBuffer()\n        t.write(['a', 'b'])\n        self.assertEqual(t.write(['c']), 1)\n"),
+    ]
+}
+
 /// Prompt chỉ mô tả triệu chứng (không nêu tên hàm/file); nhiều file gây nhiễu cùng chủ đề.
 fn f_symptom() -> Vec<(String, String)> {
     let mut v = vec![
@@ -115,6 +135,7 @@ fn fixtures() -> Vec<Fixture> {
         Fixture { id: "debug-off-by-one", prompt: "sửa lỗi: hàm inclusive_range thiếu phần tử cuối, inclusive_range(1, 3) phải ra [1, 2, 3]", expected_intent: "Debug", expected_recognized: true, files: f_range, target: Some("rangeutil.py"), marker: Some("list(range(start, end))"), fix: Some(Fix::Replace { file: "rangeutil.py", old: "list(range(start, end))", new: "list(range(start, end + 1))" }) },
         Fixture { id: "debug-big-file", prompt: "sửa lỗi: hàm compute_tax tính thuế sai, 10% của 200 phải ra 20", expected_intent: "Debug", expected_recognized: true, files: f_big, target: Some("billing.py"), marker: Some("rate_percent // 10"), fix: Some(Fix::Replace { file: "billing.py", old: "amount * rate_percent // 10", new: "amount * rate_percent // 100" }) },
         Fixture { id: "debug-symptom-only", prompt: "sửa lỗi: giỏ hàng áp mã giảm giá xong tổng tiền bị sai, 100 đồng giảm 10% phải còn 90", expected_intent: "Debug", expected_recognized: true, files: f_symptom, target: Some("coupons.py"), marker: Some("total * percent // 100"), fix: Some(Fix::Replace { file: "coupons.py", old: "return total * percent // 100", new: "return total - total * percent // 100" }) },
+        Fixture { id: "debug-same-method", prompt: "sửa lỗi: TextBuffer.write trả về tổng số phần tử thay vì số phần tử vừa ghi", expected_intent: "Debug", expected_recognized: true, files: f_same_method, target: Some("buffers.py"), marker: Some("return len(self.data)"), fix: Some(Fix::Replace { file: "buffers.py", old: "return len(self.data)", new: "return len(items)" }) },
         Fixture { id: "build-vi-them", prompt: "thêm hàm truncate(s, n) vào textutil.py: chuỗi dài hơn n thì cắt còn n ký tự và kết thúc bằng '...'", expected_intent: "Build", expected_recognized: true, files: f_build, target: Some("textutil.py"), marker: None, fix: Some(Fix::Append { file: "textutil.py", text: "\n\ndef truncate(s, n):\n    return s if len(s) <= n else s[: n - 3] + '...'\n" }) },
         Fixture { id: "ask-explain", prompt: "giải thích thêm về hàm parse_config làm gì", expected_intent: "Ask", expected_recognized: true, files: f_ask, target: Some("config.py"), marker: None, fix: None },
         Fixture { id: "unrecognized-warns", prompt: "hello xyz", expected_intent: "Ask", expected_recognized: false, files: f_ask, target: None, marker: None, fix: None },
@@ -388,7 +409,7 @@ pub fn render_report(r: &BenchReport) -> String {
         }
     }
     l.push(format!("Tổng: intent {:.0}% | recall {:.0}% | locus {:.0}% | context giảm TB {:.0}% | verify phân biệt fail/pass {:.0}% => {}", r.intent_accuracy * 100.0, r.recall_rate * 100.0, r.locus_rate * 100.0, r.mean_reduction * 100.0, r.verify_discrimination_rate * 100.0, if r.all_passed { "PASS" } else { "FAIL" }));
-    l.push("Phạm vi: đo engine (phân loại, context, verify) trên 6 fixture nhỏ do chính dự án viết; KHÔNG đo chất lượng model. Để so sánh model: `pxh bench prepare <dir>` -> cho agent làm -> `pxh bench grade <dir>`.".into());
+    l.push("Phạm vi: đo engine (phân loại, context, verify) trên các fixture nhỏ do chính dự án viết; KHÔNG đo chất lượng model. Để so sánh model: `pxh bench prepare <dir>` -> cho agent làm -> `pxh bench grade <dir>`.".into());
     l.join("\n")
 }
 

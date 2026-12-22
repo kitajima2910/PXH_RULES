@@ -468,6 +468,11 @@ pub fn save(project_root: &Path, run: &mut Run) -> Result<PathBuf> {
     run.updated_at = now_secs();
     let dir = runs_dir(project_root);
     fs::create_dir_all(&dir)?;
+    // State chỉ có nghĩa trên máy này: tự loại khỏi git mà không đụng .gitignore của người dùng.
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        fs::write(&ignore, "*\n")?;
+    }
     let dest = dir.join(format!("{}.json", run.id));
     let tmp = dir.join(format!("{}.json.tmp", run.id));
     fs::write(&tmp, serde_json::to_string_pretty(run)?)?;

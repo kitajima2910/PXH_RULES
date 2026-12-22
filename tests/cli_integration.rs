@@ -740,7 +740,7 @@ fn test_bench_run_oracle_passes_all_fixtures() {
     assert_eq!(v["recall_rate"], 1.0);
     assert_eq!(v["locus_rate"], 1.0);
     assert_eq!(v["verify_discrimination_rate"], 1.0);
-    assert_eq!(v["fixtures"].as_array().unwrap().len(), 6);
+    assert_eq!(v["fixtures"].as_array().unwrap().len(), 7);
 }
 
 #[test]

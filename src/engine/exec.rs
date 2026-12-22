@@ -156,9 +156,14 @@ pub fn tail(s: &str, max: usize) -> String {
 /// Dòng chỉ gồm ký tự ngăn cách (`-----`, `=====`, ...) hoặc rỗng.
 pub fn is_separator(l: &str) -> bool {
     let t = l.trim();
+    // Tiêu đề mục kiểu pytest (`==== FAILURES ====`) cũng chỉ là dòng ngăn cách.
     t.is_empty()
         || t.chars()
             .all(|c| matches!(c, '-' | '=' | '_' | '*' | '#' | '~'))
+        || (t.starts_with("=== ") || t.starts_with("===="))
+            && t.ends_with("===")
+            && !t.contains(" failed")
+            && !t.contains(" error")
 }
 
 /// Dòng có dấu hiệu lỗi (test fail, panic, assert, traceback...).
@@ -174,6 +179,10 @@ pub fn is_failure_line(l: &str) -> bool {
 /// Dòng đáng đọc nhất để làm tiêu đề cho một đoạn lỗi: dòng lỗi đầu tiên không phải dòng ngăn cách;
 /// không có thì dòng đầu tiên không phải dòng ngăn cách.
 pub fn headline(text: &str) -> String {
+    // pytest: dòng `E   ...` đầu tiên chính là thông báo lỗi.
+    if let Some(l) = text.lines().find(|l| is_pytest_error(l)) {
+        return l[1..].trim().to_string();
+    }
     let mut first_plain = None;
     for l in text.lines() {
         if is_separator(l) {
@@ -241,11 +250,66 @@ pub fn pass_excerpt(s: &str, max: usize) -> String {
     out.trim_end().to_string()
 }
 
+fn is_pytest_error(l: &str) -> bool {
+    l.starts_with("E  ") && !l[1..].trim().is_empty()
+}
+
+/// Output của pytest: với mỗi test fail chỉ giữ tên test, dòng code lỗi (`>`), thông báo (`E`) và vị
+/// trí `file:dòng`. Phần còn lại là mã nguồn mà agent đọc được trong file. None nếu không phải pytest.
+fn pytest_focus(s: &str, max: usize) -> Option<String> {
+    if !s.lines().any(is_pytest_error) {
+        return None;
+    }
+    let is_header = |l: &str| {
+        let name = l.trim_matches('_').trim();
+        l.starts_with('_') && l.ends_with('_') && !name.is_empty() && !name.contains("_ _")
+    };
+    let is_location = |l: &str| {
+        !l.starts_with([' ', 'E', '>'])
+            && l.rsplit_once(": ").is_some_and(|(head, kind)| {
+                !kind.contains(' ')
+                    && head.rsplit_once(':').is_some_and(|(_, n)| {
+                        !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+                    })
+            })
+    };
+    let mut out = String::new();
+    let mut used = 0;
+    for l in s.lines() {
+        // Tên test đã được thu gọn thành `[tên]` ở lần trích trước.
+        let kept_header = l.starts_with('[') && l.ends_with(']');
+        if !(is_header(l)
+            || kept_header
+            || l.starts_with('>')
+            || is_pytest_error(l)
+            || is_location(l))
+        {
+            continue;
+        }
+        let l = if is_header(l) {
+            format!("[{}]", l.trim_matches('_').trim())
+        } else {
+            l.to_string()
+        };
+        let n = l.chars().count() + 1;
+        if used + n > max {
+            break;
+        }
+        used += n;
+        out.push_str(&l);
+        out.push('\n');
+    }
+    (!out.is_empty()).then(|| out.trim_end().to_string())
+}
+
 /// Trích các dòng quanh chỗ lỗi (kèm 1 dòng trước, 3 dòng sau), tối đa `max` ký tự.
 /// Output ngắn thì giữ nguyên; không có dấu hiệu lỗi thì lấy phần đuôi.
 pub fn focus_lines(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
+    }
+    if let Some(p) = pytest_focus(s, max) {
+        return p;
     }
     let lines: Vec<&str> = s.lines().collect();
     let hit = is_failure_line;
@@ -305,6 +369,30 @@ mod tests {
         let f = focus_lines(&out, 400);
         assert!(f.contains("not ok 81") && f.contains("hi-there"));
         assert!(!f.contains("duration_ms 79"));
+    }
+
+    #[test]
+    fn pytest_output_is_reduced_to_the_error() {
+        let src = "        some context line\n".repeat(60);
+        let out = format!("..F\n================ FAILURES ================\n________ TestA.test_write ________\n\n{src}>               self.assertEqual(stream.write(view), 4)\n\ntests\\test_io.py:314: \n_ _ _ _ _ _ _ _ _ _\n{src}>           raise TypeError()\nE           TypeError: bytes expected, got memoryview\n\nlib\\io.py:305: TypeError\n====== short test summary info ======\nFAILED tests/test_io.py::TestA::test_write\n");
+        let f = focus_lines(&out, 600);
+        for want in [
+            "[TestA.test_write]",
+            "stream.write(view)",
+            "TypeError: bytes expected",
+            "io.py:305",
+        ] {
+            assert!(f.contains(want), "thiếu {want}: {f}");
+        }
+        assert!(!f.contains("context line"));
+        assert_eq!(headline(&f), "TypeError: bytes expected, got memoryview");
+        // Thu gọn lần hai (evidence -> RETRY) vẫn giữ thông báo lỗi.
+        let again = focus_lines(&f, 200);
+        assert!(
+            again.contains("TypeError: bytes expected") && again.contains("[TestA.test_write]")
+        );
+        assert!(is_separator("======= FAILURES ======="));
+        assert!(!is_separator("==== 1 failed, 2 passed in 0.1s ===="));
     }
 
     #[test]

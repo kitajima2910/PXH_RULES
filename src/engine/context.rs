@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::assets::{CORE_RULES, PXH_HMC_MD};
 use crate::engine::intent::Classification;
+use crate::engine::symbols::{self, Symbols};
 use crate::services::skills::DiscoveredSkill;
 
 pub const DEFAULT_TOKEN_BUDGET: usize = 6000;
@@ -44,9 +45,11 @@ const STOPWORDS: &[&str] = &[
 
 /// File lớn hơn mức này (hoặc không vừa ngân sách còn lại) chỉ được trích đoạn quanh chỗ khớp.
 const MAX_FULL_FILE_TOKENS: usize = 1200;
-const MAX_EXCERPT_TOKENS: usize = 1500;
+const MAX_EXCERPT_TOKENS: usize = 1000;
+const MAX_TOP_EXCERPT_TOKENS: usize = 3000;
 const EXCERPT_BEFORE: usize = 3;
-const EXCERPT_AFTER: usize = 40;
+const EXCERPT_AFTER: usize = 15;
+const MAX_BLOCK_LINES: usize = 80;
 const OUTLINE_LINES: usize = 60;
 
 /// Động từ/từ chung chung: bỏ qua trong văn xuôi, nhưng vẫn là tín hiệu mạnh khi xuất hiện
@@ -186,6 +189,10 @@ struct Candidate {
     bytes: usize,
     score: usize,
     matched: Vec<String>,
+    /// Được gọi đích danh (tên file/module) nên không bao giờ bị lọc.
+    pinned: bool,
+    /// Tên hàm/lớp trong prompt có xuất hiện trong file.
+    mentions: Vec<String>,
 }
 
 fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, std::path::PathBuf, u64)>) {
@@ -273,85 +280,132 @@ fn identifier_like(t: &str) -> bool {
     t.contains('_') || t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_alphabetic())
 }
 
-/// Chọn các khoảng dòng quanh chỗ khớp (ưu tiên định danh), tối đa `max_tokens`.
-/// Trả về (khoảng dòng 1-based, số byte đã chọn). Không có chỗ khớp: lấy phần đầu làm outline.
+/// Chọn các khoảng dòng (tối đa `max_tokens`) theo ranh giới hàm: định nghĩa được nêu đích danh
+/// trước, rồi các hàm chứa nhiều từ khóa nhất. Trả về (khoảng dòng 1-based, số byte đã chọn).
+/// Không có chỗ khớp: lấy phần đầu làm outline.
 fn excerpt_ranges(
     content: &str,
     anchors: &[String],
+    symbols: &Symbols,
     max_tokens: usize,
 ) -> (Vec<[usize; 2]>, usize) {
     let lines: Vec<&str> = content.lines().collect();
     if lines.is_empty() {
         return (vec![], 0);
     }
-    let lc: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
-    let mut scored: Vec<(usize, usize)> = lc
+    let max_bytes = max_tokens * 4;
+    let line_cost = |i: usize| lines[i].len() + 1;
+    let direct = symbols.direct_definitions(&lines);
+    let types = symbols.named_types(&lines);
+    let in_type = |i: usize| types.iter().any(|(a, b)| *a <= i && i <= *b);
+
+    let mut scored: Vec<(usize, usize)> = lines
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let s = anchors
+            let lc = l.to_lowercase();
+            let mut s = anchors
                 .iter()
-                .filter(|a| l.contains(a.as_str()))
+                .filter(|a| lc.contains(a.as_str()))
                 .map(|a| if identifier_like(a) { 3 } else { 1 })
                 .sum::<usize>();
+            if let Some(d) = symbols::definition(l) {
+                if symbols.words.contains(d.name) {
+                    s += 3;
+                }
+            }
+            if in_type(i) && (s > 0 || types.iter().any(|(a, _)| *a == i)) {
+                s += 3;
+            }
             (s, i)
         })
         .filter(|(s, _)| *s > 0)
         .collect();
-    let max_bytes = max_tokens * 4;
-    let mut ranges: Vec<(usize, usize)> = Vec::new(); // 0-based, gồm cả hai đầu
-    let mut bytes = 0usize;
-    let span_bytes = |a: usize, b: usize| lines[a..=b].iter().map(|l| l.len() + 1).sum::<usize>();
-    if scored.is_empty() {
-        let end = lines.len().min(OUTLINE_LINES) - 1;
-        let mut e = end;
-        while e > 0 && span_bytes(0, e) > max_bytes {
-            e -= 1;
+    if scored.is_empty() && direct.is_empty() {
+        let mut bytes = 0;
+        let mut end = 0;
+        while end < lines.len().min(OUTLINE_LINES) && bytes + line_cost(end) <= max_bytes {
+            bytes += line_cost(end);
+            end += 1;
         }
-        return (vec![[1, e + 1]], span_bytes(0, e));
+        return if end == 0 {
+            (vec![], 0)
+        } else {
+            (vec![[1, end]], bytes)
+        };
     }
     // Điểm cao trước; hòa thì dòng đứng trước.
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    for (_, i) in scored {
-        if ranges.iter().any(|(a, b)| i >= *a && i <= *b) {
+
+    let mut picked = vec![false; lines.len()];
+    let mut bytes = 0usize;
+    let targets = direct.into_iter().chain(scored.into_iter().map(|(_, i)| i));
+    for i in targets {
+        if picked[i] {
             continue;
         }
-        let a = i.saturating_sub(EXCERPT_BEFORE);
-        let b = (i + EXCERPT_AFTER).min(lines.len() - 1);
-        // Cắt phần chồng với đoạn đã chọn.
-        let (mut a, mut b) = (a, b);
-        for (ra, rb) in &ranges {
-            if a >= *ra && a <= *rb {
-                a = rb + 1;
+        let (a, b) = window(&lines, i);
+        // Lấy từ đầu cửa sổ; nếu không đủ chỗ để tới dòng khớp thì bắt đầu ngay tại dòng khớp.
+        let need: usize = (a..=i).filter(|k| !picked[*k]).map(line_cost).sum();
+        let from = if bytes + need <= max_bytes { a } else { i };
+        for (k, p) in picked.iter_mut().enumerate().take(b + 1).skip(from) {
+            if *p {
+                continue;
             }
-            if b >= *ra && b <= *rb && *ra > a {
-                b = ra - 1;
+            if bytes + line_cost(k) > max_bytes {
+                break;
             }
-        }
-        if a > b {
-            continue;
-        }
-        // Cửa sổ không vừa ngân sách còn lại thì co dần phần phía sau, miễn vẫn bao dòng khớp.
-        while b > i && bytes + span_bytes(a, b) > max_bytes {
-            b -= 1;
-        }
-        let cost = span_bytes(a, b);
-        if a > b || bytes + cost > max_bytes {
-            continue;
-        }
-        bytes += cost;
-        ranges.push((a, b));
-    }
-    ranges.sort();
-    // Gộp các đoạn liền kề.
-    let mut merged: Vec<[usize; 2]> = Vec::new();
-    for (a, b) in ranges {
-        match merged.last_mut() {
-            Some(last) if a <= last[1] => last[1] = last[1].max(b + 1),
-            _ => merged.push([a + 1, b + 1]),
+            bytes += line_cost(k);
+            *p = true;
         }
     }
-    (merged, bytes)
+    // Nối các đoạn chỉ cách nhau bởi dòng trống để danh sách khoảng dòng không bị vụn.
+    let mut last: Option<usize> = None;
+    for i in 0..lines.len() {
+        if !picked[i] {
+            continue;
+        }
+        if let Some(p) = last {
+            let gap = p + 1..i;
+            let cost: usize = gap.clone().map(line_cost).sum();
+            if gap.clone().all(|k| lines[k].trim().is_empty()) && bytes + cost <= max_bytes {
+                bytes += cost;
+                picked[gap].fill(true);
+            }
+        }
+        last = Some(i);
+    }
+    let mut ranges: Vec<[usize; 2]> = Vec::new();
+    for (i, _) in picked.iter().enumerate().filter(|(_, p)| **p) {
+        match ranges.last_mut() {
+            Some(last) if last[1] == i => last[1] = i + 1,
+            _ => ranges.push([i + 1, i + 1]),
+        }
+    }
+    (ranges, bytes)
+}
+
+/// Khoảng dòng nên đọc quanh dòng `i`: cả hàm chứa nó; hàm quá dài, hoặc dòng nằm ngoài hàm/ở thân
+/// lớp, thì chỉ lấy vùng lân cận.
+fn window(lines: &[&str], i: usize) -> (usize, usize) {
+    let near = |lo: usize, hi: usize| {
+        (
+            i.saturating_sub(EXCERPT_BEFORE).max(lo),
+            (i + EXCERPT_AFTER).min(hi),
+        )
+    };
+    match symbols::enclosing(lines, i) {
+        Some(d) => {
+            let end = symbols::block_end(lines, d);
+            let is_type = symbols::definition(lines[d]).is_some_and(|x| x.is_type);
+            if !is_type && end - d < MAX_BLOCK_LINES {
+                (d, end)
+            } else {
+                near(d, end)
+            }
+        }
+        None => near(0, lines.len() - 1),
+    }
 }
 
 fn score_sources(
@@ -362,6 +416,8 @@ fn score_sources(
 ) -> (Vec<Candidate>, usize) {
     let prompt_lc = prompt.to_lowercase();
     let code_query = is_code_query(prompt, terms, soft);
+    let symbols = Symbols::from_prompt(prompt);
+    let mut defined_anywhere: BTreeSet<String> = BTreeSet::new();
     let mut files = Vec::new();
     walk(project_root, project_root, &mut files);
     let mut total_bytes = 0usize;
@@ -416,6 +472,30 @@ fn score_sources(
             score += 10;
             matched.push("tên file trong prompt".to_string());
         }
+        // File định nghĩa hàm/lớp được nêu trong prompt gần như chắc chắn là nơi cần đọc.
+        let defined = if is_doc(&lc_rel) {
+            BTreeSet::new()
+        } else {
+            symbols.defined_in(&content)
+        };
+        if !defined.is_empty() {
+            score += 8 + 2 * defined.len().min(4);
+        }
+        // Tên module đứng riêng trong prompt (vd. "setutils: ...").
+        let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+        let module = stem.len() >= 4 && symbols.words.contains(stem);
+        if module {
+            score += 6;
+        }
+        let mentions: Vec<String> = symbols
+            .strong
+            .iter()
+            .chain(&symbols.types)
+            .filter(|n| content.contains(n.as_str()))
+            .cloned()
+            .collect();
+        defined_anywhere.extend(defined.iter().cloned());
+        let ident_hit = ident_hit || !defined.is_empty() || module;
         // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
         let need = if terms.len() >= 4 { 2 } else { 1 };
         if ident_hit {
@@ -428,8 +508,14 @@ fn score_sources(
                 bytes: len as usize,
                 score,
                 matched,
+                pinned: named || module,
+                mentions,
             });
         }
+    }
+    // Prompt nêu đúng tên hàm/lớp có trong project: file không hề nhắc tới tên đó chỉ là nhiễu.
+    if !defined_anywhere.is_empty() {
+        cands.retain(|c| c.pinned || c.mentions.iter().any(|m| defined_anywhere.contains(m)));
     }
     cands.sort_by(|a, b| {
         b.score
@@ -528,6 +614,7 @@ pub fn compile(
     let (cands, corpus_bytes) = score_sources(project_root, &terms, &soft, prompt);
     full += est_tokens(corpus_bytes);
     let mut picked = 0;
+    let symbols = Symbols::from_prompt(prompt);
     let anchors: Vec<String> = terms.iter().chain(soft.iter()).cloned().collect();
     for c in cands {
         if picked >= MAX_SELECTED_FILES {
@@ -549,7 +636,13 @@ pub fn compile(
             continue;
         }
         // File lớn hoặc không vừa ngân sách: chỉ trích đoạn quanh chỗ khớp.
-        let allow = remaining.min(MAX_EXCERPT_TOKENS);
+        // File xếp đầu là nơi nhiều khả năng phải sửa nhất nên được phần lớn ngân sách.
+        let cap = if picked == 0 {
+            MAX_TOP_EXCERPT_TOKENS
+        } else {
+            MAX_EXCERPT_TOKENS
+        };
+        let allow = remaining.min(cap);
         if allow < 100 {
             dropped.push(c.rel);
             continue;
@@ -566,7 +659,7 @@ pub fn compile(
             .filter(|a| identifier_like(a) || !lc_rel.contains(a.as_str()))
             .cloned()
             .collect();
-        let (ranges, bytes) = excerpt_ranges(&content, &file_anchors, allow);
+        let (ranges, bytes) = excerpt_ranges(&content, &file_anchors, &symbols, allow);
         if ranges.is_empty() || bytes == 0 {
             dropped.push(c.rel);
             continue;
@@ -744,7 +837,12 @@ mod tests {
     #[test]
     fn excerpt_targets_identifier_and_respects_budget() {
         let src = big_source();
-        let (r, bytes) = excerpt_ranges(&src, &["ack_task".to_string(), "task".to_string()], 300);
+        let (r, bytes) = excerpt_ranges(
+            &src,
+            &["ack_task".to_string(), "task".to_string()],
+            &Symbols::default(),
+            300,
+        );
         assert!(!r.is_empty());
         assert!(bytes <= 300 * 4, "bytes {bytes}");
         // Đoạn phải bao dòng chứa ack_task (dòng 401).
@@ -755,7 +853,12 @@ mod tests {
 
     #[test]
     fn excerpt_without_anchor_returns_outline() {
-        let (r, bytes) = excerpt_ranges(&big_source(), &["khong_co_dau_hieu".to_string()], 300);
+        let (r, bytes) = excerpt_ranges(
+            &big_source(),
+            &["khong_co_dau_hieu".to_string()],
+            &Symbols::default(),
+            300,
+        );
         assert_eq!(r[0][0], 1);
         assert!(bytes > 0 && bytes <= 300 * 4);
     }

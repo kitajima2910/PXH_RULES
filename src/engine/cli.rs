@@ -474,7 +474,7 @@ pub fn handle_engine(
                 ));
             }
             l.push(format!(
-                "\nContext cần nạp (đã chọn sẵn, đừng đọc thêm toàn repo; `file:từ-đến` = chỉ đọc các dòng đó, số dòng tính lúc tạo plan): {}",
+                "\nContext cần nạp (đã chọn sẵn, đừng đọc cả repo; `file:từ-đến` = đọc các dòng đó trước, số dòng tính lúc tạo plan. Đoạn trích là phỏng đoán: nếu chưa thấy hàm/lớp cần sửa thì tìm theo tên trong chính file đó rồi mới sang file khác): {}",
                 r.context.items.join(", ")
             ));
             Ok(l.join("\n"))

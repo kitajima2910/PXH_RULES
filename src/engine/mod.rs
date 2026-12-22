@@ -16,4 +16,5 @@ pub mod intent;
 pub mod plan;
 pub mod recovery;
 pub mod state;
+pub mod symbols;
 pub mod verify;

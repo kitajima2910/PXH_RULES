@@ -817,6 +817,7 @@ mod tests {
             soft_terms: vec![],
             items: vec![item(vec![[3, 9], [20, 30]]), item(vec![])],
             dropped_for_budget: vec![],
+            no_source_match: false,
         };
         assert_eq!(
             ContextSummary::from(&ctx).items,

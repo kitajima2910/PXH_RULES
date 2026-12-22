@@ -95,6 +95,156 @@ pub fn definition(line: &str) -> Option<Def<'_>> {
     }
 }
 
+/// Từ khóa điều khiển: `if (x) {`, `match f(x) {`... không phải định nghĩa.
+const NOT_A_METHOD: &[&str] = &[
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "else",
+    "do",
+    "with",
+    "new",
+    "throw",
+    "case",
+    "await",
+    "in",
+    "of",
+    "typeof",
+    "match",
+    "loop",
+    "try",
+    "finally",
+    "synchronized",
+    "using",
+    "lock",
+    "elif",
+    "unless",
+    "until",
+    "when",
+    "foreach",
+    "guard",
+    "yield",
+    "delete",
+    "not",
+    "and",
+    "or",
+];
+
+/// Định nghĩa tại dòng `i`, gồm cả các dạng không có từ khóa: phương thức `name(args) {` (JS, TS, Java,
+/// C#, C++; danh sách tham số có thể xuống dòng) và hàm gán cho tên (`x.send = function`, `f = () =>`).
+pub fn definition_at<'a>(lines: &[&'a str], i: usize) -> Option<Def<'a>> {
+    let line = lines[i];
+    definition(line)
+        .or_else(|| assigned_function(line))
+        .or_else(|| {
+            let t = line.trim();
+            let open = t.find('(')?;
+            let name = method_name(&t[..open])?;
+            let signature_ends = |tail: &str| {
+                tail.ends_with('{')
+                    && !tail.contains(['=', ';'])
+                    && !tail.starts_with(['.', ',', ')', '&', '|', '?'])
+            };
+            let ok = if let Some(close) = matching_paren(&t[open..]) {
+                signature_ends(t[open + close + 1..].trim_start())
+            } else {
+                // `name(` rồi mỗi tham số một dòng, kết thúc bằng `) {` cùng mức thụt lề.
+                t.ends_with('(')
+                    && lines
+                        .iter()
+                        .skip(i + 1)
+                        .take(20)
+                        .find(|l| !l.trim().is_empty() && indent(l) <= indent(line))
+                        .and_then(|l| l.trim().strip_prefix(')'))
+                        .is_some_and(|tail| signature_ends(tail.trim_start()))
+            };
+            ok.then_some(Def {
+                name,
+                is_type: false,
+            })
+        })
+}
+
+/// Vị trí dấu `)` đóng cho `(` ở đầu chuỗi.
+fn matching_paren(s: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Tên phương thức trong phần đứng trước `(`: `static async parse`, `public List<X> find`, `#run<T>`.
+fn method_name(before: &str) -> Option<&str> {
+    let before = before.trim_end();
+    // Bỏ tham số kiểu của chính phương thức: `run<T>(`.
+    let mut before = before;
+    if before.ends_with('>') {
+        let mut depth = 0;
+        let open = before.char_indices().rev().find(|(_, c)| {
+            match c {
+                '>' => depth += 1,
+                '<' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        before = &before[..open?.0];
+    }
+    let start = before.rfind(|c| !is_ident(c)).map_or(0, |i| {
+        i + before[i..].chars().next().map_or(1, char::len_utf8)
+    });
+    let name = &before[start..];
+    let prefix_ok = before[..start]
+        .chars()
+        .all(|c| is_ident(c) || c.is_whitespace() || "<>[],*&:#$~?".contains(c));
+    let words_ok = before
+        .split(|c| !is_ident(c))
+        .all(|w| !NOT_A_METHOD.contains(&w));
+    (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && prefix_ok && words_ok)
+        .then_some(name)
+}
+
+/// `const f = (a) => {`, `res.send = function (`, `render: async function (`.
+fn assigned_function(line: &str) -> Option<Def<'_>> {
+    let t = line.trim();
+    let (lhs, rhs) = match (t.split_once(" = "), t.split_once(": ")) {
+        (Some(x), _) => x,
+        (None, Some(x)) => x,
+        _ => return None,
+    };
+    let rhs = rhs.trim_start();
+    let rhs = rhs.strip_prefix("async ").unwrap_or(rhs);
+    let is_fn = rhs
+        .strip_prefix("function")
+        .is_some_and(|r| r.starts_with(['(', ' ', '*']))
+        || (rhs.contains("=>")
+            && (rhs.starts_with('(') || rhs.starts_with(|c: char| is_ident(c)))
+            && !rhs[..rhs.find("=>").unwrap_or(0)].contains(['.', '\'', '"']));
+    // Bỏ chú thích kiểu của TypeScript: `const f: Handler = ...`.
+    let lhs = lhs.split(':').next().unwrap_or(lhs).trim_end();
+    let start = lhs
+        .rfind(|c| !is_ident(c))
+        .map_or(0, |i| i + lhs[i..].chars().next().map_or(1, char::len_utf8));
+    let name = &lhs[start..];
+    (is_fn && !name.is_empty() && !lhs.contains(['(', '[', '{'])).then_some(Def {
+        name,
+        is_type: false,
+    })
+}
+
 /// Dòng cuối (0-based) của khối bắt đầu tại `start`, dựa vào thụt lề.
 pub fn block_end(lines: &[&str], start: usize) -> usize {
     let base = indent(lines[start]);
@@ -122,7 +272,7 @@ pub fn block_end(lines: &[&str], start: usize) -> usize {
 
 /// Dòng định nghĩa gần nhất bao quanh `i` (chính nó nếu là định nghĩa).
 pub fn enclosing(lines: &[&str], i: usize) -> Option<usize> {
-    if definition(lines[i]).is_some() {
+    if definition_at(lines, i).is_some() {
         return Some(i);
     }
     let mut limit = if lines[i].trim().is_empty() {
@@ -137,7 +287,7 @@ pub fn enclosing(lines: &[&str], i: usize) -> Option<usize> {
         }
         let ind = indent(lines[j]);
         if ind < limit {
-            if definition(lines[j]).is_some() {
+            if definition_at(lines, j).is_some() {
                 return (block_end(lines, j) >= i).then_some(j);
             }
             limit = ind;
@@ -210,9 +360,14 @@ impl Symbols {
 
     /// Tên của các định nghĩa trong file mà prompt nêu rõ (không tính từ thường).
     pub fn defined_in(&self, content: &str) -> BTreeSet<String> {
-        content
-            .lines()
-            .filter_map(definition)
+        let lines: Vec<&str> = content.lines().collect();
+        (0..lines.len())
+            .filter(|i| {
+                let l = lines[*i];
+                self.strong.iter().any(|n| l.contains(n.as_str()))
+                    || self.types.iter().any(|n| l.contains(n.as_str()))
+            })
+            .filter_map(|i| definition_at(&lines, i))
             .filter(|d| self.strong.contains(d.name) || (d.is_type && self.types.contains(d.name)))
             .map(|d| d.name.to_string())
             .collect()
@@ -227,13 +382,16 @@ impl Symbols {
                 if definition(l).is_some_and(|d| d.is_type && d.name == class) {
                     let end = block_end(lines, i);
                     out.extend((i + 1..=end).filter(|j| {
-                        definition(lines[*j]).is_some_and(|d| !d.is_type && d.name == method)
+                        definition_at(lines, *j).is_some_and(|d| !d.is_type && d.name == method)
                     }));
                 }
             }
         }
         for (i, l) in lines.iter().enumerate() {
-            if definition(l).is_some_and(|d| !d.is_type && self.strong.contains(d.name)) {
+            if self.strong.iter().any(|n| l.contains(n.as_str()))
+                && definition_at(lines, i)
+                    .is_some_and(|d| !d.is_type && self.strong.contains(d.name))
+            {
                 out.push(i);
             }
         }
@@ -276,6 +434,51 @@ mod tests {
         assert_eq!(name("# class of problems"), None);
         assert!(definition("class A:").unwrap().is_type);
         assert!(!definition("def a():").unwrap().is_type);
+    }
+
+    #[test]
+    fn recognises_methods_without_keyword() {
+        let one = |l: &'static str| definition_at(&[l], 0).map(|d| d.name);
+        for (line, want) in [
+            ("  getSource(key) {", "getSource"),
+            ("  static async parse(argv, { from } = {}) {", "parse"),
+            ("  lexer(src: string, opts?: Opts): Token[] {", "lexer"),
+            ("  private run<T>(x: T): Promise<T> {", "run"),
+            (
+                "  public List<Item> findAll(int n) throws IOException {",
+                "findAll",
+            ),
+            ("res.send = function send(body) {", "send"),
+            ("export const useThing = (a, b) => {", "useThing"),
+            ("  render: function () {", "render"),
+        ] {
+            assert_eq!(one(line), Some(want), "{line}");
+        }
+        for line in [
+            "  if (x) {",
+            "  } else if (cond(x)) {",
+            "  for (const a of list(b)) {",
+            "test('does x', () => {",
+            "  items.forEach((cmd) => {",
+            "    match parse(x) {",
+            "        Some(x) => {",
+            "  foo(a, b);",
+            "  return build(x) {",
+        ] {
+            assert_eq!(one(line), None, "{line}");
+        }
+        let multi = [
+            "  configure(",
+            "    a,",
+            "    b,",
+            "  ) {",
+            "    go();",
+            "  }",
+        ];
+        assert_eq!(definition_at(&multi, 0).map(|d| d.name), Some("configure"));
+        assert_eq!(enclosing(&multi, 4), Some(0));
+        let call = ["  configure(", "    a,", "  );"];
+        assert_eq!(definition_at(&call, 0), None);
     }
 
     #[test]

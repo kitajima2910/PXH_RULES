@@ -92,6 +92,27 @@ fn f_same_method() -> Vec<(String, String)> {
     ]
 }
 
+/// Prompt tiếng Việt có từ ngắn ("con") trùng chuỗi con với `const`/`config` ở hầu hết các file, còn hàm
+/// được nêu tên là phương thức JavaScript. Chỉ đo context, không có bước verify.
+fn f_vi_js() -> Vec<(String, String)> {
+    let mut c = String::from("export class Command {\n");
+    for i in 0..200 {
+        c.push_str(&format!(
+            "  helper{i}(key) {{\n    const value = key;\n    return value;\n  }}\n\n"
+        ));
+    }
+    c.push_str("  resolveSource(key) {\n    let source;\n    this.parents().forEach((cmd) => {\n      if (cmd.sourceOf(key) !== undefined) source = cmd.sourceOf(key);\n    });\n    return source;\n  }\n}\n");
+    let mut v = vec![("lib/command.js".to_string(), c)];
+    for i in 0..14 {
+        v.push((
+            format!("tests/config{i}.test.js"),
+            "const program = new Command();\nconst config = undefined;\nprogram.option('x');\n"
+                .repeat(30),
+        ));
+    }
+    v
+}
+
 /// Prompt chỉ mô tả triệu chứng (không nêu tên hàm/file); nhiều file gây nhiễu cùng chủ đề.
 fn f_symptom() -> Vec<(String, String)> {
     let mut v = vec![
@@ -136,6 +157,7 @@ fn fixtures() -> Vec<Fixture> {
         Fixture { id: "debug-big-file", prompt: "sửa lỗi: hàm compute_tax tính thuế sai, 10% của 200 phải ra 20", expected_intent: "Debug", expected_recognized: true, files: f_big, target: Some("billing.py"), marker: Some("rate_percent // 10"), fix: Some(Fix::Replace { file: "billing.py", old: "amount * rate_percent // 10", new: "amount * rate_percent // 100" }) },
         Fixture { id: "debug-symptom-only", prompt: "sửa lỗi: giỏ hàng áp mã giảm giá xong tổng tiền bị sai, 100 đồng giảm 10% phải còn 90", expected_intent: "Debug", expected_recognized: true, files: f_symptom, target: Some("coupons.py"), marker: Some("total * percent // 100"), fix: Some(Fix::Replace { file: "coupons.py", old: "return total * percent // 100", new: "return total - total * percent // 100" }) },
         Fixture { id: "debug-same-method", prompt: "sửa lỗi: TextBuffer.write trả về tổng số phần tử thay vì số phần tử vừa ghi", expected_intent: "Debug", expected_recognized: true, files: f_same_method, target: Some("buffers.py"), marker: Some("return len(self.data)"), fix: Some(Fix::Replace { file: "buffers.py", old: "return len(self.data)", new: "return len(items)" }) },
+        Fixture { id: "context-vi-js", prompt: "sửa lỗi: resolveSource trả về nguồn của lệnh con thay vì undefined khi program đặt giá trị", expected_intent: "Debug", expected_recognized: true, files: f_vi_js, target: Some("lib/command.js"), marker: Some("if (cmd.sourceOf(key)"), fix: None },
         Fixture { id: "build-vi-them", prompt: "thêm hàm truncate(s, n) vào textutil.py: chuỗi dài hơn n thì cắt còn n ký tự và kết thúc bằng '...'", expected_intent: "Build", expected_recognized: true, files: f_build, target: Some("textutil.py"), marker: None, fix: Some(Fix::Append { file: "textutil.py", text: "\n\ndef truncate(s, n):\n    return s if len(s) <= n else s[: n - 3] + '...'\n" }) },
         Fixture { id: "ask-explain", prompt: "giải thích thêm về hàm parse_config làm gì", expected_intent: "Ask", expected_recognized: true, files: f_ask, target: Some("config.py"), marker: None, fix: None },
         Fixture { id: "unrecognized-warns", prompt: "hello xyz", expected_intent: "Ask", expected_recognized: false, files: f_ask, target: None, marker: None, fix: None },

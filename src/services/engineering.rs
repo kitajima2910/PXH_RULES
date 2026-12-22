@@ -439,6 +439,32 @@ fn extract_local_links(content: &str) -> Vec<String> {
     links
 }
 
+/// Link trong Markdown có thể được mã hóa phần trăm (`%E6%9C%AF.md`, `my%20file.md`) và có `?query`.
+fn link_exists(parent: &Path, link: &str) -> bool {
+    let plain = link.trim_start_matches('<').trim_end_matches('>');
+    let no_query = plain.split('?').next().unwrap_or(plain);
+    [link, plain, no_query].iter().any(|l| {
+        parent.join(l).exists() || percent_decode(l).is_some_and(|d| parent.join(d).exists())
+    })
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn read_cargo_version(project_root: &Path) -> Option<String> {
     let raw = fs::read_to_string(project_root.join("Cargo.toml")).ok()?;
     for line in raw.lines() {
@@ -469,7 +495,7 @@ pub fn audit_project_docs(project_root: &Path) -> DocSyncAudit {
         };
         let parent = path.parent().unwrap_or(project_root);
         for link in extract_local_links(&content) {
-            if !parent.join(&link).exists() {
+            if !link_exists(parent, &link) {
                 issues.push(format!("{rel}: broken local link ({link})"));
             }
         }

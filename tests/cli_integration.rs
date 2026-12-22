@@ -740,7 +740,7 @@ fn test_bench_run_oracle_passes_all_fixtures() {
     assert_eq!(v["recall_rate"], 1.0);
     assert_eq!(v["locus_rate"], 1.0);
     assert_eq!(v["verify_discrimination_rate"], 1.0);
-    assert_eq!(v["fixtures"].as_array().unwrap().len(), 7);
+    assert_eq!(v["fixtures"].as_array().unwrap().len(), 8);
 }
 
 #[test]
@@ -1045,4 +1045,23 @@ fn test_python_never_passes_when_unittest_would_skip_tests() {
     let p = make(&[("test_empty.py", "import unittest\n")]);
     assert!(!run_check(&p.0, &Check::TestRunner).passed);
     assert!(!handle_test(&p.0, true).unwrap().1);
+}
+
+#[test]
+fn test_doc_sync_accepts_percent_encoded_links() {
+    use pxh::services::engineering::audit_project_docs;
+
+    let p = TempDir::new("pxh-doc-enc");
+    fs::write(p.0.join("术语表.md"), "x").unwrap();
+    fs::write(p.0.join("my file.md"), "x").unwrap();
+    fs::write(
+        p.0.join("README.md"),
+        "[a](./%E6%9C%AF%E8%AF%AD%E8%A1%A8.md) [b](my%20file.md#phan) [c](%E6%9C.md) [d](missing%20file.md) [e](100%.md)\n",
+    )
+    .unwrap();
+    let issues = audit_project_docs(&p.0).issues;
+    assert_eq!(issues.len(), 3, "{issues:?}");
+    assert!(!issues
+        .iter()
+        .any(|i| i.contains("AF%E8") || i.contains("my%20")));
 }

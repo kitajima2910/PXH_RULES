@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::assets::{CORE_RULES, PXH_HMC_MD};
 use crate::engine::intent::Classification;
 use crate::engine::symbols::{self, Symbols};
+use crate::engine::words::count_terms;
 use crate::services::skills::DiscoveredSkill;
 
 pub const DEFAULT_TOKEN_BUDGET: usize = 6000;
@@ -89,6 +90,8 @@ pub struct CompiledContext {
     pub soft_terms: Vec<String>,
     pub items: Vec<ContextItem>,
     pub dropped_for_budget: Vec<String>,
+    /// Project có mã nguồn nhưng không file nào khớp prompt.
+    pub no_source_match: bool,
 }
 
 impl ContextItem {
@@ -189,10 +192,8 @@ struct Candidate {
     bytes: usize,
     score: usize,
     matched: Vec<String>,
-    /// Được gọi đích danh (tên file/module) nên không bao giờ bị lọc.
-    pinned: bool,
-    /// Tên hàm/lớp trong prompt có xuất hiện trong file.
-    mentions: Vec<String>,
+    /// Tên file, hoặc hàm/lớp mà file định nghĩa, được nêu đích danh trong prompt.
+    direct: bool,
 }
 
 fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, std::path::PathBuf, u64)>) {
@@ -264,18 +265,6 @@ fn is_doc(lc_rel: &str) -> bool {
     lc_rel.ends_with(".md") || lc_rel.ends_with(".txt")
 }
 
-/// Prompt có định danh (`ack_task`), từ mềm dạng định danh, hoặc tên file/đường dẫn.
-fn is_code_query(prompt: &str, terms: &[String], soft: &[String]) -> bool {
-    terms.iter().any(|t| t.contains('_'))
-        || !soft.is_empty()
-        || prompt.split_whitespace().any(|w| {
-            let w = w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '.' || c == '/'));
-            w.contains('/')
-                || w.rsplit_once('.')
-                    .is_some_and(|(stem, ext)| !stem.is_empty() && TEXT_EXT.contains(&ext))
-        })
-}
-
 fn identifier_like(t: &str) -> bool {
     t.contains('_') || t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_alphabetic())
 }
@@ -299,17 +288,24 @@ fn excerpt_ranges(
     let types = symbols.named_types(&lines);
     let in_type = |i: usize| types.iter().any(|(a, b)| *a <= i && i <= *b);
 
+    let strong_lc: BTreeSet<String> = symbols.strong.iter().map(|n| n.to_lowercase()).collect();
     let mut scored: Vec<(usize, usize)> = lines
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let lc = l.to_lowercase();
-            let mut s = anchors
+            let mut s = count_terms(l, anchors)
                 .iter()
-                .filter(|a| lc.contains(a.as_str()))
-                .map(|a| if identifier_like(a) { 3 } else { 1 })
+                .zip(anchors)
+                .filter(|(n, _)| **n > 0)
+                .map(|(_, a)| {
+                    if identifier_like(a) || strong_lc.contains(a) {
+                        3
+                    } else {
+                        1
+                    }
+                })
                 .sum::<usize>();
-            if let Some(d) = symbols::definition(l) {
+            if let Some(d) = symbols::definition_at(&lines, i) {
                 if symbols.words.contains(d.name) {
                     s += 3;
                 }
@@ -397,7 +393,7 @@ fn window(lines: &[&str], i: usize) -> (usize, usize) {
     match symbols::enclosing(lines, i) {
         Some(d) => {
             let end = symbols::block_end(lines, d);
-            let is_type = symbols::definition(lines[d]).is_some_and(|x| x.is_type);
+            let is_type = symbols::definition_at(lines, d).is_some_and(|x| x.is_type);
             if !is_type && end - d < MAX_BLOCK_LINES {
                 (d, end)
             } else {
@@ -408,20 +404,44 @@ fn window(lines: &[&str], i: usize) -> (usize, usize) {
     }
 }
 
-fn score_sources(
-    project_root: &Path,
-    terms: &[String],
-    soft: &[String],
-    prompt: &str,
-) -> (Vec<Candidate>, usize) {
+/// File test: chỉ là nơi mô tả lỗi, không phải nơi cần sửa (trừ khi prompt nói về test).
+fn is_test_path(lc_rel: &str) -> bool {
+    let base = lc_rel.rsplit('/').next().unwrap_or(lc_rel);
+    let stem = base.split('.').next().unwrap_or(base);
+    lc_rel
+        .split('/')
+        .any(|d| matches!(d, "test" | "tests" | "__tests__" | "spec" | "specs"))
+        || stem.starts_with("test_")
+        || stem.ends_with("_test")
+        || base.contains(".test.")
+        || base.contains(".spec.")
+}
+
+struct Scan {
+    rel: String,
+    path: std::path::PathBuf,
+    bytes: usize,
+    in_path: Vec<usize>,
+    in_text: Vec<usize>,
+    soft: Vec<String>,
+    defined: BTreeSet<String>,
+    mentions: Vec<String>,
+}
+
+struct Sources {
+    cands: Vec<Candidate>,
+    total_bytes: usize,
+    /// Term có trong hơn nửa số file: không giúp định vị.
+    common: BTreeSet<String>,
+}
+
+fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt: &str) -> Sources {
     let prompt_lc = prompt.to_lowercase();
-    let code_query = is_code_query(prompt, terms, soft);
     let symbols = Symbols::from_prompt(prompt);
-    let mut defined_anywhere: BTreeSet<String> = BTreeSet::new();
     let mut files = Vec::new();
     walk(project_root, project_root, &mut files);
     let mut total_bytes = 0usize;
-    let mut cands = Vec::new();
+    let mut scans = Vec::new();
     for (rel, path, len) in files {
         total_bytes += len as usize;
         let Ok(content) = fs::read_to_string(&path) else {
@@ -431,38 +451,88 @@ fn score_sources(
         if is_prompt_copy(&content, prompt) {
             continue;
         }
-        let lc_content = content.to_lowercase();
         let lc_rel = rel.to_lowercase();
+        let lc_content = content.to_lowercase();
+        scans.push(Scan {
+            in_path: count_terms(&rel, terms),
+            in_text: count_terms(&content, terms),
+            soft: soft
+                .iter()
+                .filter(|t| is_identifier_use(&lc_content, t))
+                .cloned()
+                .collect(),
+            defined: if is_doc(&lc_rel) {
+                BTreeSet::new()
+            } else {
+                symbols.defined_in(&content)
+            },
+            mentions: symbols
+                .strong
+                .iter()
+                .chain(&symbols.types)
+                .filter(|n| content.contains(n.as_str()))
+                .cloned()
+                .collect(),
+            rel,
+            path,
+            bytes: len as usize,
+        });
+    }
+
+    let total = scans.len();
+    // Số file chứa từng term: term càng hiếm càng có giá trị định vị.
+    let spread: Vec<usize> = (0..terms.len())
+        .map(|k| scans.iter().filter(|s| s.in_text[k] > 0).count())
+        .collect();
+    // Term quá phổ biến chỉ bị bỏ khi còn term khác để định vị.
+    let too_common = |k: usize| total >= 10 && spread[k] * 2 > total;
+    let has_specific = (0..terms.len()).any(|k| spread[k] > 0 && !too_common(k));
+    let is_common = |k: usize| has_specific && too_common(k);
+    let is_rare = |k: usize| total >= 10 && spread[k] <= (total / 20).max(2);
+    let common: BTreeSet<String> = (0..terms.len())
+        .filter(|k| is_common(*k))
+        .map(|k| terms[k].clone())
+        .collect();
+    // Chỉ đếm term có thật trong project: prompt tiếng Việt thường chỉ có một, hai từ trùng với code.
+    let distinct = (0..terms.len())
+        .filter(|k| spread[*k] > 0 && !is_common(*k))
+        .count();
+    let strong_lc: BTreeSet<String> = symbols.strong.iter().map(|n| n.to_lowercase()).collect();
+    let about_docs = ["tài liệu", "readme", "changelog", "docs", "documentation"]
+        .iter()
+        .any(|w| prompt_lc.contains(w));
+    let about_tests = !count_terms(&prompt_lc, &["test".to_string()])
+        .iter()
+        .all(|n| *n == 0);
+    let defined_anywhere: BTreeSet<String> = scans.iter().flat_map(|s| s.defined.clone()).collect();
+
+    let mut cands = Vec::new();
+    for f in scans {
+        let lc_rel = f.rel.to_lowercase();
         let mut score = 0usize;
         let mut matched = Vec::new();
         // Định danh hiếm (vd. `inclusive_range`) xuất hiện trong nội dung là tín hiệu rất đặc hiệu.
         let mut ident_hit = false;
-        for t in terms {
+        for (k, t) in terms.iter().enumerate() {
             let mut s = 0;
-            if lc_rel.contains(t.as_str()) {
+            if f.in_path[k] > 0 {
                 s += 3;
             }
-            let n = lc_content.matches(t.as_str()).count();
-            if n > 0 {
-                s += 1 + (n.min(10) / 5);
-                if identifier_like(t) {
-                    ident_hit = true;
-                }
+            if f.in_text[k] > 0 && !is_common(k) {
+                s += 1 + (f.in_text[k].min(10) / 5) + if is_rare(k) { 2 } else { 0 };
+                ident_hit |= identifier_like(t) || strong_lc.contains(t);
             }
             if s > 0 {
                 score += s;
                 matched.push(t.clone());
             }
         }
-        for t in soft {
-            if is_identifier_use(&lc_content, t) {
-                score += 3;
-                matched.push(t.clone());
-            }
-        }
-        // Query mang tính code (định danh/đường dẫn): tài liệu markdown/text bị giảm trọng số để
-        // không lấn át mã nguồn chỉ vì chứa các từ thường.
-        if code_query && is_doc(&lc_rel) && score > 1 {
+        score += 3 * f.soft.len();
+        matched.extend(f.soft);
+        // Tài liệu và test thường nhắc nhiều từ khóa hơn chính đoạn code cần sửa.
+        if score > 1
+            && ((is_doc(&lc_rel) && !about_docs) || (is_test_path(&lc_rel) && !about_tests))
+        {
             score /= 2;
         }
         // File được gọi đích danh trong prompt (tên file hoặc đường dẫn) luôn được chọn.
@@ -473,13 +543,8 @@ fn score_sources(
             matched.push("tên file trong prompt".to_string());
         }
         // File định nghĩa hàm/lớp được nêu trong prompt gần như chắc chắn là nơi cần đọc.
-        let defined = if is_doc(&lc_rel) {
-            BTreeSet::new()
-        } else {
-            symbols.defined_in(&content)
-        };
-        if !defined.is_empty() {
-            score += 8 + 2 * defined.len().min(4);
+        if !f.defined.is_empty() {
+            score += 8 + 2 * f.defined.len().min(4);
         }
         // Tên module đứng riêng trong prompt (vd. "setutils: ...").
         let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
@@ -487,43 +552,43 @@ fn score_sources(
         if module {
             score += 6;
         }
-        let mentions: Vec<String> = symbols
-            .strong
-            .iter()
-            .chain(&symbols.types)
-            .filter(|n| content.contains(n.as_str()))
-            .cloned()
-            .collect();
-        defined_anywhere.extend(defined.iter().cloned());
-        let ident_hit = ident_hit || !defined.is_empty() || module;
-        // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
-        let need = if terms.len() >= 4 { 2 } else { 1 };
         if ident_hit {
             score += 3;
         }
-        if score > 0 && (named || ident_hit || matched.len() >= need) {
+        // Tên đích danh luôn thắng từ thường, dù file khác khớp nhiều từ thường đến đâu.
+        let direct = named || f.defined.iter().any(|d| symbols.strong.contains(d));
+        // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
+        let need = if distinct >= 4 { 2 } else { 1 };
+        let relevant =
+            direct || module || ident_hit || !f.defined.is_empty() || matched.len() >= need;
+        // Prompt nêu đúng tên hàm/lớp có trong project: file không hề nhắc tới tên đó chỉ là nhiễu.
+        let off_topic = !defined_anywhere.is_empty()
+            && !named
+            && !module
+            && !f.mentions.iter().any(|m| defined_anywhere.contains(m));
+        if score > 0 && relevant && !off_topic {
             cands.push(Candidate {
-                rel,
-                path,
-                bytes: len as usize,
+                rel: f.rel,
+                path: f.path,
+                bytes: f.bytes,
+                direct,
                 score,
                 matched,
-                pinned: named || module,
-                mentions,
             });
         }
     }
-    // Prompt nêu đúng tên hàm/lớp có trong project: file không hề nhắc tới tên đó chỉ là nhiễu.
-    if !defined_anywhere.is_empty() {
-        cands.retain(|c| c.pinned || c.mentions.iter().any(|m| defined_anywhere.contains(m)));
-    }
     cands.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
+        b.direct
+            .cmp(&a.direct)
+            .then(b.score.cmp(&a.score))
             .then(a.bytes.cmp(&b.bytes))
             .then(a.rel.cmp(&b.rel))
     });
-    (cands, total_bytes)
+    Sources {
+        cands,
+        total_bytes,
+        common,
+    }
 }
 
 pub fn compile(
@@ -611,11 +676,19 @@ pub fn compile(
     }
 
     // Source files.
-    let (cands, corpus_bytes) = score_sources(project_root, &terms, &soft, prompt);
-    full += est_tokens(corpus_bytes);
+    let Sources {
+        cands,
+        total_bytes,
+        common,
+    } = score_sources(project_root, &terms, &soft, prompt);
+    full += est_tokens(total_bytes);
     let mut picked = 0;
     let symbols = Symbols::from_prompt(prompt);
-    let anchors: Vec<String> = terms.iter().chain(soft.iter()).cloned().collect();
+    let strong_lc: BTreeSet<String> = symbols.strong.iter().map(|n| n.to_lowercase()).collect();
+    let mut anchors: Vec<String> = terms.iter().chain(soft.iter()).cloned().collect();
+    if anchors.iter().any(|a| !common.contains(a)) {
+        anchors.retain(|a| !common.contains(a));
+    }
     for c in cands {
         if picked >= MAX_SELECTED_FILES {
             dropped.push(c.rel);
@@ -656,7 +729,9 @@ pub fn compile(
         let lc_rel = c.rel.to_lowercase();
         let file_anchors: Vec<String> = anchors
             .iter()
-            .filter(|a| identifier_like(a) || !lc_rel.contains(a.as_str()))
+            .filter(|a| {
+                identifier_like(a) || strong_lc.contains(*a) || !lc_rel.contains(a.as_str())
+            })
             .cloned()
             .collect();
         let (ranges, bytes) = excerpt_ranges(&content, &file_anchors, &symbols, allow);
@@ -698,6 +773,7 @@ pub fn compile(
         soft_terms: soft,
         items,
         dropped_for_budget: dropped,
+        no_source_match: picked == 0 && total_bytes > 0,
     }
 }
 
@@ -732,6 +808,12 @@ pub fn render(ctx: &CompiledContext) -> String {
             i.est_tokens,
             i.reason
         ));
+    }
+    if ctx.no_source_match {
+        l.push(
+            "CẢNH BÁO: không tìm được file mã nguồn nào khớp prompt. Hãy nêu tên hàm, lớp, file hoặc thông báo lỗi (giữ nguyên như trong code) rồi chạy lại, hoặc tự tìm trong project."
+                .to_string(),
+        );
     }
     if !ctx.dropped_for_budget.is_empty() {
         l.push(format!(
@@ -780,7 +862,7 @@ mod tests {
             "we should add more docs and add examples later\n",
         )
         .unwrap();
-        let (c, _) = score_sources(&root, &[], &["add".to_string()], "");
+        let Sources { cands: c, .. } = score_sources(&root, &[], &["add".to_string()], "");
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].rel, "math.rs");
         let _ = fs::remove_dir_all(&root);
@@ -812,7 +894,7 @@ mod tests {
         let prompt = "thêm hàm parse_duration trong durations.py đổi chuỗi ra giây";
         let terms = extract_terms(prompt);
         assert!(terms.len() >= 4);
-        let (c, _) = score_sources(&root, &terms, &[], prompt);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], prompt);
         assert!(
             c.iter().any(|x| x.rel == "durations.py"),
             "{:?}",
@@ -896,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn docs_downweighted_for_code_queries_only() {
+    fn docs_do_not_outrank_code() {
         let root = std::env::temp_dir().join(format!("pxh-docw-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
@@ -909,20 +991,13 @@ mod tests {
         .unwrap();
         let p = "verify escalate ack_task";
         let (terms, soft) = (extract_terms(p), extract_soft_terms(p));
-        assert!(is_code_query(p, &terms, &soft));
-        let (c, _) = score_sources(&root, &terms, &soft, p);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &soft, p);
         assert_eq!(
             c[0].rel,
             "engine.rs",
             "code phải đứng trước tài liệu: {:?}",
             c.iter().map(|x| (&x.rel, x.score)).collect::<Vec<_>>()
         );
-        assert!(!is_code_query(
-            "giải thích quy trình",
-            &extract_terms("giải thích quy trình"),
-            &[]
-        ));
-        assert!(is_code_query("xem src/engine/state.rs", &[], &[]));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -940,7 +1015,7 @@ mod tests {
         let p = "sửa lỗi: hàm inclusive_range thiếu phần tử cuối, phải ra đủ";
         let terms = extract_terms(p);
         assert!(terms.len() >= 4);
-        let (c, _) = score_sources(&root, &terms, &[], p);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p);
         assert!(c.iter().any(|x| x.rel == "rangeutil.py"));
         assert!(!c.iter().any(|x| x.rel == "noise.py"));
         let _ = fs::remove_dir_all(&root);
@@ -969,12 +1044,81 @@ mod tests {
         )
         .unwrap();
         let terms = extract_terms(p);
-        let (c, _) = score_sources(&root, &terms, &[], p);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p);
         assert!(
             !c.iter().any(|x| x.rel == "PROMPT.txt"),
             "{:?}",
             c.iter().map(|x| &x.rel).collect::<Vec<_>>()
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Project JS mà gần như file nào cũng có `const`/`config`, chỉ một file định nghĩa hàm cần sửa.
+    fn js_project(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("pxh-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::create_dir_all(root.join("tests")).unwrap();
+        for i in 0..14 {
+            fs::write(
+                root.join(format!("tests/config{i}.test.js")),
+                "const program = new Command();\nconst config = undefined;\nprogram.option('x');\n",
+            )
+            .unwrap();
+        }
+        let mut c = String::from("export class Command {\n");
+        for i in 0..200 {
+            c.push_str(&format!(
+                "  helper{i}(key) {{\n    const a = key;\n    return a;\n  }}\n\n"
+            ));
+        }
+        c.push_str("  getSourceWithGlobals(key) {\n    let source;\n    return source;\n  }\n}\n");
+        fs::write(root.join("lib/command.js"), c).unwrap();
+        root
+    }
+
+    fn compile_for(root: &Path, prompt: &str) -> CompiledContext {
+        let class = crate::engine::intent::classify(prompt, "tools");
+        compile(prompt, root, "tools", &class, &[], 6000)
+    }
+
+    #[test]
+    fn vietnamese_words_do_not_hijack_a_named_js_method() {
+        let root = js_project("vijs");
+        let ctx = compile_for(
+            &root,
+            "sửa lỗi: getSourceWithGlobals trả về nguồn của lệnh con thay vì undefined khi program đặt giá trị",
+        );
+        let first = ctx.items.iter().find(|i| i.kind == "source").unwrap();
+        assert_eq!(first.name, "lib/command.js");
+        let src = fs::read_to_string(root.join("lib/command.js")).unwrap();
+        let line = src
+            .lines()
+            .position(|l| l.contains("getSourceWithGlobals"))
+            .unwrap()
+            + 1;
+        assert!(first
+            .ranges
+            .iter()
+            .any(|r| r[0] <= line && line + 3 <= r[1]));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_real_word_among_vietnamese_words_is_enough() {
+        let root = js_project("vione");
+        fs::write(
+            root.join("lib/fish.js"),
+            "// fish completion\nexport const x = 1;\n",
+        )
+        .unwrap();
+        let ctx = compile_for(
+            &root,
+            "sửa gợi ý lệnh trong fish bị hỏng khi mô tả có nhiều dòng",
+        );
+        assert!(ctx.items.iter().any(|i| i.name == "lib/fish.js"));
+        let none = compile_for(&root, "sửa mật khẩu bắt đầu bằng chữ số");
+        assert!(render(&none).contains("CẢNH BÁO"));
         let _ = fs::remove_dir_all(&root);
     }
 

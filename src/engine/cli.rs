@@ -196,6 +196,11 @@ pub fn instruction_for(t: &Task) -> Vec<String> {
         "1. Làm: {} - đáp ứng đủ các AC ở trên, không vượt SCOPE.",
         t.title
     ));
+    if crate::engine::plan::is_review_title(&t.title) {
+        l.push(format!(
+            "   Đây là SELF-REVIEW: trong `complete {id} --note` ghi rõ \"self-review, không độc lập\" trừ khi một reviewer riêng đã chạy thật và bạn có bằng chứng; chỉ tính là attested."
+        ));
+    }
     if t.checks.is_empty() {
         let hint = if t.title.contains("Implement") || t.title == "Minimal Patch" {
             format!("`pxh engine add-check {id} tests` (hoặc `cmd <program> <args>`, `exists <path>`, `contains <path> <text>`)")
@@ -500,6 +505,20 @@ mod tests {
             focus: "error: x".into(),
         });
         assert!(instruction_for(&t).join("\n").contains("error: x"));
+    }
+
+    #[test]
+    fn review_instruction_requires_self_review_disclosure() {
+        let mut t = blank_task();
+        t.title = crate::engine::plan::REVIEW_SELF_LABEL.to_string();
+        let i = instruction_for(&t).join("\n");
+        assert!(i.contains("SELF-REVIEW") && i.contains("không độc lập"));
+        let mut t2 = blank_task();
+        t2.title = "Review".into();
+        assert!(instruction_for(&t2).join("\n").contains("SELF-REVIEW"));
+        assert!(!instruction_for(&blank_task())
+            .join("\n")
+            .contains("SELF-REVIEW"));
     }
 
     #[test]

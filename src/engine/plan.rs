@@ -59,6 +59,22 @@ pub fn workflow_steps(level: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Nhãn hiển thị của task. Engine không thể chứng minh reviewer độc lập (review luôn là attested),
+/// nên bước "Independent Review" của workflow Specialized được ghi nhãn đúng thực tế.
+/// Id task vẫn sinh từ tên bước gốc (vd. `t7-independent-review`) để run đã lưu không bị vỡ.
+pub fn display_title(step: &str) -> String {
+    match step {
+        "Independent Review" => REVIEW_SELF_LABEL.to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub const REVIEW_SELF_LABEL: &str = "Review (self-review, KHÔNG độc lập nếu chưa có reviewer thật)";
+
+pub fn is_review_title(title: &str) -> bool {
+    title == "Review" || title == REVIEW_SELF_LABEL || title == "Independent Review"
+}
+
 fn is_write_step(step: &str) -> bool {
     matches!(
         step,
@@ -178,7 +194,7 @@ pub fn decompose(
             }
         }
         ids.insert(step.clone(), id.clone());
-        let title = step.clone();
+        let title = display_title(&step);
         tasks.push(mk(
             id.clone(),
             title,
@@ -282,6 +298,28 @@ mod tests {
         let tasks = decompose(&c, &tmp_empty(), false);
         assert!(!tasks.iter().any(|t| is_write_step(&t.title)));
         assert!(validate_dag(&tasks).is_ok());
+    }
+
+    #[test]
+    fn independent_review_is_labelled_honestly_but_id_is_stable() {
+        let c = classify("sửa lỗi bảo mật: hàm read_upload path traversal", "tools");
+        assert_eq!(c.level, "specialized");
+        let tasks = decompose(&c, &tmp_empty(), false);
+        let t = tasks
+            .iter()
+            .find(|t| t.id.ends_with("-independent-review"))
+            .expect("id giữ nguyên để tương thích run cũ");
+        assert_eq!(t.title, REVIEW_SELF_LABEL);
+        assert!(!t.title.to_lowercase().starts_with("independent"));
+        assert!(is_review_title(&t.title));
+        assert!(t.depends_on.len() >= 2, "vẫn phụ thuộc Verify và Doc Sync");
+        assert!(t
+            .acceptance
+            .iter()
+            .any(|a| a.contains("Không tuyên bố 'independent'")));
+        // Workflow Standard giữ nguyên nhãn "Review".
+        let std = decompose(&classify("fix typo", "tools"), &tmp_empty(), false);
+        assert!(std.iter().any(|t| t.title == "Review"));
     }
 
     #[test]

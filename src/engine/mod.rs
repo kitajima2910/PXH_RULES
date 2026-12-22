@@ -13,6 +13,7 @@ pub mod context;
 pub mod exec;
 pub mod fingerprint;
 pub mod intent;
+pub mod js_focus;
 pub mod plan;
 pub mod recovery;
 pub mod state;

@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::engine::exec::focus_lines;
-use crate::engine::verify::Evidence;
+use crate::engine::js_focus::failing_tests;
+use crate::engine::testcount::failed;
+use crate::engine::verify::{Evidence, LAUNCH_FAILED};
 
 pub const TIERS: [&str; 3] = ["economy", "standard", "premium"];
 pub const MAX_RETRIES_PER_TIER: u32 = 2;
@@ -13,6 +15,8 @@ pub const MAX_RETRIES_PER_TIER: u32 = 2;
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
     ToolMissing,
+    /// Lệnh chạy nhưng công cụ bên trong không khởi chạy được.
+    LaunchFailed,
     Rejected,
     Timeout,
     Failed,
@@ -46,6 +50,13 @@ pub fn tier_for_complexity(c: u8) -> &'static str {
 }
 
 pub fn classify_failure(e: &Evidence) -> FailureKind {
+    if e.excerpt.starts_with(LAUNCH_FAILED) {
+        return FailureKind::LaunchFailed;
+    }
+    // Đã có mã thoát: phần trích là output của test, có thể tình cờ chứa các cụm từ dưới đây.
+    if e.exit_code.is_some() && !e.excerpt.starts_with("timeout sau") {
+        return FailureKind::Failed;
+    }
     let x = e.excerpt.to_lowercase();
     if x.contains("bị từ chối") {
         FailureKind::Rejected
@@ -63,6 +74,16 @@ pub fn classify_failure(e: &Evidence) -> FailureKind {
 
 /// Chữ ký lỗi ổn định (bỏ số/dòng) để phát hiện lặp lại cùng một lỗi.
 pub fn signature(e: &Evidence) -> String {
+    // Jest/Vitest/Mocha: thông báo đứng riêng (`expect(received).toBe(expected)`) giống nhau ở mọi
+    // test, nên so cả tên test lẫn chi tiết, bỏ dòng tổng kết.
+    if !failing_tests(&e.excerpt).is_empty() {
+        let body = e.excerpt.lines().filter(|l| failed(l) == 0);
+        return body
+            .flat_map(|l| l.trim().chars())
+            .filter(|c| !c.is_ascii_digit())
+            .take(600)
+            .collect();
+    }
     let line = e
         .excerpt
         .lines()
@@ -93,6 +114,11 @@ pub fn decide(
     match kind {
         FailureKind::ToolMissing => {
             return Action::AskHuman { reason: "thiếu công cụ/runner; retry hoặc đổi model không giải quyết được - cài tool hoặc dùng fallback".into() }
+        }
+        FailureKind::LaunchFailed => {
+            let cause = excerpt.lines().next().unwrap_or(LAUNCH_FAILED);
+            let cause = cause.trim_end_matches([',', '.']);
+            return Action::AskHuman { reason: format!("{cause}. Đây là lỗi môi trường, không phải lỗi code: đừng sửa code hay đổi model. Người dùng chọn: cài phần còn thiếu (vd. `npm install`), hoặc cho phép thay check bằng lệnh chạy được trên máy này (`pxh engine rm-check <task> <số>`, `pxh engine add-check <task> cmd ...`)") }
         }
         FailureKind::Rejected => {
             return Action::AskHuman { reason: "check bị chính sách bảo mật từ chối; cần người duyệt lại check".into() }
@@ -188,10 +214,40 @@ mod tests {
             FailureKind::Timeout
         );
         assert_eq!(
-            classify_failure(&ev("cargo chưa có trên PATH")),
+            classify_failure(&Evidence {
+                exit_code: None,
+                ..ev("cargo chưa có trên PATH")
+            }),
             FailureKind::ToolMissing
         );
         assert_eq!(classify_failure(&ev("test failed")), FailureKind::Failed);
+        // Output của test tình cờ chứa cụm từ của engine.
+        assert_eq!(
+            classify_failure(&ev("AssertionError: 'truy cập bị từ chối'")),
+            FailureKind::Failed
+        );
+    }
+
+    #[test]
+    fn launch_failure_asks_human_with_a_way_out() {
+        let e = ev(&format!("{LAUNCH_FAILED}: 'TZ' is not recognized"));
+        let kind = classify_failure(&e);
+        let Action::AskHuman { reason } = decide(kind, "economy", 1, "", None, &e.excerpt) else {
+            panic!("phải hỏi người dùng");
+        };
+        assert!(reason.contains("'TZ'") && reason.contains("rm-check"));
+    }
+
+    #[test]
+    fn js_signature_tells_different_failures_apart() {
+        let s = |t: &str, v: &str| {
+            signature(&ev(&format!(
+                "Tests: 1 failed, 1 total\n● {t}\n    expect(received).toBe(expected)\n    Received: {v}"
+            )))
+        };
+        assert_eq!(s("a", "x"), s("a", "x"));
+        assert_ne!(s("a", "x"), s("b", "x"));
+        assert_ne!(s("a", "x"), s("a", "y"));
     }
 
     #[test]

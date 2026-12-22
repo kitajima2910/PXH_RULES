@@ -87,7 +87,8 @@ jobs:
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
           }
-          $lines | Set-Content -Path "SHA256SUMS.txt" -Encoding ascii
+          # Xuống dòng LF: `sha256sum -c` coi CR là một phần của tên file.
+          Set-Content -Path "SHA256SUMS.txt" -Value (($lines -join "`n") + "`n") -NoNewline -Encoding ascii
           Get-Content "SHA256SUMS.txt"
 
       - name: Publish GitHub Release

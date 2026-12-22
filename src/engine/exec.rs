@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::engine::js_focus::{failing_tests, js_focus};
 use crate::engine::testcount::executed;
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
@@ -118,6 +119,21 @@ fn is_test_failure(l: &str) -> bool {
         .any(|p| t.starts_with(p))
         || t.ends_with("... FAILED")
         || t.contains("panicked at ")
+}
+
+/// Lệnh test không khởi chạy được trên máy này (thiếu công cụ, cú pháp của shell khác, npm script
+/// không tồn tại): trả về dòng báo lỗi. None nếu đã có test chạy và fail.
+pub fn launch_failure(output: &str) -> Option<&str> {
+    if output.lines().any(is_test_failure) {
+        return None;
+    }
+    output.lines().map(str::trim).find(|l| {
+        l.ends_with("is not recognized as an internal or external command,")
+            || (l.starts_with("sh: ") || l.starts_with("/bin/sh: ") || l.starts_with("bash: "))
+                && l.ends_with("not found")
+            || l.starts_with("npm error Missing script:")
+            || l.starts_with("npm ERR! Missing script:")
+    })
 }
 
 /// `not ok 3 - tên`, trừ các test được đánh dấu TODO/SKIP (TAP không coi là fail).
@@ -261,6 +277,9 @@ pub fn headline(text: &str) -> String {
     // pytest: dòng `E   ...` đầu tiên chính là thông báo lỗi.
     if let Some(l) = text.lines().find(|l| is_pytest_error(l)) {
         return l[1..].trim().to_string();
+    }
+    if let Some(name) = failing_tests(text).into_iter().next() {
+        return name;
     }
     let mut first_plain = None;
     for l in text.lines() {
@@ -447,7 +466,10 @@ pub fn focus_lines(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
-    if let Some(p) = pytest_focus(s, max).or_else(|| tap_focus(s, max)) {
+    if let Some(p) = pytest_focus(s, max)
+        .or_else(|| tap_focus(s, max))
+        .or_else(|| js_focus(s, max))
+    {
         return p;
     }
     let lines: Vec<&str> = s.lines().collect();
@@ -621,6 +643,23 @@ mod tests {
             let out = String::from_utf8(kept).unwrap();
             assert_eq!(crate::engine::testcount::ran_no_tests(&out, &[]), no_tests);
         }
+    }
+
+    #[test]
+    fn launch_failure_is_told_apart_from_test_failure() {
+        for l in [
+            "'TZ' is not recognized as an internal or external command,",
+            "sh: line 1: khongco: command not found",
+            "sh: 1: jest: not found",
+            "npm error Missing script: \"test-tz\"",
+        ] {
+            let out = format!("> demo@1.0.0 test\n> cmd\n\n{l}\noperable program or batch file.");
+            assert_eq!(launch_failure(&out), Some(l));
+            let after_tests = format!("FAIL test/a.test.js\n{out}");
+            assert_eq!(launch_failure(&after_tests), None);
+        }
+        assert_eq!(launch_failure("AssertionError: user not found"), None);
+        assert_eq!(launch_failure("lookup: user not found"), None);
     }
 
     #[test]

@@ -7,12 +7,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::exec::{focus_lines, pass_excerpt, run_with_timeout};
+use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::services::engineering::{audit_project_docs, detect_test_runner};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 const EXCERPT_CHARS: usize = 1500;
+/// Mở đầu evidence khi lệnh chạy nhưng công cụ bên trong không khởi chạy được.
+pub const LAUNCH_FAILED: &str = "lệnh test không khởi chạy được";
 
 /// Chỉ cho phép các chương trình này (không qua shell) để state file bị sửa tay
 /// cũng không biến thành đường thực thi tùy ý.
@@ -233,6 +235,11 @@ fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> 
         )
     } else if r.success {
         pass_excerpt(&r.output, EXCERPT_CHARS)
+    } else if let Some(l) = launch_failure(&r.output) {
+        format!(
+            "{LAUNCH_FAILED}: {l}\n{}",
+            focus_lines(&r.output, EXCERPT_CHARS)
+        )
     } else {
         focus_lines(&r.output, EXCERPT_CHARS)
     };

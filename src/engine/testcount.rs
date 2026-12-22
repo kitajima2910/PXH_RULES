@@ -90,6 +90,18 @@ pub fn executed(line: &str) -> Option<i64> {
         .then(|| sum(head, &PYTEST[..6]))
 }
 
+/// Số test fail mà dòng tổng kết của Jest, Vitest hoặc Mocha (`N failing`) báo.
+pub fn failed(line: &str) -> i64 {
+    let l = line.trim();
+    if l.starts_with("Tests:") || l.starts_with("Tests  ") {
+        return sum(l, &["failed"]);
+    }
+    match counts(l).next() {
+        Some((n, "failing")) if l.starts_with(|c: char| c.is_ascii_digit()) => n,
+        _ => 0,
+    }
+}
+
 /// Các cặp `<số> <nhãn>` trong dòng.
 fn counts(s: &str) -> impl Iterator<Item = (i64, &str)> {
     s.split_whitespace()

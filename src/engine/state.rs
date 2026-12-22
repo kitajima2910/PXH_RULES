@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::engine::context::CompiledContext;
 use crate::engine::fingerprint;
 use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task};
-use crate::engine::recovery::{classify_failure, decide, next_tier, signature, Action};
+use crate::engine::recovery::{
+    classify_failure, decide, next_tier, signature, Action, FailureKind,
+};
 use crate::engine::verify::{now_secs, run_check_since, validate_check, Check};
 use crate::error::{PxhError, Result};
 
@@ -339,8 +341,9 @@ impl Run {
                 t.status = Status::Failed;
                 t.verified = false;
                 let sig = signature(&f);
+                let kind = classify_failure(&f);
                 let action = decide(
-                    classify_failure(&f),
+                    kind,
                     &t.tier,
                     t.attempts_at_tier,
                     &sig,
@@ -348,6 +351,10 @@ impl Run {
                     &f.excerpt,
                 );
                 t.last_signature = Some(sig);
+                if matches!(kind, FailureKind::ToolMissing | FailureKind::LaunchFailed) {
+                    // Test chưa hề chạy: không tính vào ngân sách retry của model.
+                    t.attempts_at_tier -= 1;
+                }
                 if let Action::Escalate { to, .. } = &action {
                     t.tier = to.clone();
                     t.attempts_at_tier = 0;

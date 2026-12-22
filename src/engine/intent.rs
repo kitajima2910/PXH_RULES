@@ -319,6 +319,10 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
     let domains: Vec<&'static str> = score_table(&prose, &words, DOMAINS)
         .into_iter()
         .filter(|(n, s)| *s > 0 || (*n == "database" && database))
+        // Dự án Java dùng Gradle: riêng từ "gradle" không nói lên là Android.
+        .filter(|(n, s)| {
+            !(*n == "android" && *s == 1 && project_type == "app" && hits(&prose, &words, "gradle"))
+        })
         .map(|(n, _)| n)
         .collect();
     let complexity = complexity(&lower, &tokens, domains.len());

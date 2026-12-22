@@ -18,23 +18,52 @@ fn exists_any(root: &Path, rels: &[&str]) -> bool {
     rels.iter().any(|r| root.join(r).exists())
 }
 
+const GRADLE_FILES: &[&str] = &[
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+];
+
+/// Gradle cũng dùng cho Java/Kotlin thường: chỉ là Android khi có manifest hoặc plugin `com.android`.
+/// Xem project và các module con tối đa `depth` cấp.
+fn uses_android(dir: &Path, depth: usize) -> bool {
+    let mentions = |f: &str| {
+        fs::read_to_string(dir.join(f))
+            .is_ok_and(|c| c.contains("com.android.") || c.contains("libs.plugins.android"))
+    };
+    exists_any(
+        dir,
+        &["AndroidManifest.xml", "src/main/AndroidManifest.xml"],
+    ) || GRADLE_FILES.iter().any(|f| mentions(f))
+        || mentions("gradle/libs.versions.toml")
+        || depth > 0
+            && fs::read_dir(dir).is_ok_and(|entries| {
+                entries.flatten().any(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let skip = name.starts_with('.')
+                        || ["build", "src", "node_modules", "target"].contains(&name.as_str());
+                    !skip
+                        && e.file_type().is_ok_and(|t| t.is_dir())
+                        && uses_android(&e.path(), depth - 1)
+                })
+            })
+}
+
 pub fn detect_project_context(project_root: &Path) -> ProjectContext {
     let mut tech_stack = Vec::new();
     let mut project_type = "app".to_string();
 
-    if exists_any(
-        project_root,
-        &[
-            "app/src/main/AndroidManifest.xml",
-            "AndroidManifest.xml",
-            "build.gradle",
-            "build.gradle.kts",
-            "settings.gradle",
-            "settings.gradle.kts",
-        ],
-    ) {
+    let gradle = exists_any(project_root, GRADLE_FILES);
+    let manifests = ["app/src/main/AndroidManifest.xml", "AndroidManifest.xml"];
+    if exists_any(project_root, &manifests) || gradle && uses_android(project_root, 2) {
         project_type = "android".to_string();
         tech_stack.push("Android / Gradle".to_string());
+    } else if gradle {
+        tech_stack.push("JVM / Gradle".to_string());
+    }
+    if project_root.join("pom.xml").exists() {
+        tech_stack.push("JVM / Maven".to_string());
     }
 
     if project_root.join("project.godot").exists() {

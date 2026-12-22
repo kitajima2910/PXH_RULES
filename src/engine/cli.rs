@@ -414,6 +414,7 @@ pub fn handle_engine(
                 capability_notes: capability_notes(&class.domains, &caps),
                 doc_baseline: crate::services::engineering::audit_project_docs(project_root).issues,
                 test_baseline: None,
+                crlf_hint: None,
                 no_test_runner: !class.read_only
                     && crate::services::engineering::detect_test_runner(project_root).is_none(),
                 tasks,
@@ -435,7 +436,15 @@ pub fn handle_engine(
                 .iter()
                 .any(|t| t.checks.contains(&Check::TestRunner));
             if !no_baseline && !run.read_only && has_test_check {
-                run.test_baseline = Some(run_tests(project_root, BASELINE_TIMEOUT));
+                let before = run_tests(project_root, BASELINE_TIMEOUT);
+                if crate::engine::baseline::is_real_failure(&before) {
+                    let files = crate::engine::repo::crlf_test_data(
+                        project_root,
+                        crate::engine::context::is_test_path,
+                    );
+                    run.crlf_hint = crate::engine::baseline::crlf_hint(&files);
+                }
+                run.test_baseline = Some(before);
                 save(project_root, &mut run)?;
             }
             let warning = if class.recognized {

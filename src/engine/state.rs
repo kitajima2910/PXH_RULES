@@ -73,6 +73,9 @@ pub struct Run {
     /// Lúc tạo plan không nhận ra test runner nào của project.
     #[serde(default)]
     pub no_test_runner: bool,
+    /// Khả năng test hỏng sẵn do dữ liệu test bị đổi sang CRLF.
+    #[serde(default)]
+    pub crlf_hint: Option<String>,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -325,7 +328,17 @@ impl Run {
         let failing = results.iter().find(|e| !e.passed).cloned();
 
         let before = self.test_baseline.clone();
-        let debug = self.intent == "Debug";
+        // Implement đã đạt check riêng: lỗi được giao đã sửa xong, lỗi có sẵn còn lại là việc khác.
+        self.refresh_staleness(project_root);
+        let fixed = self.tasks.iter().any(|t| {
+            t.id != task_id
+                && (t.title.contains("Implement") || t.title == "Minimal Patch")
+                && t.verified
+                && !t.stale
+                && t.checks.iter().any(|c| matches!(c, Check::Command { .. }))
+        });
+        let debug = self.intent == "Debug" && !fixed;
+        let crlf_hint = self.crlf_hint.clone();
         let mut escalated = false;
         let msg;
         {
@@ -391,6 +404,12 @@ impl Run {
                 let preexisting = known
                     && matches!(action, Action::AskHuman { .. })
                     && before.is_some_and(|b| baseline::is_preexisting(&f, &b));
+                if let (true, Action::AskHuman { reason }, Some(hint)) =
+                    (preexisting, &mut action, &crlf_hint)
+                {
+                    reason.push_str(". ");
+                    reason.push_str(hint);
+                }
                 if environment || preexisting {
                     // Không phải lỗi của thay đổi này: không tính vào ngân sách retry của model.
                     t.attempts_at_tier -= 1;
@@ -644,7 +663,14 @@ pub fn render_status(run: &Run) -> String {
         format!("Context: ~{} token (giảm {:.0}% so với nạp toàn bộ) | model calls tiết kiệm: {} task deterministic", m.est_context_tokens, m.context_reduction * 100.0, m.deterministic_tasks),
     ];
     if let Some(b) = &run.test_baseline {
-        l.push(baseline::describe(b));
+        let passing = run
+            .tasks
+            .iter()
+            .any(|t| t.verified && !t.stale && t.checks.contains(&Check::TestRunner));
+        l.push(baseline::describe(b, passing));
+        if let (false, Some(hint)) = (passing, &run.crlf_hint) {
+            l.push(hint.clone());
+        }
     }
     if run.no_test_runner {
         l.push(NO_RUNNER.into());
@@ -741,6 +767,7 @@ mod tests {
             capability_notes: vec![],
             doc_baseline: vec![],
             test_baseline: None,
+            crlf_hint: None,
             no_test_runner: false,
             tasks: decompose(&c, root),
             escalations: 0,

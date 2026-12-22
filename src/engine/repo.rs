@@ -24,6 +24,30 @@ fn git_paths(root: &Path, args: &[&str]) -> Option<Vec<String>> {
     )
 }
 
+/// File dữ liệu test được Git lưu bằng LF nhưng đang là CRLF trên đĩa (`core.autocrlf` trên Windows):
+/// test so từng byte hoặc từng dòng có thể hỏng dù code đúng. File code đổi xuống dòng thì vô hại.
+pub fn crlf_test_data(root: &Path, is_test: impl Fn(&str) -> bool) -> Vec<String> {
+    const CODE: &[&str] = &[
+        "rs", "js", "jsx", "mjs", "cjs", "ts", "tsx", "py", "go", "java", "kt", "kts", "scala",
+        "groovy", "gradle", "c", "h", "cpp", "hpp", "cs", "rb", "php", "swift", "vue", "svelte",
+        "md",
+    ];
+    git_paths(root, &["ls-files", "-z", "--eol"])
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(eol, path)| {
+            let mut eol = eol.split_whitespace();
+            let ext = path.rsplit('/').next().and_then(|n| n.rsplit_once('.'));
+            eol.next() == Some("i/lf")
+                && eol.next() == Some("w/crlf")
+                && is_test(&path.to_lowercase())
+                && !ext.is_some_and(|(_, e)| CODE.contains(&e.to_lowercase().as_str()))
+        })
+        .map(|(_, path)| path.to_string())
+        .collect()
+}
+
 /// File và thư mục bị `.gitignore` loại. File đã được Git theo dõi không bao giờ nằm trong đây.
 #[derive(Default)]
 pub struct Ignored(BTreeSet<String>);

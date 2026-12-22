@@ -1159,6 +1159,138 @@ fn test_failure_that_predates_the_change_is_not_blamed_on_it() {
 }
 
 #[test]
+fn test_gradle_is_android_only_with_android_evidence() {
+    use pxh::engine::intent::classify;
+    use pxh::services::project::detect_project_context;
+
+    let proj = TempDir::new("pxh-jvm-type");
+    let root = &proj.0;
+    let ctx = || {
+        let c = detect_project_context(root);
+        (c.project_type, c.tech_stack.join(","))
+    };
+    fs::write(root.join("pom.xml"), "<project/>").unwrap();
+    assert_eq!(ctx(), ("app".into(), "JVM / Maven".into()));
+    fs::remove_file(root.join("pom.xml")).unwrap();
+    fs::write(root.join("build.gradle"), "plugins { id 'java' }").unwrap();
+    assert_eq!(ctx(), ("app".into(), "JVM / Gradle".into()));
+    let module = root.join("feature").join("home");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(
+        module.join("build.gradle.kts"),
+        "plugins { id(\"com.android.library\") }",
+    )
+    .unwrap();
+    assert_eq!(ctx(), ("android".into(), "Android / Gradle".into()));
+
+    let p = "sửa lỗi build gradle";
+    assert_eq!(classify(p, "app").level, "standard");
+    assert_eq!(classify(p, "android").level, "specialized");
+    assert_eq!(
+        classify("sửa lỗi gradle android", "app").level,
+        "specialized"
+    );
+}
+
+#[test]
+fn test_old_failures_stop_for_the_user_once_the_fix_is_proven() {
+    use pxh::engine::cli::{handle_engine, verify_command, EngineAction};
+
+    let global_tmp = TempDir::new("pxh-old-global");
+    let proj = TempDir::new("pxh-old-proj");
+    handle_install(&global_tmp.0).expect("install");
+    let root = &proj.0;
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "core.autocrlf=false",
+            ])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("tests/data")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"old\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "target\nCargo.lock\n").unwrap();
+    let source = |value: i32| {
+        format!("pub fn f() -> i32 {{ {value} }}\n#[test]\nfn to_fix() {{ assert_eq!(f(), 2) }}\n")
+    };
+    fs::write(root.join("src/lib.rs"), source(1)).unwrap();
+    let data = root.join("tests/data/a.csv");
+    fs::write(
+        root.join("tests/d.rs"),
+        "#[test]\nfn reads_data() { assert_eq!(include_str!(\"data/a.csv\"), \"x\\n\") }\n",
+    )
+    .unwrap();
+    fs::write(&data, "x\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "a"]);
+    fs::write(&data, "x\r\n").unwrap();
+
+    let engine = |a: EngineAction| handle_engine(root, &global_tmp.0, a).unwrap();
+    let plan = engine(EngineAction::Plan {
+        prompt: vec!["sửa lỗi hàm f trả về sai".into()],
+        budget: 6000,
+        no_baseline: false,
+    });
+    assert!(
+        plan.contains("tests/data/a.csv") && plan.contains("CRLF"),
+        "{plan}"
+    );
+    for t in ["t1-understand", "t2-plan", "t3-test-strategy"] {
+        engine(EngineAction::Complete {
+            task: t.into(),
+            note: "x".into(),
+            run: None,
+        });
+    }
+    fs::write(root.join("src/lib.rs"), source(2)).unwrap();
+    engine(EngineAction::AddCheck {
+        task: "t4-implement".into(),
+        spec: ["cmd", "cargo", "test", "--lib", "to_fix"]
+            .map(String::from)
+            .to_vec(),
+        run: None,
+    });
+    assert!(verify_command(root, "t4-implement", None).unwrap().1);
+    // Lặp lại nhiều lần vẫn hỏi người dùng, không đòi nâng model.
+    for _ in 0..2 {
+        let (out, ok) = verify_command(root, "t5-verify", None).unwrap();
+        assert!(
+            !ok && out.contains("ASK HUMAN") && out.contains("CRLF"),
+            "{out}"
+        );
+        assert!(!out.contains("ESCALATE"), "{out}");
+    }
+    // Người dùng cho khôi phục dữ liệu: verify lại được ngay và cảnh báo cũ biến mất.
+    fs::write(&data, "x\n").unwrap();
+    assert!(verify_command(root, "t4-implement", None).unwrap().1);
+    let (out, ok) = verify_command(root, "t5-verify", None).unwrap();
+    assert!(ok, "{out}");
+    let status = engine(EngineAction::Status {
+        run: None,
+        json: false,
+    });
+    assert!(
+        !status.contains("ĐÃ FAIL") && !status.contains("CRLF"),
+        "{status}"
+    );
+}
+
+#[test]
 fn test_cargo_baseline_sees_failures_in_every_test_file() {
     use pxh::engine::cli::{handle_engine, verify_command, EngineAction};
 

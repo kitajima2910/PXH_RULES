@@ -78,7 +78,7 @@ pub fn line_hashes(output: &str) -> Vec<u64> {
     lines.into_iter().take(MAX_LINES).collect()
 }
 
-fn is_real_failure(e: &Evidence) -> bool {
+pub fn is_real_failure(e: &Evidence) -> bool {
     !e.passed && classify_failure(e) == FailureKind::Failed && !e.excerpt.contains(NO_TESTS_HINT)
 }
 
@@ -113,8 +113,17 @@ pub fn is_preexisting(now: &Evidence, before: &Evidence) -> bool {
     }
 }
 
-/// Điều chỉnh hành động recovery theo kết quả trước khi sửa. `debug`: task sửa lỗi, khi đó test fail
-/// có sẵn có thể chính là lỗi được giao nên không dừng, chỉ ghi chú.
+/// Gợi ý khi test đã hỏng từ trước và dữ liệu test bị đổi xuống dòng thành CRLF. Chỉ là khả năng.
+pub fn crlf_hint(files: &[String]) -> Option<String> {
+    let first = files.first()?;
+    Some(format!(
+        "Có thể do môi trường: {} file dữ liệu test (vd. `{first}`) đang là CRLF trong khi Git lưu LF. Nếu test hỏng đọc các file này thì đừng sửa code; hỏi người dùng có cho lấy lại file bằng LF không (`git config core.autocrlf false`, `git config core.eol lf`, rồi xóa và `git checkout` lại đúng các file đó nếu chưa ai sửa nội dung của chúng)",
+        files.len()
+    ))
+}
+
+/// Điều chỉnh hành động recovery theo kết quả trước khi sửa. `debug`: task sửa lỗi mà chưa có bằng
+/// chứng đã sửa xong, khi đó test fail có sẵn có thể chính là lỗi được giao nên không dừng, chỉ ghi chú.
 pub fn adjust(action: Action, now: &Evidence, before: Option<&Evidence>, debug: bool) -> Action {
     let Some(before) = before else { return action };
     if is_preexisting(now, before) {
@@ -149,9 +158,12 @@ pub fn adjust(action: Action, now: &Evidence, before: Option<&Evidence>, debug: 
     action
 }
 
-/// Một dòng cho `plan`/`status`.
-pub fn describe(e: &Evidence) -> String {
+/// Một dòng cho `plan`/`status`. `passing`: bộ test hiện đã pass, nên lỗi cũ không còn là cảnh báo.
+pub fn describe(e: &Evidence, passing: bool) -> String {
     let secs = e.duration_ms as f32 / 1000.0;
+    if passing && is_real_failure(e) {
+        return "Test trước khi sửa: có lỗi; hiện bộ test đã PASS".into();
+    }
     if e.passed {
         return format!("Test trước khi sửa: PASS ({secs:.1}s)");
     }

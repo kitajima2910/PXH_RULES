@@ -26,9 +26,19 @@ pub struct TestRunnerInfo {
     /// Các lần chạy bổ sung với cùng `command`; mọi lần chạy đều phải pass.
     pub extra_runs: Vec<Vec<String>>,
     pub available: bool,
+    /// Lý do chọn runner này khi cần giải thích cho người dùng.
+    pub note: Option<String>,
 }
 
 impl TestRunnerInfo {
+    /// Thông báo khi binary của runner chưa cài.
+    pub fn missing_reason(&self) -> String {
+        match &self.note {
+            Some(n) => format!("{} chưa có trên PATH ({n})", self.command),
+            None => format!("{} chưa có trên PATH", self.command),
+        }
+    }
+
     /// Đối số của mọi lần chạy cần thiết để phủ hết test.
     pub fn runs(&self) -> impl Iterator<Item = &Vec<String>> {
         std::iter::once(&self.args).chain(&self.extra_runs)
@@ -114,6 +124,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
             command: "cargo".to_string(),
             args: vec!["test".to_string()],
             extra_runs: vec![],
+            note: None,
             available: has_binary("cargo"),
         });
     }
@@ -133,6 +144,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
                         command: "npm".to_string(),
                         args: vec!["test".to_string()],
                         extra_runs: vec![],
+                        note: None,
                         available: has_binary("npm"),
                     });
                 }
@@ -140,62 +152,95 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
         }
     }
 
-    if project_root.join("pyproject.toml").exists() || project_root.join("pytest.ini").exists() {
+    detect_python(project_root)
+}
+
+const MAX_PY_DEPTH: usize = 12;
+
+/// Mọi file test Python trong project (`test*.py`, `*_test.py`), theo đường dẫn tương đối dùng `/`.
+/// Quét đệ quy như pytest; bỏ qua thư mục ẩn, dependency và virtualenv.
+fn python_test_files(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                let skip = name.starts_with('.')
+                    || name == "site-packages"
+                    || crate::engine::context::SKIP_DIRS.contains(&name.as_str())
+                    || e.path().join("pyvenv.cfg").exists();
+                if !skip && depth < MAX_PY_DEPTH {
+                    walk(&e.path(), &format!("{prefix}{name}/"), depth + 1, out);
+                }
+            } else {
+                let n = name.to_lowercase();
+                if n.ends_with(".py") && (n.starts_with("test") || n.ends_with("_test.py")) {
+                    out.push(format!("{prefix}{name}"));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "", 0, &mut out);
+    out.sort();
+    out
+}
+
+/// File có test mà unittest sẽ bỏ qua lặng lẽ: import pytest, hàm `test*` ở cấp module, hoặc class
+/// `Test*` không kế thừa gì. File không đọc được cũng tính, vì không chứng minh được điều ngược lại.
+fn has_pytest_style_tests(path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
+        return true;
+    };
+    content.lines().any(|l| {
+        let bare_class = l.strip_prefix("class Test").is_some_and(|r| {
+            let r: String = r.chars().filter(|c| !c.is_whitespace()).collect();
+            let tail = r.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+            tail.starts_with(':') || tail.starts_with("():") || tail.starts_with("(object):")
+        });
+        let t = l.trim_start();
+        bare_class
+            || l.starts_with("def test")
+            || l.starts_with("async def test")
+            || t.starts_with("import pytest")
+            || t.starts_with("from pytest")
+    })
+}
+
+fn pytest_configured(root: &Path) -> bool {
+    let has = |file: &str, needle: &str| {
+        fs::read_to_string(root.join(file)).is_ok_and(|c| c.contains(needle))
+    };
+    root.join("pytest.ini").exists()
+        || root.join("conftest.py").exists()
+        || has("pyproject.toml", "pytest")
+        || has("setup.cfg", "[tool:pytest]")
+        || has("tox.ini", "[pytest]")
+}
+
+/// Chọn runner cho Python. unittest chỉ được dùng khi nó chạy được mọi file test; nếu không thì yêu
+/// cầu pytest, kể cả khi pytest chưa cài: thà báo thiếu công cụ còn hơn báo pass giả.
+fn detect_python(root: &Path) -> Option<TestRunnerInfo> {
+    let files = python_test_files(root);
+    let pytest_only = files.iter().find(|f| has_pytest_style_tests(&root.join(f)));
+    // Tương thích ngược: có pyproject.toml thì ưu tiên pytest nếu đã cài hoặc chưa thấy file test nào.
+    let prefer =
+        || root.join("pyproject.toml").exists() && (files.is_empty() || has_binary("pytest"));
+    if pytest_only.is_some() || pytest_configured(root) || prefer() {
         return Some(TestRunnerInfo {
             name: "pytest".to_string(),
             command: "pytest".to_string(),
             args: Vec::new(),
             extra_runs: vec![],
             available: has_binary("pytest"),
+            note: pytest_only.map(|f| {
+                format!("{f} có test kiểu pytest, unittest sẽ bỏ qua nên không được dùng thay thế")
+            }),
         });
     }
-
-    detect_python_unittest(project_root)
-}
-
-/// Mẫu tên file test có trong `dir`: None = không có file test nào; `Some(false)` = chỉ có `test*.py`
-/// (mẫu mặc định của unittest); `Some(true)` = có `*_test.py` nên phải mở rộng mẫu tìm kiếm.
-fn python_test_naming(dir: &Path) -> Option<bool> {
-    let (mut prefix, mut suffix) = (false, false);
-    for e in fs::read_dir(dir).ok()?.flatten() {
-        let n = e.file_name().to_string_lossy().to_lowercase();
-        if n.ends_with(".py") && e.path().is_file() {
-            prefix |= n.starts_with("test");
-            suffix |= n.ends_with("_test.py");
-        }
-    }
-    (prefix || suffix).then_some(suffix)
-}
-
-fn unittest_args(dir: &str, suffix: bool) -> Vec<String> {
-    let mut args = vec!["-m", "unittest"];
-    if suffix || dir != "." {
-        args.extend(["discover", "-s", dir]);
-    }
-    if suffix {
-        args.extend(["-p", "*test*.py"]);
-    }
-    args.into_iter().map(String::from).collect()
-}
-
-/// Project Python không có cấu hình pytest nhưng có `test*.py` hoặc `*_test.py`: dùng
-/// `python -m unittest` ở root và/hoặc trong thư mục tests/. unittest mặc định bỏ qua `*_test.py`,
-/// nên khi có kiểu tên đó phải truyền mẫu khớp cả hai. Tìm từ root chỉ đi vào `tests/` khi đó là
-/// package (`__init__.py`); nếu không thì phải chạy thêm một lần riêng cho `tests/`.
-fn detect_python_unittest(project_root: &Path) -> Option<TestRunnerInfo> {
-    let tests_dir = project_root.join("tests");
-    let (args, extra_runs) = match (
-        python_test_naming(project_root),
-        python_test_naming(&tests_dir),
-    ) {
-        (None, None) => return None,
-        (Some(root), None) => (unittest_args(".", root), vec![]),
-        (None, Some(sub)) => (unittest_args("tests", sub), vec![]),
-        (Some(root), Some(sub)) if tests_dir.join("__init__.py").exists() => {
-            (unittest_args(".", root || sub), vec![])
-        }
-        (Some(root), Some(sub)) => (unittest_args(".", root), vec![unittest_args("tests", sub)]),
-    };
+    let mut runs = unittest_runs(root, &files).into_iter();
+    let args = runs.next()?;
     let command = ["python", "python3"]
         .into_iter()
         .find(|c| has_binary(c))
@@ -204,9 +249,44 @@ fn detect_python_unittest(project_root: &Path) -> Option<TestRunnerInfo> {
         name: "python unittest".to_string(),
         command: command.to_string(),
         args,
-        extra_runs,
+        extra_runs: runs.collect(),
         available: has_binary(command),
+        note: None,
     })
+}
+
+/// Các lần chạy unittest để phủ hết `files`. unittest chỉ đi vào thư mục con là package
+/// (`__init__.py`), nên mỗi thư mục không phải package cần một lần chạy riêng. unittest cũng mặc định
+/// bỏ qua `*_test.py`, nên khi có kiểu tên đó phải truyền mẫu khớp cả hai.
+fn unittest_runs(root: &Path, files: &[String]) -> Vec<Vec<String>> {
+    let mut starts: std::collections::BTreeMap<&str, bool> = Default::default();
+    for f in files {
+        let mut dir = f.rsplit_once('/').map_or("", |(d, _)| d);
+        while !dir.is_empty() && root.join(dir).join("__init__.py").exists() {
+            dir = dir.rsplit_once('/').map_or("", |(d, _)| d);
+        }
+        *starts.entry(dir).or_default() |= f.to_lowercase().ends_with("_test.py");
+    }
+    starts
+        .into_iter()
+        .map(|(dir, suffix)| {
+            let mut args = vec!["-m", "unittest"];
+            if suffix || !dir.is_empty() {
+                args.extend(["discover", "-s", if dir.is_empty() { "." } else { dir }]);
+            }
+            if suffix {
+                args.extend(["-p", "*test*.py"]);
+            }
+            args.into_iter().map(String::from).collect()
+        })
+        .collect()
+}
+
+/// unittest trước Python 3.12 thoát mã 0 cả khi không chạy test nào: đó không phải là pass.
+pub fn ran_no_tests(output: &str) -> bool {
+    output
+        .lines()
+        .any(|l| l.trim_start().starts_with("Ran 0 tests"))
 }
 
 pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
@@ -221,8 +301,10 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
     if !runner.available {
         return Ok((
             format!(
-                "Verification Status: Not Verified\nReason: Detected {} ({}) but binary is not available on PATH.",
-                runner.name, runner.command
+                "Verification Status: Not Verified\nReason: Detected {} ({}) but binary is not available on PATH.{}",
+                runner.name,
+                runner.command,
+                runner.note.as_ref().map(|n| format!("\nNote: {n}")).unwrap_or_default()
             ),
             false,
         ));
@@ -239,6 +321,7 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
         ok &= output.status.success();
         for part in [&output.stdout, &output.stderr] {
             let part = String::from_utf8_lossy(part);
+            ok &= !ran_no_tests(&part);
             if !part.trim().is_empty() {
                 text.push(part.trim().to_string());
             }

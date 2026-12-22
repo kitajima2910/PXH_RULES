@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::exec::{focus_lines, pass_excerpt, run_with_timeout};
-use crate::services::engineering::{audit_project_docs, detect_test_runner};
+use crate::services::engineering::{audit_project_docs, detect_test_runner, ran_no_tests};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 const EXCERPT_CHARS: usize = 1500;
@@ -121,7 +121,7 @@ pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
     match check {
         Check::TestRunner => match detect_test_runner(project_root) {
             None => fail(check, "không phát hiện test runner".into()),
-            Some(r) if !r.available => fail(check, format!("{} chưa có trên PATH", r.command)),
+            Some(r) if !r.available => fail(check, r.missing_reason()),
             Some(r) => {
                 let runs: Vec<Evidence> = r
                     .runs()
@@ -217,9 +217,15 @@ fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> 
     } else {
         focus_lines(&r.output, EXCERPT_CHARS)
     };
+    let no_tests = r.success && ran_no_tests(&r.output);
+    let excerpt = if no_tests {
+        format!("error: không có test nào được chạy\n{excerpt}")
+    } else {
+        excerpt
+    };
     Evidence {
         check: check.label(),
-        passed: r.success,
+        passed: r.success && !no_tests,
         exit_code: r.exit_code,
         duration_ms: r.duration_ms,
         excerpt,

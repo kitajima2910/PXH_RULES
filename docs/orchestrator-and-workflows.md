@@ -16,7 +16,7 @@
 ## 3. Project Engineering Docs & CLI
 - `pxh spec [--init]` / `pxh roadmap [--init]` / `pxh tasks [--init]`: Kiểm tra hoặc khởi tạo `SPEC.md`, `ROADMAP.md`, `TASKS.md` (không tự tạo thừa cho project nhỏ, không bao giờ ghi đè file đã có).
 - `pxh review`: Hiển thị checklist Independent Review và trạng thái git thực tế.
-- `pxh test [--run]`: Kiểm tra test runner thực tế (`cargo test`, `npm test`, `pytest`; Python không có cấu hình pytest nhưng có `test*.py` hoặc `*_test.py` thì dùng `python -m unittest`, hoặc `discover -s tests` khi test nằm trong `tests/`; có test ở cả hai nơi thì chạy cả hai) và phân loại `Verified` / `Partially Verified` / `Not Verified`.
+- `pxh test [--run]`: Kiểm tra test runner thực tế (`cargo test`, `npm test`, `pytest`; Python: có cấu hình pytest hoặc bất kỳ test nào viết kiểu pytest thì cần `pytest`, chưa cài thì báo thiếu chứ không thay bằng unittest vì sẽ tạo pass giả; mọi test đều là unittest thì dùng `python -m unittest`, chạy riêng từng thư mục không phải package, nhận cả `test*.py` và `*_test.py`; không có test nào chạy thì tính là fail) và phân loại `Verified` / `Partially Verified` / `Not Verified`.
 - `pxh hmc [prompt]`: Hiển thị Engineering Dashboard thực tế (Project Type, Workflow, Project Docs, Test Runner, Capabilities).
 
 ## 4. PXH Intelligence Engine (`pxh engine`)

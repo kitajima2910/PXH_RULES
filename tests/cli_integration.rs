@@ -670,8 +670,12 @@ fn test_python_unittest_runner_detected_without_pytest_config() {
     let r = detect_test_runner(&nested.0).unwrap();
     assert_eq!(r.args, vec!["-m", "unittest", "discover", "-s", "tests"]);
 
-    // pyproject.toml vẫn ưu tiên pytest (tương thích ngược)
-    fs::write(root.0.join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
+    // pyproject.toml có cấu hình pytest thì ưu tiên pytest
+    fs::write(
+        root.0.join("pyproject.toml"),
+        "[tool.pytest.ini_options]\naddopts='-q'\n",
+    )
+    .unwrap();
     assert_eq!(detect_test_runner(&root.0).unwrap().name, "pytest");
 }
 
@@ -934,4 +938,111 @@ fn test_python_tests_in_root_and_tests_dir_all_run() {
         assert!(handle_test(&p.0, true).unwrap().1);
         assert!(run_check(&p.0, &Check::TestRunner).passed);
     }
+}
+
+#[test]
+fn test_python_pyproject_without_pytest_config() {
+    use pxh::services::engineering::detect_test_runner;
+
+    let has_pytest = std::process::Command::new(if cfg!(windows) { "where" } else { "which" })
+        .arg("pytest")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    const UNIT: &str = "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n";
+    let make = |files: &[(&str, &str)]| {
+        let p = TempDir::new("pxh-pyproject");
+        fs::write(
+            p.0.join("pyproject.toml"),
+            "[tool.black]\nline-length = 100\n",
+        )
+        .unwrap();
+        fs::create_dir_all(p.0.join("tests")).unwrap();
+        for (n, c) in files {
+            fs::write(p.0.join(n), c).unwrap();
+        }
+        p
+    };
+    // Chưa cài pytest, mọi file test dùng unittest: phải chạy được bằng unittest.
+    let p = make(&[("test_a.py", UNIT), ("tests/test_b.py", UNIT)]);
+    let r = detect_test_runner(&p.0).unwrap();
+    assert_eq!(
+        r.name,
+        if has_pytest {
+            "pytest"
+        } else {
+            "python unittest"
+        }
+    );
+    if r.available {
+        assert!(handle_test(&p.0, true).unwrap().1);
+    }
+    // Có dù chỉ một file kiểu pytest: unittest sẽ bỏ qua lặng lẽ nên không được chuyển.
+    let p = make(&[
+        ("test_a.py", UNIT),
+        ("tests/test_b.py", "def test_x():\n    assert False\n"),
+    ]);
+    assert_eq!(detect_test_runner(&p.0).unwrap().name, "pytest");
+    let p = make(&[("test_a.py", &format!("import pytest\n{UNIT}"))]);
+    assert_eq!(detect_test_runner(&p.0).unwrap().name, "pytest");
+}
+
+#[test]
+fn test_python_never_passes_when_unittest_would_skip_tests() {
+    use pxh::engine::verify::{run_check, Check};
+    use pxh::services::engineering::detect_test_runner;
+
+    const UNIT: &str = "import unittest\nclass TestA(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n";
+    let make = |files: &[(&str, &str)]| {
+        let p = TempDir::new("pxh-py-skip");
+        for (n, c) in files {
+            let f = p.0.join(n);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, c).unwrap();
+        }
+        p
+    };
+    // Test kiểu pytest đang fail, ở bất kỳ đâu: phải yêu cầu pytest và không bao giờ pass.
+    for (name, body) in [
+        ("test_b.py", "def test_y():\n    assert False\n"),
+        (
+            "tests/unit/deep/test_b.py",
+            "async def test_y():\n    assert False\n",
+        ),
+        (
+            "pkg/b_test.py",
+            "class TestB:\n    def test_y(self):\n        assert False\n",
+        ),
+        (
+            "test_b.py",
+            "import unittest\ndef test_y():\n    assert False\n",
+        ),
+    ] {
+        let p = make(&[("test_a.py", UNIT), (name, body)]);
+        let r = detect_test_runner(&p.0).unwrap();
+        assert_eq!(r.name, "pytest", "{name}");
+        assert!(r.note.as_ref().unwrap().contains(name));
+        assert!(!run_check(&p.0, &Check::TestRunner).passed, "{name}");
+        assert!(!handle_test(&p.0, true).unwrap().1, "{name}");
+    }
+    // Virtualenv và thư mục ẩn không phải code của project.
+    let p = make(&[
+        ("test_a.py", UNIT),
+        ("env/pyvenv.cfg", ""),
+        ("env/lib/test_z.py", "def test_z():\n    pass\n"),
+        (".cache/test_z.py", "def test_z():\n    pass\n"),
+    ]);
+    let r = detect_test_runner(&p.0).unwrap();
+    assert_eq!((r.name.as_str(), r.runs().count()), ("python unittest", 1));
+
+    if !python_available() {
+        return;
+    }
+    // unittest fail nằm trong thư mục con lồng nhau không phải package vẫn phải bị phát hiện.
+    let bad = UNIT.replace("True)", "False)");
+    let p = make(&[("test_a.py", UNIT), ("tests/unit/test_c.py", &bad)]);
+    assert!(!run_check(&p.0, &Check::TestRunner).passed);
+    // Có file test nhưng không có test nào chạy: không phải pass.
+    let p = make(&[("test_empty.py", "import unittest\n")]);
+    assert!(!run_check(&p.0, &Check::TestRunner).passed);
+    assert!(!handle_test(&p.0, true).unwrap().1);
 }

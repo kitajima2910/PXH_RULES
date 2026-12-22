@@ -264,7 +264,16 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         )
     };
 
-    let domains: Vec<&'static str> = score_table(&lower, &tokens, DOMAINS)
+    // Đường dẫn URL trong ví dụ (`/api/users`, `https://...`) không nói lên lĩnh vực của task.
+    let prose: String = lower
+        .split_whitespace()
+        .filter(|w| {
+            let w = w.trim_start_matches(['"', '\'', '`', '(', '[']);
+            !(w.starts_with('/') || w.contains("://"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let domains: Vec<&'static str> = score_table(&prose, &tokenize(&prose), DOMAINS)
         .into_iter()
         .filter(|(_, s)| *s > 0)
         .map(|(n, _)| n)
@@ -297,6 +306,20 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_paths_are_not_domains() {
+        let c = classify(
+            "withBase nhận nhầm: base /api nhưng url `/api/auth` sai",
+            "tools",
+        );
+        assert!(c.domains.is_empty(), "{:?}", c.domains);
+        assert_eq!(
+            classify("sửa lỗi api đăng nhập", "tools").domains,
+            ["backend"]
+        );
+        assert_eq!(classify("sửa ui/ux trang chủ", "tools").domains, ["ui_ux"]);
+    }
 
     #[test]
     fn add_does_not_match_address() {

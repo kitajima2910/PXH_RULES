@@ -78,11 +78,12 @@ impl FailureLines {
                 continue;
             }
             let line = std::mem::take(&mut self.partial);
-            if is_test_failure(&String::from_utf8_lossy(&line)) {
+            let text = strip_ansi(&String::from_utf8_lossy(&line));
+            if is_test_failure(&text) {
                 self.remaining = LINES_AFTER_FAILURE + 1;
             }
             // Dòng tổng kết ở giữa (nhiều target/package) cần cho việc đếm số test đã chạy.
-            if self.remaining == 0 && executed(&String::from_utf8_lossy(&line)).is_some() {
+            if self.remaining == 0 && executed(&text).is_some() {
                 self.remaining = 1;
             }
             if self.remaining > 0 {
@@ -142,6 +143,22 @@ fn is_tap_failure(l: &str) -> bool {
     t.starts_with("not ok") && !t.contains("# TODO") && !t.contains("# SKIP")
 }
 
+/// Bỏ mã màu/điều khiển terminal (`ESC [ ... m`): nhiều runner in màu cả khi output không phải terminal.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' {
+            if it.next() == Some('[') {
+                it.by_ref().find(|c| c.is_ascii_alphabetic());
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Trên Windows nhiều công cụ (npm, npx, yarn...) là `.cmd`/`.bat`, mà `Command::new("npm")` chỉ
 /// tìm `.exe` nên báo "program not found". Tìm trong PATH theo thứ tự `.exe`, `.cmd`, `.bat`.
 /// Nơi khác (hoặc khi program đã có đường dẫn/đuôi file) giữ nguyên.
@@ -164,6 +181,17 @@ pub fn resolve_program(program: &str) -> PathBuf {
         }
     }
     PathBuf::from(program)
+}
+
+/// Trên Windows `kill` chỉ dừng `npm`/`cmd`, còn tiến trình test bên trong vẫn chạy và giữ pipe mở.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
 }
 
 /// Chạy `program args` trong `cwd`; kill khi quá `timeout`.
@@ -206,7 +234,7 @@ pub fn run_with_timeout(
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     timed_out = true;
-                    let _ = child.kill();
+                    kill_tree(&mut child);
                     break child.wait().ok();
                 }
                 thread::sleep(Duration::from_millis(20));
@@ -218,7 +246,7 @@ pub fn run_with_timeout(
     let mut output = String::new();
     for h in [out_h, err_h].into_iter().flatten() {
         if let Ok(bytes) = h.join() {
-            let s = String::from_utf8_lossy(&bytes);
+            let s = strip_ansi(&String::from_utf8_lossy(&bytes));
             if !s.trim().is_empty() {
                 if !output.is_empty() {
                     output.push('\n');
@@ -283,7 +311,12 @@ pub fn headline(text: &str) -> String {
     }
     let mut first_plain = None;
     for l in text.lines() {
-        if is_separator(l) {
+        // Thông báo của npm/pnpm về mã thoát và dòng nhắc lại lệnh (`> demo test`) không nói lên lỗi gì.
+        if is_separator(l)
+            || l.contains("ELIFECYCLE")
+            || l.starts_with("npm error")
+            || l.starts_with("> ")
+        {
             continue;
         }
         if is_failure_line(l) {
@@ -642,6 +675,32 @@ mod tests {
                 .unwrap();
             let out = String::from_utf8(kept).unwrap();
             assert_eq!(crate::engine::testcount::ran_no_tests(&out, &[]), no_tests);
+        }
+    }
+
+    #[test]
+    fn colour_codes_are_removed() {
+        let s = "\u{1b}[2m      Tests \u{1b}[22m \u{1b}[33m1 skipped\u{1b}[39m (1)";
+        assert_eq!(strip_ansi(s), "      Tests  1 skipped (1)");
+        assert!(crate::engine::testcount::ran_no_tests(&strip_ansi(s), &[]));
+        let mut f = FailureLines::default();
+        f.feed(b"\x1b[31mtest a ... FAILED\x1b[0m\n");
+        assert!(!f.kept.is_empty());
+    }
+
+    #[test]
+    fn timeout_stops_grandchildren_too() {
+        if cfg!(windows) {
+            let args = ["-c", "import subprocess,sys;subprocess.run([sys.executable,'-c','import time;time.sleep(20)'])"];
+            let r = run_with_timeout(
+                "python",
+                &args.map(String::from),
+                Path::new("."),
+                Duration::from_secs(1),
+            );
+            if r.spawn_error.is_none() {
+                assert!(r.timed_out && r.duration_ms < 10_000, "{r:?}");
+            }
         }
     }
 

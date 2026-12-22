@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::baseline;
 use crate::engine::context::CompiledContext;
 use crate::engine::fingerprint;
 use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
-use crate::engine::verify::{now_secs, run_check_since, validate_check, Check};
+use crate::engine::verify::{now_secs, run_check_since, validate_check, Check, Evidence};
 use crate::error::{PxhError, Result};
 
 pub const STATE_VERSION: u32 = 1;
@@ -57,6 +58,9 @@ pub struct Run {
     /// sách này nên vẫn chặn mọi lỗi.
     #[serde(default)]
     pub doc_baseline: Vec<String>,
+    /// Kết quả test runner lúc tạo plan, trước khi sửa code.
+    #[serde(default)]
+    pub test_baseline: Option<Evidence>,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -303,6 +307,8 @@ impl Run {
         let all_pass = results.iter().all(|e| e.passed);
         let failing = results.iter().find(|e| !e.passed).cloned();
 
+        let before = self.test_baseline.clone();
+        let debug = self.intent == "Debug";
         let mut escalated = false;
         let msg;
         {
@@ -350,9 +356,16 @@ impl Run {
                     t.last_signature.as_deref(),
                     &f.excerpt,
                 );
+                let known = f.check == Check::TestRunner.label();
+                let action = baseline::adjust(action, &f, before.as_ref().filter(|_| known), debug);
                 t.last_signature = Some(sig);
-                if matches!(kind, FailureKind::ToolMissing | FailureKind::LaunchFailed) {
-                    // Test chưa hề chạy: không tính vào ngân sách retry của model.
+                let environment =
+                    matches!(kind, FailureKind::ToolMissing | FailureKind::LaunchFailed);
+                let preexisting = known
+                    && matches!(action, Action::AskHuman { .. })
+                    && before.is_some_and(|b| baseline::is_preexisting(&f, &b));
+                if environment || preexisting {
+                    // Không phải lỗi của thay đổi này: không tính vào ngân sách retry của model.
                     t.attempts_at_tier -= 1;
                 }
                 if let Action::Escalate { to, .. } = &action {
@@ -581,6 +594,9 @@ pub fn render_status(run: &Run) -> String {
         ),
         format!("Context: ~{} token (giảm {:.0}% so với nạp toàn bộ) | model calls tiết kiệm: {} task deterministic", m.est_context_tokens, m.context_reduction * 100.0, m.deterministic_tasks),
     ];
+    if let Some(b) = &run.test_baseline {
+        l.push(baseline::describe(b));
+    }
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));
     }
@@ -660,6 +676,7 @@ mod tests {
             },
             capability_notes: vec![],
             doc_baseline: vec![],
+            test_baseline: None,
             tasks: decompose(&c, root, false),
             escalations: 0,
             events: vec![],

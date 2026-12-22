@@ -1,12 +1,14 @@
 //! Verification Engine: chạy check deterministic và ghi evidence thực thi.
 //! Không có evidence thì không có "Verified".
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::baseline::{failing_names, line_hashes};
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::services::engineering::{audit_project_docs, detect_test_runner};
@@ -53,6 +55,12 @@ pub struct Evidence {
     pub duration_ms: u128,
     pub excerpt: String,
     pub at: u64,
+    /// Tên các test fail, để so với lần chạy trước khi sửa.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<String>,
+    /// Dấu vân tay từng dòng output của `test_runner` khi fail mà không nêu tên test.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<u64>,
 }
 
 pub fn now_secs() -> u64 {
@@ -114,6 +122,8 @@ fn fail(check: &Check, msg: String) -> Evidence {
         duration_ms: 0,
         excerpt: msg,
         at: now_secs(),
+        failures: vec![],
+        lines: vec![],
     }
 }
 
@@ -128,17 +138,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
         return fail(check, format!("bị từ chối: {e}"));
     }
     match check {
-        Check::TestRunner => match detect_test_runner(project_root) {
-            None => fail(check, "không phát hiện test runner".into()),
-            Some(r) if !r.available => fail(check, r.missing_reason()),
-            Some(r) => {
-                let runs: Vec<Evidence> = r
-                    .runs()
-                    .map(|args| exec_evidence(check, project_root, &r.command, args))
-                    .collect();
-                merge_runs(runs)
-            }
-        },
+        Check::TestRunner => run_tests(project_root, COMMAND_TIMEOUT),
         Check::DocSync => {
             let audit = audit_project_docs(project_root);
             let (old, new): (Vec<String>, Vec<String>) = audit
@@ -164,6 +164,8 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                     )
                 },
                 at: now_secs(),
+                failures: vec![],
+                lines: vec![],
             }
         }
         Check::FileExists { path } => {
@@ -179,6 +181,8 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                     "không tồn tại".into()
                 },
                 at: now_secs(),
+                failures: vec![],
+                lines: vec![],
             }
         }
         Check::FileContains { path, needle } => {
@@ -197,9 +201,27 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 duration_ms: 0,
                 excerpt: msg,
                 at: now_secs(),
+                failures: vec![],
+                lines: vec![],
             }
         }
-        Check::Command { program, args } => exec_evidence(check, project_root, program, args),
+        Check::Command { program, args } => {
+            exec_evidence(check, project_root, program, args, COMMAND_TIMEOUT)
+        }
+    }
+}
+
+/// Chạy test runner của project; `timeout` áp cho từng lần chạy.
+pub fn run_tests(project_root: &Path, timeout: Duration) -> Evidence {
+    let check = &Check::TestRunner;
+    match detect_test_runner(project_root) {
+        None => fail(check, "không phát hiện test runner".into()),
+        Some(r) if !r.available => fail(check, r.missing_reason()),
+        Some(r) => merge_runs(
+            r.runs()
+                .map(|args| exec_evidence(check, project_root, &r.command, args, timeout))
+                .collect(),
+        ),
     }
 }
 
@@ -220,17 +242,27 @@ fn merge_runs(runs: Vec<Evidence>) -> Evidence {
         }
     };
     e.duration_ms = duration_ms;
+    let names: BTreeSet<String> = runs.iter().flat_map(|r| r.failures.clone()).collect();
+    e.failures = names.into_iter().collect();
+    let lines: BTreeSet<u64> = runs.iter().flat_map(|r| r.lines.clone()).collect();
+    e.lines = lines.into_iter().collect();
     e
 }
 
-fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> Evidence {
-    let r = run_with_timeout(program, args, root, COMMAND_TIMEOUT);
+fn exec_evidence(
+    check: &Check,
+    root: &Path,
+    program: &str,
+    args: &[String],
+    timeout: Duration,
+) -> Evidence {
+    let r = run_with_timeout(program, args, root, timeout);
     let excerpt = if let Some(e) = &r.spawn_error {
         format!("không chạy được: {e}")
     } else if r.timed_out {
         format!(
             "timeout sau {}s\n{}",
-            COMMAND_TIMEOUT.as_secs(),
+            timeout.as_secs(),
             focus_lines(&r.output, EXCERPT_CHARS)
         )
     } else if r.success {
@@ -251,6 +283,16 @@ fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> 
     } else {
         excerpt
     };
+    let failures = if r.success {
+        vec![]
+    } else {
+        failing_names(&r.output)
+    };
+    let lines = if r.success || !failures.is_empty() || *check != Check::TestRunner {
+        vec![]
+    } else {
+        line_hashes(&r.output)
+    };
     Evidence {
         check: check.label(),
         passed: r.success && !no_tests,
@@ -258,6 +300,8 @@ fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> 
         duration_ms: r.duration_ms,
         excerpt,
         at: now_secs(),
+        failures,
+        lines,
     }
 }
 

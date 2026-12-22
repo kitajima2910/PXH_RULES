@@ -1,6 +1,7 @@
 //! `pxh engine ...`: giao diện CLI cho Intelligence Engine.
 
 use std::path::Path;
+use std::time::Duration;
 
 use clap::Subcommand;
 
@@ -11,11 +12,14 @@ use crate::engine::recovery::Action;
 use crate::engine::state::{
     load, new_run_id, render_status, save, ContextSummary, Run, STATE_VERSION,
 };
-use crate::engine::verify::{now_secs, Check};
+use crate::engine::verify::{now_secs, run_tests, Check};
 use crate::error::{PxhError, Result};
 use crate::services::project::detect_project_context;
 use crate::services::skills::discover_skills;
 use crate::services::tools::probe_capabilities;
+
+/// Ngắn hơn giới hạn 2 phút thường gặp của tool chạy lệnh trong agent.
+const BASELINE_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Subcommand, Debug)]
 pub enum EngineAction {
@@ -34,6 +38,9 @@ pub enum EngineAction {
         prompt: Vec<String>,
         #[arg(long, default_value_t = DEFAULT_TOKEN_BUDGET)]
         budget: usize,
+        /// Không chạy bộ test trước khi sửa (nhanh hơn, nhưng không phân biệt được lỗi có sẵn)
+        #[arg(long)]
+        no_baseline: bool,
     },
     /// Xem trạng thái run (mặc định: run mới nhất)
     Status {
@@ -367,7 +374,11 @@ pub fn handle_engine(
                 Ok(render_context(&ctx))
             }
         }
-        EngineAction::Plan { prompt, budget } => {
+        EngineAction::Plan {
+            prompt,
+            budget,
+            no_baseline,
+        } => {
             let p = join(&prompt)?;
             let pt = detect_project_context(project_root).project_type;
             let class = classify(&p, &pt);
@@ -389,6 +400,7 @@ pub fn handle_engine(
                 context: ContextSummary::from(&ctx),
                 capability_notes: capability_notes(&class.domains, &caps),
                 doc_baseline: crate::services::engineering::audit_project_docs(project_root).issues,
+                test_baseline: None,
                 tasks,
                 escalations: 0,
                 events: vec![],
@@ -401,7 +413,16 @@ pub fn handle_engine(
             if !class.recognized {
                 run.event("cảnh báo: intent không nhận diện được, mặc định Ask/Read-Only");
             }
+            // Lưu trước: plan vẫn dùng được nếu bị ngắt trong lúc chạy test.
             let path = save(project_root, &mut run)?;
+            let has_test_check = run
+                .tasks
+                .iter()
+                .any(|t| t.checks.contains(&Check::TestRunner));
+            if !no_baseline && !run.read_only && has_test_check {
+                run.test_baseline = Some(run_tests(project_root, BASELINE_TIMEOUT));
+                save(project_root, &mut run)?;
+            }
             let warning = if class.recognized {
                 String::new()
             } else {

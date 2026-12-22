@@ -7,6 +7,7 @@
 //! recovery -> retry/escalation/ask-human theo policy
 //! state    -> checkpoint & resume (.pxh/runs/)
 
+pub mod baseline;
 pub mod bench;
 pub mod cli;
 pub mod context;

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::assets::DOC_TEMPLATES;
+use crate::engine::exec::strip_ansi;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::error::{PxhError, Result};
 
@@ -314,8 +315,8 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
             .current_dir(project_root)
             .output()?;
         ok &= output.status.success();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
+        let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));
         no_tests |= ran_no_tests(&format!("{stdout}\n{stderr}"), args);
         for part in [stdout, stderr] {
             if !part.trim().is_empty() {

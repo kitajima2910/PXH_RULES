@@ -4,8 +4,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::engine::exec::focus_lines;
-use crate::engine::js_focus::failing_tests;
-use crate::engine::testcount::failed;
 use crate::engine::verify::{Evidence, LAUNCH_FAILED};
 
 pub const TIERS: [&str; 3] = ["economy", "standard", "premium"];
@@ -72,33 +70,21 @@ pub fn classify_failure(e: &Evidence) -> FailureKind {
     }
 }
 
-/// Chữ ký lỗi ổn định (bỏ số/dòng) để phát hiện lặp lại cùng một lỗi.
+/// Chữ ký lỗi ổn định (bỏ số/dòng) để phát hiện lặp lại cùng một lỗi. So cả phần trích: dòng lỗi cuối
+/// thường giống nhau ở mọi lỗi (`error: test failed, to rerun pass...`, `could not compile...`).
 pub fn signature(e: &Evidence) -> String {
-    // Jest/Vitest/Mocha: thông báo đứng riêng (`expect(received).toBe(expected)`) giống nhau ở mọi
-    // test, nên so cả tên test lẫn chi tiết, bỏ dòng tổng kết.
-    if !failing_tests(&e.excerpt).is_empty() {
-        let body = e.excerpt.lines().filter(|l| failed(l) == 0);
-        return body
-            .flat_map(|l| l.trim().chars())
-            .filter(|c| !c.is_ascii_digit())
-            .take(600)
-            .collect();
-    }
-    let line = e
-        .excerpt
+    e.excerpt
         .lines()
-        .rev()
-        .find(|l| {
-            let l = l.to_lowercase();
-            l.contains("error")
-                || l.contains("failed")
-                || l.contains("panicked")
-                || l.contains("assert")
+        .map(str::trim)
+        .filter(|l| {
+            !["Compiling ", "Finished ", "Blocking ", "Running "]
+                .iter()
+                .any(|p| l.starts_with(p))
         })
-        .or_else(|| e.excerpt.lines().last())
-        .unwrap_or("");
-    let s: String = line.chars().filter(|c| !c.is_ascii_digit()).collect();
-    s.trim().chars().take(120).collect()
+        .flat_map(str::chars)
+        .filter(|c| !c.is_ascii_digit())
+        .take(1000)
+        .collect()
 }
 
 /// `attempts_at_tier`: số lần đã thử ở tier hiện tại (gồm lần vừa fail).
@@ -160,6 +146,8 @@ mod tests {
             duration_ms: 1,
             excerpt: msg.into(),
             at: 0,
+            failures: vec![],
+            lines: vec![],
         }
     }
 
@@ -236,6 +224,22 @@ mod tests {
             panic!("phải hỏi người dùng");
         };
         assert!(reason.contains("'TZ'") && reason.contains("rm-check"));
+    }
+
+    #[test]
+    fn cargo_failures_with_the_same_last_line_are_different() {
+        let s = |t: &str| {
+            signature(&ev(&format!(
+                "   Compiling a v0.1.0\ntest {t} ... FAILED\nerror: test failed, to rerun pass `--lib`"
+            )))
+        };
+        assert_ne!(s("a"), s("b"));
+        assert_eq!(
+            s("a"),
+            signature(&ev(
+                "test a ... FAILED\nerror: test failed, to rerun pass `--lib`"
+            ))
+        );
     }
 
     #[test]

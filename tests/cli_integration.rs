@@ -377,6 +377,7 @@ fn test_engine_plan_verify_resume_flow_with_real_evidence() {
     let plan = run(EngineAction::Plan {
         prompt: vec!["implement parser tokens caching".into()],
         budget: 6000,
+        no_baseline: false,
     })
     .expect("plan");
     assert!(
@@ -460,6 +461,7 @@ fn test_read_only_intent_plan_never_contains_write_steps() {
         EngineAction::Plan {
             prompt: vec!["review kiến trúc hiện tại".into()],
             budget: 6000,
+            no_baseline: false,
         },
     )
     .unwrap();
@@ -505,6 +507,7 @@ fn test_engine_report_and_escalation_instruction() {
     run(EngineAction::Plan {
         prompt: vec!["implement parser".into()],
         budget: 6000,
+        no_baseline: false,
     })
     .unwrap();
     run(EngineAction::AddCheck {
@@ -629,6 +632,7 @@ fn test_vietnamese_add_prompt_plans_implement_and_unknown_prompt_warns() {
             EngineAction::Plan {
                 prompt: vec![p.into()],
                 budget: 6000,
+                no_baseline: false,
             },
         )
         .unwrap()
@@ -708,6 +712,7 @@ fn test_python_unittest_runs_and_engine_verify_is_deterministic() {
         EngineAction::Plan {
             prompt: vec!["thêm hàm mới".into()],
             budget: 6000,
+            no_baseline: false,
         },
     )
     .unwrap();
@@ -1095,4 +1100,60 @@ fn test_cargo_run_with_zero_tests_is_not_a_pass() {
     };
     assert!(run_check(&proj.0, &cmd("adds")).passed);
     assert!(!run_check(&proj.0, &cmd("go_sai_ten")).passed);
+}
+
+#[test]
+fn test_failure_that_predates_the_change_is_not_blamed_on_it() {
+    use pxh::engine::cli::{handle_engine, verify_command, EngineAction};
+
+    let global_tmp = TempDir::new("pxh-base-global");
+    let proj = TempDir::new("pxh-base-proj");
+    handle_install(&global_tmp.0).expect("install");
+    fs::create_dir_all(proj.0.join("src")).unwrap();
+    fs::write(
+        proj.0.join("Cargo.toml"),
+        "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    let lib = proj.0.join("src").join("lib.rs");
+    let old = "#[test]\nfn old_broken() {\n    assert_eq!(1, 2);\n}\n";
+    fs::write(&lib, old).unwrap();
+
+    let plan = handle_engine(
+        &proj.0,
+        &global_tmp.0,
+        EngineAction::Plan {
+            prompt: vec!["thêm hàm greet trả về lời chào".into()],
+            budget: 6000,
+            no_baseline: false,
+        },
+    )
+    .expect("plan");
+    assert!(plan.contains("ĐÃ FAIL trước khi sửa"), "{plan}");
+    assert!(plan.contains("old_broken"));
+
+    handle_engine(
+        &proj.0,
+        &global_tmp.0,
+        EngineAction::AddCheck {
+            task: "t1-understand".into(),
+            spec: vec!["tests".into()],
+            run: None,
+        },
+    )
+    .unwrap();
+    // Thêm code và test mới pass: lỗi còn lại là lỗi cũ.
+    fs::write(&lib, format!("{old}#[test]\nfn greet() {{}}\n")).unwrap();
+    let (out, ok) = verify_command(&proj.0, "t1-understand", None).unwrap();
+    assert!(
+        !ok && out.contains("ASK HUMAN") && out.contains("TRƯỚC khi sửa"),
+        "{out}"
+    );
+    // Làm hỏng thêm một test: phải sửa, và chỉ rõ test nào mới hỏng.
+    fs::write(&lib, format!("{old}#[test]\nfn greet() {{ panic!() }}\n")).unwrap();
+    let (out, _) = verify_command(&proj.0, "t1-understand", None).unwrap();
+    assert!(
+        out.contains("RETRY") && out.contains("Mới hỏng sau khi sửa (1): greet"),
+        "{out}"
+    );
 }

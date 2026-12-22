@@ -2,6 +2,7 @@
 //! được và vị trí; bỏ log của thư viện, khung mã nguồn và stack trace.
 //! Rút gọn lần hai trên kết quả của lần một vẫn cho cùng danh sách test.
 
+use crate::engine::exec::strip_ansi;
 use crate::engine::testcount::failed;
 
 const MAX_BLOCK_LINES: usize = 14;
@@ -142,21 +143,6 @@ fn is_code_frame(t: &str) -> bool {
     t.trim_start_matches(|c: char| c.is_ascii_digit())
         .trim_start()
         .starts_with('|')
-}
-
-fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars();
-    while let Some(c) = it.next() {
-        if c == '\u{1b}' {
-            if it.next() == Some('[') {
-                it.by_ref().find(|c| c.is_ascii_alphabetic());
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

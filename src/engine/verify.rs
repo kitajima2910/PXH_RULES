@@ -291,7 +291,7 @@ fn exec_evidence(
         r.output = jvm::relative_paths(root, &r.output);
     }
     if !r.success && program.starts_with("gradle") {
-        let reported = jvm::gradle_failures(root, since);
+        let reported = jvm::gradle_failures(root, since, &r.output);
         if !reported.is_empty() {
             r.output = format!("{reported}\n\n{}", r.output);
         }

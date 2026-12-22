@@ -1,6 +1,6 @@
 //! So kết quả test với lần chạy trước khi sửa code: lỗi có sẵn không được đổ cho thay đổi mới.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use crate::engine::exec::headline;
@@ -9,7 +9,7 @@ use crate::engine::recovery::{classify_failure, Action, FailureKind};
 use crate::engine::testcount::NO_TESTS_HINT;
 use crate::engine::verify::Evidence;
 
-const MAX_NAMES: usize = 200;
+const MAX_NAMES: usize = 500;
 const MAX_LINES: usize = 500;
 
 /// Tên các test fail trong output của các test runner phổ biến.
@@ -27,13 +27,24 @@ pub fn failing_names(output: &str) -> Vec<String> {
                 .to_string()
         })
         .collect();
+    // Cargo và Go in mỗi lỗi đúng một lần: tên lặp lại là test khác, ở file hay package khác.
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    let mut apart = |n: String| {
+        let k = count.entry(n.clone()).or_default();
+        *k += 1;
+        if *k > 1 {
+            format!("{n} #{k}")
+        } else {
+            n
+        }
+    };
     let without_time = |s: &str| s.rsplit_once(" (").map_or(s, |(n, _)| n).to_string();
     for l in output.lines().map(str::trim) {
         let name = if let Some(n) = l
             .strip_prefix("test ")
             .and_then(|r| r.strip_suffix(" ... FAILED"))
         {
-            n.to_string()
+            apart(n.to_string())
         } else if let Some(n) = l
             .strip_prefix("FAIL: ")
             .or_else(|| l.strip_prefix("ERROR: "))
@@ -46,7 +57,7 @@ pub fn failing_names(output: &str) -> Vec<String> {
         {
             n.split(" - ").next().unwrap_or(n).to_string()
         } else if let Some(n) = l.strip_prefix("--- FAIL: ") {
-            without_time(n)
+            apart(without_time(n))
         } else if l.starts_with("not ok ") && !l.contains("# TODO") && !l.contains("# SKIP") {
             l.split_once(" - ").map_or(l, |(_, n)| n).to_string()
         } else if let Some(n) = l.strip_prefix("✖ ").filter(|n| !n.contains(" problem")) {
@@ -189,6 +200,10 @@ pub fn describe(e: &Evidence, passing: bool) -> String {
             };
             format!("CẢNH BÁO: bộ test ĐÃ FAIL trước khi sửa ({what}). Chỉ sửa nếu đây là lỗi được giao")
         }
+        FailureKind::Timeout => format!(
+            "CẢNH BÁO: test trước khi sửa HẾT GIỜ ({}), nên chưa biết test nào đã hỏng sẵn. Nếu do lần đầu phải tải thư viện hoặc biên dịch: TRƯỚC khi sửa code, chạy `pxh test --run` một lần cho xong rồi chạy lại `pxh engine plan`. Nếu bộ test vốn chậm hơn mức này: khi Verify fail thì phải tự đối chiếu với code chưa sửa",
+            e.excerpt.lines().next().unwrap_or_default()
+        ),
         _ => format!(
             "Test trước khi sửa: không có kết quả ({})",
             e.excerpt.lines().next().unwrap_or_default()
@@ -275,6 +290,25 @@ mod tests {
             panic!("lỗi mới phải được sửa");
         };
         assert!(focus.contains("(1): a. 1 test khác"), "{focus}");
+    }
+
+    #[test]
+    fn same_test_name_in_another_file_is_a_new_failure() {
+        let before = ev("test old ... FAILED");
+        let now = ev("test old ... FAILED\ntest old ... FAILED");
+        assert_eq!(now.failures.len(), 2);
+        assert!(!is_preexisting(&now, &before) && is_preexisting(&before, &now));
+    }
+
+    #[test]
+    fn baseline_timeout_says_what_to_do() {
+        let mut e = ev("timeout sau 90s\n> Task :compileJava");
+        e.exit_code = None;
+        let s = describe(&e, false);
+        assert!(
+            s.contains("HẾT GIỜ (timeout sau 90s)") && s.contains("pxh test --run"),
+            "{s}"
+        );
     }
 
     #[test]

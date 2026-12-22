@@ -2,6 +2,7 @@
 //! Gradle (output của nó không in giá trị mong đợi/nhận được).
 //! Dạng rút gọn (`✗ JUnit: tên`, `✗ Compile: file:dòng ...`) đọc lại được nên rút gọn lần hai vẫn đúng.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
@@ -10,7 +11,8 @@ use crate::engine::js_focus::{render, start, Block, MAX_BLOCK_LINES};
 
 const TEST: &str = "✗ JUnit: ";
 const COMPILE: &str = "✗ Compile: ";
-const MAX_REPORTED: usize = 50;
+/// Từ lỗi thứ mấy trở đi chỉ giữ tên test, bỏ nội dung.
+const MAX_DETAILED: usize = 50;
 
 pub fn is_wrapper(program: &str) -> bool {
     matches!(program, "mvnw" | "gradlew")
@@ -229,21 +231,60 @@ fn blocks(clean: &str) -> Vec<Block> {
     out
 }
 
-/// Các test fail trong báo cáo JUnit XML mà Gradle ghi từ lúc `since`, ở dạng rút gọn.
-pub fn gradle_failures(root: &Path, since: SystemTime) -> String {
+/// Các test fail trong báo cáo JUnit XML mà Gradle ghi từ lúc `since`, ở dạng rút gọn. XML không ghi
+/// tên hàm của test có tham số, nên lấy từ dòng `Lớp > hàm(...) > [1] x FAILED` trong `output`. Các lỗi
+/// vẫn trùng tên được đánh số: thiếu một lỗi thì lỗi mới sẽ bị coi là lỗi có sẵn.
+pub fn gradle_failures(root: &Path, since: SystemTime, output: &str) -> String {
     let mut files = Vec::new();
     report_files(root, 0, false, since, &mut files);
     files.sort();
+    let mut printed: Vec<&str> = output
+        .lines()
+        .filter_map(|l| l.trim().strip_suffix(" FAILED"))
+        .filter(|l| l.contains(" > ") && !l.starts_with('>'))
+        .collect();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     let mut out = Vec::new();
     for f in files {
         let xml = fs::read_to_string(&f).unwrap_or_default();
-        out.extend(xml_failures(&xml));
-        if out.len() >= MAX_REPORTED {
-            break;
+        for (class, case, body) in xml_failures(&xml) {
+            let name = full_name(&mut printed, &class, &case, &body)
+                .unwrap_or_else(|| format!("{class} > {case}"));
+            let n = seen.entry(name.clone()).or_default();
+            *n += 1;
+            let head = if *n > 1 {
+                format!("{TEST}{name} #{n}")
+            } else {
+                format!("{TEST}{name}")
+            };
+            out.push(if out.len() < MAX_DETAILED {
+                format!("{head}\n{body}")
+            } else {
+                head
+            });
         }
     }
-    out.truncate(MAX_REPORTED);
     out.join("\n")
+}
+
+/// Lấy ra khỏi `printed` dòng ứng với test này; nhiều dòng cùng khớp thì chọn hàm có trong stack trace.
+fn full_name(printed: &mut Vec<&str>, class: &str, case: &str, body: &str) -> Option<String> {
+    let class = class.split('$').next().unwrap_or(class);
+    let suffix = format!(" > {case}");
+    let fits = |l: &str| {
+        l.strip_prefix(class).is_some_and(|r| r.starts_with(" > ")) && l.ends_with(&suffix)
+    };
+    let in_trace = |l: &str| {
+        l.split(" > ").skip(1).any(|p| {
+            p.split_once('(')
+                .is_some_and(|(m, _)| !m.is_empty() && body.contains(&format!(".{m}(")))
+        })
+    };
+    let i = printed
+        .iter()
+        .position(|l| fits(l) && in_trace(l))
+        .or_else(|| printed.iter().position(|l| fits(l)))?;
+    Some(printed.remove(i).to_string())
 }
 
 fn report_files(
@@ -285,15 +326,37 @@ fn attr(tag: &str, name: &str) -> String {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&#10;", "\n")
-        .replace("&lt;", "<")
+    // `&#10;`, `&#x10ffff;`
+    let mut parts = s.split("&#");
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        let char = p.split_once(';').and_then(|(code, rest)| {
+            let n = match code.strip_prefix('x') {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => code.parse(),
+            };
+            Some((char::from_u32(n.ok()?)?, rest))
+        });
+        match char {
+            Some((c, rest)) => {
+                text.push(c);
+                text.push_str(rest);
+            }
+            None => {
+                text.push_str("&#");
+                text.push_str(p);
+            }
+        }
+    }
+    text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
 }
 
-fn xml_failures(xml: &str) -> Vec<String> {
+/// Tên lớp, tên test và nội dung lỗi của từng test fail.
+fn xml_failures(xml: &str) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     for case in xml.split("<testcase").skip(1) {
         let case = case.split("</testcase>").next().unwrap_or(case);
@@ -312,11 +375,10 @@ fn xml_failures(xml: &str) -> Vec<String> {
         else {
             continue;
         };
-        out.push(format!(
-            "{TEST}{} > {}\n{}",
-            short(&attr(tag, "classname")),
-            attr(tag, "name"),
-            unescape(body).trim_end()
+        out.push((
+            short(&attr(tag, "classname")).to_string(),
+            attr(tag, "name").replace(['\r', '\n'], " "),
+            unescape(body).trim_end().to_string(),
         ));
     }
     out
@@ -527,6 +589,41 @@ mod tests {
     }
 
     #[test]
+    fn gradle_tests_with_the_same_name_stay_apart() {
+        let case = |f: &str| {
+            format!("<testcase name=\"[1] 1\" classname=\"a.T\"><failure>E: x\n\tat app//a.T.{f}(T.java:1)\n</failure></testcase>")
+        };
+        let root = std::env::temp_dir().join(format!("pxh-gradle-same-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("build/test-results/test");
+        fs::create_dir_all(&dir).unwrap();
+        let xml = format!("<testsuite>{}{}</testsuite>", case("sub"), case("old"));
+        fs::write(dir.join("TEST-a.T.xml"), xml).unwrap();
+        let since = SystemTime::now() - std::time::Duration::from_secs(3600);
+        let heads = |output: &str| failing(&gradle_failures(&root, since, output));
+        let printed =
+            "T > old(int) > [1] 1 FAILED\nT > sub(int) > [1] 1 FAILED\n> Task :test FAILED";
+        assert_eq!(
+            heads(printed),
+            [
+                "✗ JUnit: T > sub(int) > [1] 1",
+                "✗ JUnit: T > old(int) > [1] 1"
+            ]
+        );
+        assert_eq!(heads(""), ["✗ JUnit: T > [1] 1", "✗ JUnit: T > [1] 1 #2"]);
+
+        let many =
+            "<testcase name=\"n\" classname=\"a.T\"><failure>E</failure></testcase>".repeat(120);
+        fs::write(dir.join("TEST-a.T.xml"), many).unwrap();
+        assert_eq!(heads("").len(), 120);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            unescape("a&#10;b&#x10ffff;&#zz; &amp;#1;"),
+            "a\nb\u{10ffff}&#zz; &#1;"
+        );
+    }
+
+    #[test]
     fn gradle_reports_give_the_values() {
         let xml = "<testsuite><testcase name=\"zero()\" classname=\"a.T\" time=\"0\"/>\n<testcase name=\"adds()\" classname=\"a.T\" time=\"0.05\">\n<failure message=\"m\" type=\"E\">E: expected: &lt;5&gt; but was: &lt;-1&gt;\n\tat app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:569)\n\tat app//a.T.adds(T.java:7)\n</failure>\n</testcase></testsuite>";
         let root = std::env::temp_dir().join(format!("pxh-gradle-{}", std::process::id()));
@@ -535,7 +632,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("TEST-a.T.xml"), xml).unwrap();
         let hour = std::time::Duration::from_secs(3600);
-        let text = gradle_failures(&root, SystemTime::now() - hour);
+        let text = gradle_failures(&root, SystemTime::now() - hour, "");
         let f = jvm_focus(&text, 500).unwrap();
         assert_eq!(headline(&f), "✗ JUnit: T > adds()");
         assert!(
@@ -544,7 +641,7 @@ mod tests {
         );
         assert!(!f.contains("Assertions.java") && !f.contains("zero"), "{f}");
         // Báo cáo của lần chạy trước không phải lỗi của lần này.
-        assert!(gradle_failures(&root, SystemTime::now() + hour).is_empty());
+        assert!(gradle_failures(&root, SystemTime::now() + hour, "").is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

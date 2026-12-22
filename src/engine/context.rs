@@ -36,7 +36,12 @@ pub(crate) const SKIP_DIRS: &[&str] = &[
 const TEXT_EXT: &[&str] = &[
     "rs", "toml", "json", "md", "js", "jsx", "ts", "tsx", "py", "go", "java", "kt", "kts", "xml",
     "html", "css", "scss", "yml", "yaml", "sh", "ps1", "gradle", "c", "h", "cpp", "cs", "rb",
-    "php", "sql", "txt",
+    "php", "sql", "txt", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro", "less", "scala",
+    "groovy", "swift", "m", "mm", "cc", "cxx", "hpp", "hh", "dart", "lua", "ex", "exs", "erl",
+    "hs", "clj", "fs", "vb", "r", "jl", "pl", "pm", "zig", "gd", "bat", "tf",
+    // grammar, định nghĩa giao thức, shader: thường là nguồn sinh ra code nên phải sửa ở đây
+    "g4", "pest", "lalrpop", "peg", "pegjs", "y", "yy", "l", "ll", "jj", "ebnf", "proto", "thrift",
+    "graphql", "gql", "prisma", "glsl", "wgsl", "hlsl", "vert", "frag",
 ];
 const STOPWORDS: &[&str] = &[
     "the", "and", "for", "with", "that", "this", "from", "into", "các", "của", "và", "cho", "một",

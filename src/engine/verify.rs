@@ -114,6 +114,28 @@ pub fn validate_check(check: &Check) -> Result<(), String> {
     }
 }
 
+/// Lệnh của test runner nhưng chỉ liệt kê hoặc biên dịch test, không chạy test nào. Trả về đối số gây
+/// ra điều đó.
+pub fn runs_no_test(check: &Check) -> Option<&str> {
+    let Check::Command { program, args } = check else {
+        return None;
+    };
+    let has = |names: &[&str]| {
+        args.iter()
+            .map(String::as_str)
+            .find(|a| names.contains(&a.split('=').next().unwrap_or(a)))
+    };
+    match program.as_str() {
+        "cargo" if args.iter().any(|a| a == "test" || a == "nextest") => {
+            has(&["--no-run", "--list"])
+        }
+        "pytest" | "python" | "python3" => has(&["--collect-only", "--collectonly", "--co"]),
+        "go" if args.first().is_some_and(|a| a == "test") => has(&["-list", "--list", "-c"]),
+        "npm" | "node" => has(&["--listTests", "--dry-run"]),
+        _ => None,
+    }
+}
+
 fn fail(check: &Check, msg: String) -> Evidence {
     Evidence {
         check: check.label(),
@@ -331,6 +353,34 @@ mod tests {
         assert!(validate_check(&c("git", &["push"])).is_err());
         assert!(validate_check(&c("git", &["status"])).is_ok());
         assert!(validate_check(&c("cargo", &["test"])).is_ok());
+    }
+
+    #[test]
+    fn listing_or_compiling_tests_is_not_running_them() {
+        let c = |p: &str, a: &str| Check::Command {
+            program: p.into(),
+            args: a.split(' ').map(String::from).collect(),
+        };
+        for (p, a) in [
+            ("cargo", "test --no-run"),
+            ("cargo", "test -- --list"),
+            ("pytest", "--collect-only -q"),
+            ("python", "-m pytest --co"),
+            ("go", "test -list=. ./..."),
+            ("npm", "exec -- jest --listTests"),
+        ] {
+            assert!(runs_no_test(&c(p, a)).is_some(), "{p} {a}");
+        }
+        for (p, a) in [
+            ("cargo", "test --lib"),
+            ("cargo", "build"),
+            ("pytest", "-q -k collect"),
+            ("go", "test ./..."),
+            ("npm", "test"),
+            ("git", "log -c"),
+        ] {
+            assert!(runs_no_test(&c(p, a)).is_none(), "{p} {a}");
+        }
     }
 
     #[test]

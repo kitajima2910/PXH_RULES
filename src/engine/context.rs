@@ -433,13 +433,40 @@ struct Sources {
     total_bytes: usize,
     /// Term có trong hơn nửa số file: không giúp định vị.
     common: BTreeSet<String>,
+    symbols: Symbols,
+}
+
+/// Tên có định nghĩa ở quá nhiều file (`get`, `run`...) không giúp định vị.
+const MAX_DEFINING_FILES: usize = 4;
+
+/// Từ thường được nêu như tên hàm chỉ thành định danh khi project có định nghĩa hàm đó.
+fn confirm_functions(symbols: &mut Symbols, files: &[(String, std::path::PathBuf, u64)]) {
+    if symbols.likely.is_empty() {
+        return;
+    }
+    let mut defining: std::collections::BTreeMap<String, usize> = Default::default();
+    for (rel, path, _) in files {
+        let lc_rel = rel.to_lowercase();
+        if is_doc(&lc_rel) || is_test_path(&lc_rel) {
+            continue;
+        }
+        for name in symbols.likely_in(&fs::read_to_string(path).unwrap_or_default()) {
+            *defining.entry(name).or_default() += 1;
+        }
+    }
+    for (name, n) in defining {
+        if n <= MAX_DEFINING_FILES {
+            symbols.confirm(&name);
+        }
+    }
 }
 
 fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt: &str) -> Sources {
     let prompt_lc = prompt.to_lowercase();
-    let symbols = Symbols::from_prompt(prompt);
+    let mut symbols = Symbols::from_prompt(prompt);
     let mut files = Vec::new();
     walk(project_root, project_root, &mut files);
+    confirm_functions(&mut symbols, &files);
     let mut total_bytes = 0usize;
     let mut scans = Vec::new();
     for (rel, path, len) in files {
@@ -588,6 +615,7 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         cands,
         total_bytes,
         common,
+        symbols,
     }
 }
 
@@ -680,10 +708,10 @@ pub fn compile(
         cands,
         total_bytes,
         common,
+        symbols,
     } = score_sources(project_root, &terms, &soft, prompt);
     full += est_tokens(total_bytes);
     let mut picked = 0;
-    let symbols = Symbols::from_prompt(prompt);
     let strong_lc: BTreeSet<String> = symbols.strong.iter().map(|n| n.to_lowercase()).collect();
     let mut anchors: Vec<String> = terms.iter().chain(soft.iter()).cloned().collect();
     if anchors.iter().any(|a| !common.contains(a)) {

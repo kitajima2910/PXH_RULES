@@ -12,7 +12,9 @@ use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task}
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
-use crate::engine::verify::{now_secs, run_check_since, validate_check, Check, Evidence};
+use crate::engine::verify::{
+    now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence,
+};
 use crate::error::{PxhError, Result};
 
 pub const STATE_VERSION: u32 = 1;
@@ -159,6 +161,12 @@ impl Run {
     pub fn add_check(&mut self, task_id: &str, check: Check) -> Result<()> {
         validate_check(&check).map_err(PxhError::Validation)?;
         let t = self.task_mut(task_id)?;
+        if let Some(arg) = runs_no_test(&check).filter(|_| needs_running_tests(&t.title)) {
+            return Err(PxhError::Validation(format!(
+                "check này không chạy test nào (`{arg}` chỉ liệt kê hoặc biên dịch), nên không chứng minh được bước {}. Bỏ `{arg}` để chạy test thật; muốn kiểm tra test đã được viết thì gắn vào bước Test Strategy",
+                t.title
+            )));
+        }
         t.checks.push(check);
         if t.status == Status::Done {
             t.status = Status::Pending;
@@ -452,6 +460,11 @@ impl Run {
     }
 }
 
+/// Các bước mà check phải chạy test thật.
+fn needs_running_tests(title: &str) -> bool {
+    title.contains("Implement") || title == "Minimal Patch" || title.contains("Verify")
+}
+
 fn describe(a: &Action) -> String {
     match a {
         Action::Retry { focus } => format!(
@@ -692,6 +705,21 @@ mod tests {
         assert_eq!(loaded.id, run.id);
         assert_eq!(loaded.tasks.len(), run.tasks.len());
         assert!(load(&root, Some("../evil")).is_err());
+    }
+
+    #[test]
+    fn listing_tests_is_refused_where_tests_must_run() {
+        let root = tmp("list");
+        let mut run = make_run(&root);
+        let list = Check::Command {
+            program: "cargo".into(),
+            args: vec!["test".into(), "--no-run".into()],
+        };
+        let id = |run: &Run, t: &str| run.tasks.iter().find(|x| x.title == t).unwrap().id.clone();
+        let (strategy, implement) = (id(&run, "Test Strategy"), id(&run, "Implement"));
+        assert!(run.add_check(&strategy, list.clone()).is_ok());
+        let e = run.add_check(&implement, list).unwrap_err().to_string();
+        assert!(e.contains("--no-run"), "{e}");
     }
 
     #[test]

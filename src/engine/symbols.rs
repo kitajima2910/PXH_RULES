@@ -50,6 +50,35 @@ const MODIFIERS: &[&str] = &[
     "override",
 ];
 
+/// Đuôi file: `utils.py`, `package.json` không phải `module.hàm`.
+const FILE_EXT: &[&str] = &[
+    "rs", "toml", "json", "md", "rst", "txt", "js", "mjs", "cjs", "jsx", "ts", "mts", "tsx", "py",
+    "pyi", "go", "java", "kt", "kts", "xml", "html", "css", "scss", "yml", "yaml", "ini", "cfg",
+    "lock", "log", "sh", "ps1", "exe", "zip", "gradle", "cpp", "hpp", "php", "sql", "com", "org",
+];
+
+fn is_plain_word(p: &str) -> bool {
+    p.chars().count() >= 3 && p.starts_with(|c: char| c.is_lowercase())
+}
+
+/// Từ nằm cạnh chữ "hàm"/"function": `hàm split`, `function split`, `the split function`.
+fn names_function(before: &str, after: &str) -> bool {
+    let prev = before
+        .trim_end_matches([' ', '`', '\'', '"'])
+        .to_lowercase();
+    let next = after
+        .trim_start_matches([' ', '`', '\'', '"'])
+        .to_lowercase();
+    let prev_word = prev.rsplit(char::is_whitespace).next().unwrap_or("");
+    let next_word = next
+        .split(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or("");
+    matches!(prev_word, "hàm" | "function" | "method" | "func" | "fn")
+        || prev.ends_with("phương thức")
+        || matches!(next_word, "function" | "method")
+}
+
 fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -307,6 +336,9 @@ pub struct Symbols {
     pub types: BTreeSet<String>,
     /// Từ thường: chỉ là tín hiệu yếu khi trùng tên hàm.
     pub words: BTreeSet<String>,
+    /// Từ thường được nêu như tên hàm (`hàm split`, `` `split` ``, `sqlparse.split`): thành `strong` khi
+    /// project có định nghĩa hàm đó, xem `confirm`.
+    pub likely: BTreeSet<String>,
 }
 
 impl Symbols {
@@ -333,6 +365,15 @@ impl Symbols {
             for w in parts.windows(2) {
                 s.qualified.push((w[0].to_string(), w[1].to_string()));
             }
+            if let Some(last) = parts.last().filter(|p| self::is_plain_word(p)) {
+                let quoted = start > 0 && chars[start - 1] == '`' && chars.get(i) == Some(&'`');
+                let dotted = parts.len() > 1 && !FILE_EXT.contains(last);
+                let before: String = chars[..start].iter().collect();
+                let after: String = chars[i..].iter().take(24).collect();
+                if quoted || dotted || names_function(&before, &after) {
+                    s.likely.insert(last.to_string());
+                }
+            }
             for (k, p) in parts.iter().enumerate() {
                 s.add(p, called && k + 1 == parts.len());
             }
@@ -356,6 +397,26 @@ impl Symbols {
         } else {
             self.words.insert(name.to_string());
         }
+    }
+
+    /// Các tên trong `likely` mà file có định nghĩa hàm.
+    pub fn likely_in(&self, content: &str) -> BTreeSet<String> {
+        if !self.likely.iter().any(|n| content.contains(n.as_str())) {
+            return BTreeSet::new();
+        }
+        let lines: Vec<&str> = content.lines().collect();
+        (0..lines.len())
+            .filter(|i| self.likely.iter().any(|n| lines[*i].contains(n.as_str())))
+            .filter_map(|i| definition_at(&lines, i))
+            .filter(|d| !d.is_type && self.likely.contains(d.name))
+            .map(|d| d.name.to_string())
+            .collect()
+    }
+
+    /// Nâng tên đã xác nhận có định nghĩa trong project thành định danh chắc chắn.
+    pub fn confirm(&mut self, name: &str) {
+        self.words.remove(name);
+        self.strong.insert(name.to_string());
     }
 
     /// Tên của các định nghĩa trong file mà prompt nêu rõ (không tính từ thường).
@@ -418,6 +479,37 @@ impl Symbols {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_names_need_a_hint_and_a_definition() {
+        let likely = |p: &str| {
+            let s = Symbols::from_prompt(p);
+            s.likely.into_iter().collect::<Vec<_>>().join(",")
+        };
+        for p in [
+            "sửa sqlparse.split khi rỗng",
+            "sửa hàm split khi rỗng",
+            "sửa phương thức split",
+            "fix `split` on empty input",
+            "Fix the split function",
+            "Fix function 'split'",
+        ] {
+            assert_eq!(likely(p), "split", "{p}");
+        }
+        for p in [
+            "sửa lỗi split khi rỗng",
+            "sửa utils.py và package.json",
+            "xem README.md",
+        ] {
+            assert_eq!(likely(p), "", "{p}");
+        }
+        let mut s = Symbols::from_prompt("sửa hàm split");
+        assert!(s.strong.is_empty());
+        assert!(s.likely_in("x = split(y)\nclass split:\n").is_empty());
+        assert!(s.likely_in("def split(sql):\n    pass\n").contains("split"));
+        s.confirm("split");
+        assert!(s.strong.contains("split") && !s.words.contains("split"));
+    }
 
     fn name(l: &str) -> Option<&str> {
         definition(l).map(|d| d.name)

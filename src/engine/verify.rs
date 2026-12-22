@@ -20,6 +20,8 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 const EXCERPT_CHARS: usize = 1500;
 /// Mở đầu evidence khi lệnh chạy nhưng công cụ bên trong không khởi chạy được.
 pub const LAUNCH_FAILED: &str = "lệnh test không khởi chạy được";
+/// Doc Sync không có gì để đối chiếu: pass nhưng không phải bằng chứng.
+pub const NO_DOCS: &str = "không có file markdown nào ở gốc project hoặc `docs/` để đối chiếu, nên bước này KHÔNG được tính là verified; nếu tài liệu ở định dạng khác (.rst, .adoc...) thì tự đối chiếu với thay đổi";
 pub const NEEDS_CONSENT: &str = "chưa chạy lệnh test vì cần người dùng cho phép";
 
 /// Chỉ cho phép các chương trình này (không qua shell) để state file bị sửa tay
@@ -177,6 +179,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
         Check::TestRunner => run_tests(project_root, COMMAND_TIMEOUT),
         Check::DocSync => {
             let audit = audit_project_docs(project_root);
+            let note = audit.scanned_files.is_empty().then(|| NO_DOCS.to_string());
             let (old, new): (Vec<String>, Vec<String>) = audit
                 .issues
                 .into_iter()
@@ -202,7 +205,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 at: now_secs(),
                 failures: vec![],
                 lines: vec![],
-                note: None,
+                note,
             }
         }
         Check::FileExists { path } => {

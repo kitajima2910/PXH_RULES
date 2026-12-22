@@ -20,6 +20,124 @@ pub struct Classification {
 /// Cảnh báo hiển thị khi `recognized == false`.
 pub const UNRECOGNIZED_WARNING: &str = "Không nhận diện được intent từ prompt; mặc định Ask/Read-Only (sẽ KHÔNG có bước ghi). Nếu cần sửa code, viết lại prompt với động từ rõ ràng: tạo/thêm/sửa/xóa/cập nhật hoặc fix/add/implement/remove.";
 
+/// Mở đầu của một yêu cầu tính năng không dùng động từ có trong `INTENTS`. Chỉ xét ở đầu câu, vì ở giữa
+/// câu chúng thường là mô tả.
+const REQUESTS: &[&str] = &[
+    "làm",
+    "mở rộng",
+    "tôi muốn",
+    "mình muốn",
+    "tôi cần",
+    "mình cần",
+    "cho",
+    "tăng",
+    "giảm",
+    "gộp",
+    "tách",
+    "di chuyển",
+    "đưa",
+    "chỉnh",
+    "điều chỉnh",
+    "đặt",
+    "đảm bảo",
+    "tự động",
+    "extend",
+    "let",
+    "make",
+    "i want",
+    "i need",
+    "i'd like",
+    "we need",
+    "expose",
+    "accept",
+    "handle",
+    "ensure",
+    "increase",
+    "reduce",
+    "split",
+    "merge",
+    "move",
+    "turn",
+    "write",
+    "provide",
+];
+/// Các mở đầu đủ rõ để thắng cả từ khóa read-only phía sau ("cho phép người dùng kiểm tra đơn hàng").
+const CLEAR_REQUESTS: &[&str] = &[
+    "cho phép",
+    "làm cho",
+    "bật",
+    "tắt",
+    "ẩn",
+    "allow",
+    "enable",
+    "disable",
+];
+/// Đi ngay sau phần mở đầu thì là muốn biết, không phải muốn sửa ("tôi muốn hiểu", "cho tôi xem").
+const WANT_TO_KNOW: &[&str] = &[
+    "biết",
+    "hiểu",
+    "hỏi",
+    "xem",
+    "sao",
+    "rõ",
+    "gì",
+    "thế",
+    "know",
+    "understand",
+    "see",
+    "learn",
+    "ask",
+    "me",
+    "sense",
+];
+
+#[derive(PartialEq)]
+enum Request {
+    None,
+    Likely,
+    Clear,
+}
+
+fn feature_request(lower: &str) -> Request {
+    let mut s = lower;
+    for polite in [
+        "hãy ",
+        "giúp tôi ",
+        "giúp mình ",
+        "giúp ",
+        "nhờ bạn ",
+        "bạn hãy ",
+        "please ",
+        "can you ",
+        "could you ",
+    ] {
+        s = s.strip_prefix(polite).unwrap_or(s).trim_start();
+    }
+    let end = s.trim_end_matches(['.', '!', ' ']);
+    if end.ends_with('?') || [" không", " chưa", " ko"].iter().any(|q| end.ends_with(q)) {
+        return Request::None;
+    }
+    let after = |list: &[&str]| {
+        list.iter()
+            .filter_map(|k| s.strip_prefix(k))
+            .find(|r| r.starts_with(' '))
+    };
+    let (rest, found) = match (after(CLEAR_REQUESTS), after(REQUESTS)) {
+        (Some(r), _) => (r, Request::Clear),
+        (None, Some(r)) => (r, Request::Likely),
+        (None, None) => return Request::None,
+    };
+    let asks = tokenize(rest)
+        .iter()
+        .take(2)
+        .any(|w| WANT_TO_KNOW.contains(&w.as_str()));
+    if asks || rest.trim().is_empty() {
+        Request::None
+    } else {
+        found
+    }
+}
+
 /// Câu hỏi/giải thích: thắng khi điểm >= điểm của các intent khác (an toàn: read-only).
 const ASK_PHRASES: &[&str] = &[
     "giải thích",
@@ -306,10 +424,16 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         .iter()
         .filter(|k| hits(&lower, &tokens, k))
         .count();
+    let request = feature_request(&lower);
     let (intent, confidence, recognized) = if lower.is_empty() {
         ("Analyze", 0.5, true)
     } else if ask_score > 0 && ask_score >= best.1 {
         ("Ask", (0.5 + 0.1 * ask_score as f32).min(0.9), true)
+    } else if ask_score == 0
+        && request != Request::None
+        && (best.1 == 0 || request == Request::Clear && !matches!(best.0, "Debug" | "Build"))
+    {
+        ("Build", 0.6, true)
     } else if best.1 == 0 {
         ("Ask", 0.3, false)
     } else {
@@ -502,6 +626,47 @@ mod tests {
         check("what is the update flow", "Ask", true);
         // Có nhiều động từ ghi hơn câu hỏi thì vẫn là task ghi.
         check("sửa lỗi crash và giải thích nguyên nhân", "Debug", false);
+    }
+
+    #[test]
+    fn feature_requests_without_a_known_verb_are_build() {
+        for p in [
+            "Cho phép iter_index nhận start và stop âm, giống list",
+            "Làm cho iter_index chạy được với start âm",
+            "Mở rộng iter_index cho generator",
+            "Tôi muốn iter_index nhận start âm",
+            "hãy cho iter_index nhận start âm",
+            "Cho phép người dùng kiểm tra đơn hàng",
+            "Bật chế độ tối",
+            "Allow iter_index to accept negative start",
+            "Let iter_index accept negative start",
+            "Enable negative indexes",
+            "please make the parser faster",
+            "I want iter_index to take a key function",
+        ] {
+            check(p, "Build", false);
+        }
+    }
+
+    #[test]
+    fn wanting_to_know_stays_read_only() {
+        for p in [
+            "tôi muốn hiểu module cache",
+            "tôi muốn biết iter_index chạy ra sao",
+            "cho tôi xem danh sách route",
+            "làm sao để chạy project",
+            "làm rõ luồng đăng nhập",
+            "iter_index có cho phép start âm không",
+            "cho phép start âm được không?",
+            "let me know the routes",
+            "i want to understand the cache",
+            "can you allow negative start?",
+            "make sense of this module",
+            "tôi muốn review code phần auth",
+            "tôi cần kế hoạch tách module",
+        ] {
+            assert!(classify(p, "tools").read_only, "{p}");
+        }
     }
 
     #[test]

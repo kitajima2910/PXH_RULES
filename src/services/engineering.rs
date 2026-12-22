@@ -601,6 +601,45 @@ fn read_cargo_version(project_root: &Path) -> Option<String> {
     None
 }
 
+/// File ghi lịch sử thay đổi của project, ở gốc hoặc trong thư mục tài liệu.
+pub fn find_changelog(project_root: &Path) -> Option<String> {
+    const NAMES: &[&str] = &[
+        "changelog",
+        "changes",
+        "history",
+        "news",
+        "releases",
+        "release-notes",
+        "release_notes",
+        "versions",
+        "whatsnew",
+    ];
+    for dir in ["", "docs", "doc"] {
+        let Ok(entries) = fs::read_dir(project_root.join(dir)) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| {
+                let lower = n.to_lowercase();
+                let (stem, ext) = lower.rsplit_once('.').unwrap_or((&lower, ""));
+                NAMES.contains(&stem) && ["", "md", "rst", "txt", "adoc"].contains(&ext)
+            })
+            .collect();
+        names.sort();
+        if let Some(n) = names.into_iter().next() {
+            return Some(if dir.is_empty() {
+                n
+            } else {
+                format!("{dir}/{n}")
+            });
+        }
+    }
+    None
+}
+
 pub fn audit_project_docs(project_root: &Path) -> DocSyncAudit {
     let mut md_files = Vec::new();
     collect_markdown_files(project_root, "", &mut md_files);

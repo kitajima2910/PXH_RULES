@@ -13,7 +13,7 @@ use crate::engine::recovery::{
     classify_failure, tier_for_complexity, tier_index, Action, FailureKind,
 };
 use crate::engine::verify::{Check, Evidence};
-use crate::services::engineering::detect_test_runner;
+use crate::services::engineering::{detect_test_runner, find_changelog};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -169,6 +169,10 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
     let base_tier = tier_for_complexity(class.complexity);
     let has_runner = detect_test_runner(project_root).is_some();
 
+    let changelog = (class.intent == "Build")
+        .then(|| find_changelog(project_root))
+        .flatten();
+
     let mut tasks: Vec<Task> = Vec::new();
     let mut ids: BTreeMap<String, String> = BTreeMap::new(); // step -> id
     let mk = |id: String,
@@ -256,7 +260,11 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
             if step == "Verify" && !has_runner {
                 vec![NO_RUNNER_AC.to_string()]
             } else {
-                acceptance_for(&step)
+                let mut acc = acceptance_for(&step);
+                if let Some(f) = changelog.as_ref().filter(|_| step == "Report") {
+                    acc.push(format!("Project có `{f}`: nếu thay đổi này đáng ghi vào đó mà chưa ghi thì nhắc người dùng kèm câu đề xuất, không tự sửa"));
+                }
+                acc
             },
             checks,
         ));
@@ -340,6 +348,23 @@ pub fn runnable(tasks: &[Task]) -> Vec<&Task> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feature_report_mentions_the_changelog() {
+        let root = std::env::temp_dir().join(format!("pxh-changelog-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/versions.rst"), "x").unwrap();
+        let told = |prompt: &str| {
+            decompose(&crate::engine::intent::classify(prompt, "tools"), &root)
+                .iter()
+                .any(|t| {
+                    t.title == "Report" && t.acceptance.join("").contains("`docs/versions.rst`")
+                })
+        };
+        assert!(told("thêm tham số strict cho chunked"));
+        assert!(!told("sửa lỗi chunked"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
     use crate::engine::intent::classify;
 
     fn tmp_empty() -> std::path::PathBuf {

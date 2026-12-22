@@ -48,8 +48,9 @@ pub(crate) fn render(summary: Option<&str>, blocks: &[Block], max: usize) -> Str
             break;
         }
         let limit = (share * (k + 1)).min(max);
-        for l in &b.body {
-            if !push(l, limit) {
+        for (j, l) in b.body.iter().enumerate() {
+            // Dòng đầu là thông báo lỗi: tên test dài đến đâu cũng phải còn nó.
+            if !push(l, if j == 0 { max } else { limit }) {
                 break;
             }
         }

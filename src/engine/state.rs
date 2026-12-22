@@ -13,6 +13,7 @@ use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
 use crate::engine::repo::{only_tests_changed, tests_changed};
+use crate::engine::verify::NO_DOCS;
 use crate::engine::verify::{
     now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence,
 };
@@ -366,6 +367,11 @@ impl Run {
                         "{task_id}: check phụ PASS ({}), nhưng review chỉ được tính là attested. Chạy `pxh engine complete {task_id} --note \"<findings; self-review, không độc lập>\"`",
                         results.len()
                     );
+                } else if results.iter().all(|e| e.note.as_deref() == Some(NO_DOCS)) {
+                    t.status = Status::Done;
+                    t.verified = false;
+                    t.fingerprint = None;
+                    msg = format!("{task_id}: DONE (attested - không có gì để kiểm)");
                 } else {
                     t.status = Status::Done;
                     t.verified = true;
@@ -959,6 +965,22 @@ mod tests {
         run.add_check(&id0, exists("README.md")).unwrap();
         run.verify_task(&root, &id0).unwrap();
         assert_eq!(run.metrics().verdict, "Partially Verified");
+    }
+
+    #[test]
+    fn doc_sync_without_any_document_is_not_verified() {
+        let root = tmp("no-docs");
+        fs::write(root.join("README.rst"), "x\n").unwrap();
+        let mut run = make_run(&root);
+        let id0 = run.tasks[0].id.clone();
+        run.add_check(&id0, Check::DocSync).unwrap();
+        let msg = run.verify_task(&root, &id0).unwrap();
+        assert!(msg.contains("attested") && msg.contains(".rst"), "{msg}");
+        let m = run.metrics();
+        assert_eq!(
+            (m.tasks_done, m.tasks_verified, m.tasks_attested),
+            (1, 0, 1)
+        );
     }
 
     fn exists(p: &str) -> Check {

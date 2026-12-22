@@ -287,7 +287,9 @@ pub fn render_dashboard(
     lines.push(format!("Project Docs   : {}", docs_summary.join(" | ")));
     lines.push(format!(
         "Doc Sync Audit : {}",
-        if doc_audit.issues.is_empty() {
+        if doc_audit.scanned_files.is_empty() {
+            "KHÔNG CÓ GÌ ĐỂ KIỂM (0 markdown file)".to_string()
+        } else if doc_audit.issues.is_empty() {
             format!(
                 "OK ({} markdown file(s) scanned)",
                 doc_audit.scanned_files.len()

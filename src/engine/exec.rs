@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::engine::js_focus::{failing_tests, js_focus};
 use crate::engine::jvm;
 use crate::engine::testcount::executed;
+use crate::engine::unittest_focus::{is_summary, unittest_focus};
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
@@ -351,6 +352,7 @@ pub fn headline(text: &str) -> String {
     for l in text.lines() {
         // Thông báo của npm/pnpm về mã thoát và dòng nhắc lại lệnh (`> demo test`) không nói lên lỗi gì.
         if is_separator(l)
+            || is_summary(l)
             || l.contains("ELIFECYCLE")
             || l.starts_with("npm error")
             || l.starts_with("> ")
@@ -538,6 +540,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
         return s.to_string();
     }
     if let Some(p) = pytest_focus(s, max)
+        .or_else(|| unittest_focus(s, max))
         .or_else(|| tap_focus(s, max))
         .or_else(|| js_focus(s, max))
         .or_else(|| jvm::jvm_focus(s, max))

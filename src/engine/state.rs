@@ -9,7 +9,7 @@ use crate::engine::context::CompiledContext;
 use crate::engine::fingerprint;
 use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{classify_failure, decide, next_tier, signature, Action};
-use crate::engine::verify::{now_secs, run_check, validate_check, Check};
+use crate::engine::verify::{now_secs, run_check_since, validate_check, Check};
 use crate::error::{PxhError, Result};
 
 pub const STATE_VERSION: u32 = 1;
@@ -51,6 +51,10 @@ pub struct Run {
     pub complexity: u8,
     pub context: ContextSummary,
     pub capability_notes: Vec<String>,
+    /// Lỗi tài liệu đã có sẵn lúc tạo plan: Doc Sync liệt kê nhưng không chặn. Run cũ không có danh
+    /// sách này nên vẫn chặn mọi lỗi.
+    #[serde(default)]
+    pub doc_baseline: Vec<String>,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -290,7 +294,10 @@ impl Run {
                 "task {task_id} chưa có check deterministic: dùng `pxh engine add-check` hoặc `pxh engine complete` (sẽ chỉ được tính là attested, không phải verified)"
             )));
         }
-        let results: Vec<_> = checks.iter().map(|c| run_check(project_root, c)).collect();
+        let results: Vec<_> = checks
+            .iter()
+            .map(|c| run_check_since(project_root, c, &self.doc_baseline))
+            .collect();
         let all_pass = results.iter().all(|e| e.passed);
         let failing = results.iter().find(|e| !e.passed).cloned();
 
@@ -645,6 +652,7 @@ mod tests {
                 items: vec![],
             },
             capability_notes: vec![],
+            doc_baseline: vec![],
             tasks: decompose(&c, root, false),
             escalations: 0,
             events: vec![],
@@ -774,6 +782,37 @@ mod tests {
         let mut r = load(&root, None).unwrap();
         r.verify_task(&root, &id1).unwrap();
         assert!(r.tasks[1].is_fresh_verified());
+    }
+
+    #[test]
+    fn doc_sync_blocks_only_new_issues() {
+        let root = tmp("docbase");
+        fs::write(
+            root.join("README.md"),
+            "[a](old-missing.md) [b](/using_pro)\n",
+        )
+        .unwrap();
+        let mut run = make_run(&root);
+        run.doc_baseline = crate::services::engineering::audit_project_docs(&root).issues;
+        assert_eq!(
+            run.doc_baseline.len(),
+            1,
+            "đường dẫn trang web không phải link hỏng"
+        );
+        let id0 = run.tasks[0].id.clone();
+        run.add_check(&id0, Check::DocSync).unwrap();
+        assert!(run.verify_task(&root, &id0).unwrap().contains("PASS"));
+        let e = run.tasks[0].evidence.last().unwrap();
+        assert!(e.excerpt.contains("có sẵn") && e.excerpt.contains("old-missing.md"));
+
+        fs::write(
+            root.join("README.md"),
+            "[a](old-missing.md) [c](new-missing.md)\n",
+        )
+        .unwrap();
+        assert!(run.verify_task(&root, &id0).unwrap().contains("FAIL"));
+        let e = run.tasks[0].evidence.last().unwrap();
+        assert!(e.excerpt.contains("new-missing.md") && !e.excerpt.contains("old-missing.md"));
     }
 
     #[test]

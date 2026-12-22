@@ -439,6 +439,18 @@ fn extract_local_links(content: &str) -> Vec<String> {
     links
 }
 
+/// Link bắt đầu bằng `/` tính từ gốc: gốc repo (GitHub) hoặc gốc trang tài liệu (`docs/`). Không có
+/// đuôi file (`/using_pro`) thì đó là đường dẫn trang web, không kiểm tra được nên không báo hỏng.
+fn link_ok(project_root: &Path, parent: &Path, link: &str) -> bool {
+    let Some(rooted) = link.strip_prefix('/') else {
+        return link_exists(parent, link);
+    };
+    let path = rooted.split('?').next().unwrap_or(rooted);
+    Path::new(path).extension().is_none()
+        || link_exists(project_root, rooted)
+        || link_exists(&project_root.join("docs"), rooted)
+}
+
 /// Link trong Markdown có thể được mã hóa phần trăm (`%E6%9C%AF.md`, `my%20file.md`) và có `?query`.
 fn link_exists(parent: &Path, link: &str) -> bool {
     let plain = link.trim_start_matches('<').trim_end_matches('>');
@@ -495,7 +507,7 @@ pub fn audit_project_docs(project_root: &Path) -> DocSyncAudit {
         };
         let parent = path.parent().unwrap_or(project_root);
         for link in extract_local_links(&content) {
-            if !link_exists(parent, &link) {
+            if !link_ok(project_root, parent, &link) {
                 issues.push(format!("{rel}: broken local link ({link})"));
             }
         }

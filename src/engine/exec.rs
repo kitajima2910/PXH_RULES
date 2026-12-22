@@ -23,28 +23,101 @@ fn read_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>
         let half = MAX_OUTPUT_BYTES / 2;
         let mut buf = Vec::new();
         let mut last: Vec<u8> = Vec::new();
+        let mut middle = FailureLines::default();
         let mut skipped = false;
         let mut chunk = [0u8; 8192];
         while let Ok(n) = r.read(&mut chunk) {
             if n == 0 {
                 break;
             }
-            // Vẫn đọc hết để tiến trình con không bị block, nhưng chỉ giữ phần đầu và phần cuối
-            // (dòng tổng kết của test runner nằm ở cuối).
+            // Vẫn đọc hết để tiến trình con không bị block, nhưng chỉ giữ phần đầu, phần cuối (dòng
+            // tổng kết của test runner) và các đoạn báo fail ở giữa.
             let take = n.min(half - buf.len());
             buf.extend_from_slice(&chunk[..take]);
             last.extend_from_slice(&chunk[take..n]);
             if last.len() > half {
                 skipped = true;
-                last.drain(..last.len() - half);
+                let cut = last.len() - half;
+                middle.feed(&last[..cut]);
+                last.drain(..cut);
             }
         }
         if skipped {
             buf.extend_from_slice(b"\n...\n");
+            if !middle.kept.is_empty() {
+                buf.extend_from_slice(&middle.kept);
+                buf.extend_from_slice(b"...\n");
+            }
         }
         buf.extend_from_slice(&last);
         buf
     })
+}
+
+/// Số dòng chẩn đoán giữ lại sau mỗi dòng báo fail (khối YAML của TAP dài khoảng 20 dòng).
+const LINES_AFTER_FAILURE: usize = 22;
+
+/// Lọc các đoạn báo fail trong phần output bị bỏ qua, đọc theo luồng.
+#[derive(Default)]
+struct FailureLines {
+    kept: Vec<u8>,
+    partial: Vec<u8>,
+    remaining: usize,
+}
+
+impl FailureLines {
+    fn feed(&mut self, bytes: &[u8]) {
+        for piece in bytes.split_inclusive(|b| *b == b'\n') {
+            self.partial.extend_from_slice(piece);
+            if !piece.ends_with(b"\n") {
+                // Dòng cực dài (vd. JS đã minify) không được làm bộ đệm phình vô hạn.
+                self.partial.truncate(4096);
+                continue;
+            }
+            let line = std::mem::take(&mut self.partial);
+            if is_test_failure(&String::from_utf8_lossy(&line)) {
+                self.remaining = LINES_AFTER_FAILURE + 1;
+            }
+            if self.remaining > 0 {
+                self.remaining -= 1;
+                if self.kept.len() + line.len() <= MAX_OUTPUT_BYTES / 2 {
+                    self.kept.extend_from_slice(&line);
+                    if self.remaining == 0 {
+                        self.kept.extend_from_slice(b"...\n");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Dòng chắc chắn báo fail, không chỉ chứa chữ "error" (nhiều test pass có tên như vậy).
+fn is_test_failure(l: &str) -> bool {
+    let t = l.trim();
+    is_tap_failure(t)
+        || is_pytest_error(l)
+        || [
+            "FAIL",
+            "✖",
+            "✗",
+            "●",
+            "--- FAIL",
+            "error:",
+            "error[",
+            "Error:",
+            "AssertionError",
+            "Traceback (",
+        ]
+        .iter()
+        .any(|p| t.starts_with(p))
+        || t.ends_with("... FAILED")
+        || t.contains("panicked at ")
+}
+
+/// `not ok 3 - tên`, trừ các test được đánh dấu TODO/SKIP (TAP không coi là fail).
+fn is_tap_failure(l: &str) -> bool {
+    let t = l.trim_start();
+    t.starts_with("not ok") && !t.contains("# TODO") && !t.contains("# SKIP")
 }
 
 /// Trên Windows nhiều công cụ (npm, npx, yarn...) là `.cmd`/`.bat`, mà `Command::new("npm")` chỉ
@@ -254,6 +327,66 @@ fn is_pytest_error(l: &str) -> bool {
     l.starts_with("E  ") && !l[1..].trim().is_empty()
 }
 
+/// Output TAP (`node --test`): với mỗi `not ok` chỉ giữ tên, vị trí, thông báo lỗi và giá trị mong
+/// đợi/thực tế. Test cha chỉ báo "có test con fail" thì bỏ. None nếu không có `not ok` nào.
+fn tap_focus(s: &str, max: usize) -> Option<String> {
+    let lines: Vec<&str> = s.lines().collect();
+    let depth = |l: &str| l.len() - l.trim_start().len();
+    let mut blocks: Vec<(Vec<&str>, bool)> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let head = lines[i];
+        i += 1;
+        if !is_tap_failure(head) {
+            continue;
+        }
+        let mut block = vec![head];
+        let mut parent = false;
+        // Khóa đang xét có được giữ không; dòng thụt sâu hơn khóa thuộc về khóa đó.
+        let mut key_depth = 0;
+        let mut keep = false;
+        while i < lines.len() && (lines[i].trim().is_empty() || depth(lines[i]) > depth(head)) {
+            let l = lines[i];
+            let t = l.trim();
+            i += 1;
+            if t == "..." {
+                break;
+            }
+            parent |= t.contains("subtestsFailed");
+            if t.is_empty() || t == "---" {
+                continue;
+            }
+            if !keep || depth(l) <= key_depth {
+                let key = t.split(':').next().unwrap_or("");
+                keep = matches!(key, "location" | "error" | "expected" | "actual");
+                key_depth = depth(l);
+            }
+            if keep {
+                block.push(l);
+            }
+        }
+        blocks.push((block, parent));
+    }
+    let has_leaf = blocks.iter().any(|(_, parent)| !parent);
+    let mut out = String::new();
+    let mut used = 0;
+    'all: for (block, parent) in blocks {
+        if parent && has_leaf {
+            continue;
+        }
+        for l in block {
+            let n = l.chars().count() + 1;
+            if used + n > max {
+                break 'all;
+            }
+            used += n;
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    (!out.is_empty()).then(|| out.trim_end().to_string())
+}
+
 /// Output của pytest: với mỗi test fail chỉ giữ tên test, dòng code lỗi (`>`), thông báo (`E`) và vị
 /// trí `file:dòng`. Phần còn lại là mã nguồn mà agent đọc được trong file. None nếu không phải pytest.
 fn pytest_focus(s: &str, max: usize) -> Option<String> {
@@ -308,7 +441,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
-    if let Some(p) = pytest_focus(s, max) {
+    if let Some(p) = pytest_focus(s, max).or_else(|| tap_focus(s, max)) {
         return p;
     }
     let lines: Vec<&str> = s.lines().collect();
@@ -393,6 +526,49 @@ mod tests {
         );
         assert!(is_separator("======= FAILURES ======="));
         assert!(!is_separator("==== 1 failed, 2 passed in 0.1s ===="));
+    }
+
+    fn tap(n: usize, fail_at: usize) -> String {
+        let mut s = String::from("TAP version 13\n");
+        for i in 1..=n {
+            s.push_str(&format!("# Subtest: handles error {i}\n"));
+            if i == fail_at {
+                s.push_str(&format!("    not ok 1 - case {i} should pass\n      ---\n      duration_ms: 2.2\n      type: 'test'\n      location: 'test/run.js:9:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        Expected values to be equal:\n        + actual <em>\n      code: 'ERR_ASSERTION'\n      stack: |-\n        at foo (x.js:1:1)\n      ...\n    1..1\nnot ok {i} - group {i}\n  ---\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  ...\n"));
+            } else {
+                s.push_str(&format!("ok {i} - handles error {i}\n  ---\n  duration_ms: 0.2\n  type: 'test'\n  ...\n"));
+            }
+        }
+        s.push_str("# tests 9\n# fail 1\n");
+        s
+    }
+
+    #[test]
+    fn failure_in_the_middle_of_huge_output_survives() {
+        let full = tap(6000, 3000);
+        assert!(full.len() > MAX_OUTPUT_BYTES * 4);
+        let kept = read_capped(std::io::Cursor::new(full.into_bytes()))
+            .join()
+            .unwrap();
+        assert!(kept.len() <= MAX_OUTPUT_BYTES * 3 / 2 + 64);
+        let out = String::from_utf8(kept).unwrap();
+        let f = focus_lines(&out, 1500);
+        for want in ["case 3000 should pass", "test/run.js:9:3", "+ actual <em>"] {
+            assert!(f.contains(want), "thiếu {want}: {f}");
+        }
+        for noise in ["duration_ms", "stack", "group 3000", "at foo"] {
+            assert!(!f.contains(noise), "thừa {noise}: {f}");
+        }
+        assert_eq!(headline(&f), "not ok 1 - case 3000 should pass");
+        // Thu gọn lần hai không làm mất gì.
+        assert_eq!(tap_focus(&f, 1500).unwrap(), f);
+        assert!(out.contains("# fail 1"));
+    }
+
+    #[test]
+    fn tap_todo_is_not_a_failure() {
+        assert!(!is_tap_failure("not ok 3 - later # TODO"));
+        assert!(!is_test_failure("ok 4 - Error: is shown"));
+        assert!(is_test_failure("test a::b ... FAILED"));
     }
 
     #[test]

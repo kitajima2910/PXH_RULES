@@ -850,8 +850,9 @@ fn test_binary_verify_exit_code_and_staleness_in_git_repo() {
         .status()
         .is_ok_and(|s| s.success());
     fs::write(proj.0.join(".gitignore"), "ignored.txt\n").unwrap();
-    fs::write(proj.0.join("README.md"), "[x](missing.md)\n").unwrap();
+    fs::write(proj.0.join("README.md"), "x\n").unwrap();
     assert_eq!(pxh(&["engine", "plan", "implement cache"]).0, Some(0));
+    fs::write(proj.0.join("README.md"), "[x](missing.md)\n").unwrap();
     assert_eq!(
         pxh(&["engine", "add-check", "t1-understand", "docs"]).0,
         Some(0)
@@ -1056,11 +1057,12 @@ fn test_doc_sync_accepts_percent_encoded_links() {
     fs::write(p.0.join("my file.md"), "x").unwrap();
     fs::write(
         p.0.join("README.md"),
-        "[a](./%E6%9C%AF%E8%AF%AD%E8%A1%A8.md) [b](my%20file.md#phan) [c](%E6%9C.md) [d](missing%20file.md) [e](100%.md)\n",
+        "[a](./%E6%9C%AF%E8%AF%AD%E8%A1%A8.md) [b](my%20file.md#phan) [c](%E6%9C.md) [d](missing%20file.md) [e](100%.md) [f](/guide) [g](/my%20file.md) [h](/gone.md)\n",
     )
     .unwrap();
     let issues = audit_project_docs(&p.0).issues;
-    assert_eq!(issues.len(), 3, "{issues:?}");
+    assert_eq!(issues.len(), 4, "{issues:?}");
+    assert!(issues.iter().any(|i| i.contains("/gone.md")));
     assert!(!issues
         .iter()
         .any(|i| i.contains("AF%E8") || i.contains("my%20")));

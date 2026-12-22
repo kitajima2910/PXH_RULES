@@ -115,6 +115,12 @@ fn fail(check: &Check, msg: String) -> Evidence {
 }
 
 pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
+    run_check_since(project_root, check, &[])
+}
+
+/// Như `run_check`, nhưng Doc Sync chỉ fail vì lỗi mới so với `doc_baseline` (các lỗi đã có sẵn lúc tạo
+/// plan). Lỗi có sẵn vẫn được liệt kê trong evidence.
+pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[String]) -> Evidence {
     if let Err(e) = validate_check(check) {
         return fail(check, format!("bị từ chối: {e}"));
     }
@@ -132,15 +138,27 @@ pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
         },
         Check::DocSync => {
             let audit = audit_project_docs(project_root);
+            let (old, new): (Vec<String>, Vec<String>) = audit
+                .issues
+                .into_iter()
+                .partition(|i| doc_baseline.contains(i));
             Evidence {
                 check: check.label(),
-                passed: audit.issues.is_empty(),
+                passed: new.is_empty(),
                 exit_code: None,
                 duration_ms: 0,
-                excerpt: if audit.issues.is_empty() {
+                excerpt: if !new.is_empty() {
+                    new.join("; ")
+                } else if old.is_empty() {
                     format!("{} markdown file(s) khớp", audit.scanned_files.len())
                 } else {
-                    audit.issues.join("; ")
+                    let shown: Vec<&str> = old.iter().take(5).map(String::as_str).collect();
+                    format!(
+                        "không có lỗi tài liệu mới; {} lỗi có sẵn từ trước, không chặn: {}{}",
+                        old.len(),
+                        shown.join("; "),
+                        if old.len() > 5 { "; ..." } else { "" }
+                    )
                 },
                 at: now_secs(),
             }

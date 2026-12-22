@@ -388,6 +388,7 @@ pub fn handle_engine(
                 complexity: class.complexity,
                 context: ContextSummary::from(&ctx),
                 capability_notes: capability_notes(&class.domains, &caps),
+                doc_baseline: crate::services::engineering::audit_project_docs(project_root).issues,
                 tasks,
                 escalations: 0,
                 events: vec![],

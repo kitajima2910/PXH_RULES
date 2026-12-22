@@ -8,7 +8,7 @@ use crate::assets::{
     SHARED_SPECIALIST_SKILLS, SKILLS_REGISTRY_JSON, TOOLS_REGISTRY_JSON, WORKFLOWS,
 };
 use crate::config::{get_global_dir, resolve_config, PXH_VERSION};
-use crate::engine::cli::{handle_engine, EngineAction};
+use crate::engine::cli::{handle_engine, verify_command, EngineAction};
 use crate::error::{PxhError, Result};
 use crate::services::adapters::{load_adapters, sync_adapters};
 use crate::services::engineering::{
@@ -593,6 +593,12 @@ pub fn dispatch(
         Commands::Tasks { init } => handle_doc_command(project_root, "TASKS.md", init),
         Commands::Review => Ok(handle_review(project_root)),
         Commands::Bench { action } => handle_bench(project_root, action),
+        Commands::Engine {
+            action: EngineAction::Verify { task, run },
+        } => match verify_command(project_root, &task, run.as_deref())? {
+            (out, true) => Ok(out),
+            (out, false) => Err(PxhError::CheckFailed(out)),
+        },
         Commands::Engine { action } => handle_engine(project_root, &global_dir, action),
         Commands::Test { run } => {
             let (out, ok) = handle_test(project_root, run)?;

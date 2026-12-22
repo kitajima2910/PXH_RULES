@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::exec::{focus_lines, run_with_timeout};
+use crate::engine::exec::{focus_lines, pass_excerpt, run_with_timeout};
 use crate::services::engineering::{audit_project_docs, detect_test_runner};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
@@ -186,6 +186,8 @@ fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> 
             COMMAND_TIMEOUT.as_secs(),
             focus_lines(&r.output, EXCERPT_CHARS)
         )
+    } else if r.success {
+        pass_excerpt(&r.output, EXCERPT_CHARS)
     } else {
         focus_lines(&r.output, EXCERPT_CHARS)
     };

@@ -215,17 +215,64 @@ pub fn instruction_for(t: &Task) -> Vec<String> {
         ));
     } else {
         l.push(format!("2. Chạy: `pxh engine verify {id}`"));
+        if crate::engine::plan::is_review_title(&t.title) {
+            l.push(format!(
+                "3. Check phụ pass rồi vẫn phải: `pxh engine complete {id} --note \"<findings; self-review, không độc lập>\"`."
+            ));
+        }
     }
     l
 }
 
-/// Số liệu của một run (đo được, không ước đoán).
-fn run_report(r: &Run) -> serde_json::Value {
+/// Các task đã verified nhưng hết hạn vì mã nguồn đổi.
+fn stale_ids(r: &Run) -> Vec<&str> {
+    r.tasks
+        .iter()
+        .filter(|t| t.verified && t.stale)
+        .map(|t| t.id.as_str())
+        .collect()
+}
+
+/// Chạy verify một task. `bool` = false khi check FAIL (CLI phải thoát mã khác 0).
+pub fn verify_command(
+    project_root: &Path,
+    task: &str,
+    run: Option<&str>,
+) -> Result<(String, bool)> {
+    let mut r = load(project_root, run)?;
+    let out = r.verify_task(project_root, task);
+    // Checkpoint kể cả khi fail để giữ evidence.
+    save(project_root, &mut r)?;
+    let msg = out?;
     let m = r.metrics();
+    let failed = r
+        .tasks
+        .iter()
+        .find(|t| t.id == task && t.status == Status::Failed);
+    let next = failed
+        .map(|t| format!("\n{}", instruction_for(t).join("\n")))
+        .unwrap_or_default();
+    let text = format!(
+        "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%)",
+        m.verdict,
+        m.verification_coverage * 100.0
+    );
+    Ok((text, failed.is_none()))
+}
+
+/// Số liệu của một run tại thời điểm verify (đo được, không ước đoán). Report là số liệu lịch sử
+/// nên không trừ các kết quả đã hết hạn, chỉ ghi riêng ở `tasks_stale`; trạng thái hiện tại xem `status`.
+fn run_report(r: &Run) -> serde_json::Value {
+    let stale = r.metrics().tasks_stale;
+    let mut at_run = r.clone();
+    for t in &mut at_run.tasks {
+        t.stale = false;
+    }
+    let m = at_run.metrics();
     let first_pass = r
         .tasks
         .iter()
-        .filter(|t| t.verified && t.attempts == 1)
+        .filter(|t| t.verified && t.retries == 0)
         .count();
     let highest = r
         .tasks
@@ -242,6 +289,7 @@ fn run_report(r: &Run) -> serde_json::Value {
         "tasks_total": m.tasks_total,
         "tasks_done": m.tasks_done,
         "tasks_verified": m.tasks_verified,
+        "tasks_stale": stale,
         "tasks_attested": m.tasks_attested,
         "verification_coverage": m.verification_coverage,
         "first_pass_verified": first_pass,
@@ -378,6 +426,15 @@ pub fn handle_engine(
         EngineAction::Resume { run } => {
             let r = load(project_root, run.as_deref())?;
             let ready = crate::engine::plan::runnable(&r.tasks);
+            let stale = stale_ids(&r);
+            if ready.is_empty() && !stale.is_empty() {
+                let mut l = vec![format!(
+                    "Mã nguồn đã đổi sau khi verify: {} kết quả HẾT HẠN. Chạy lại lần lượt, chưa được báo Verified:",
+                    stale.len()
+                )];
+                l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
+                return Ok(l.join("\n"));
+            }
             if ready.is_empty() {
                 let m = r.metrics();
                 return Ok(format!(
@@ -403,6 +460,12 @@ pub fn handle_engine(
                     l.push(format!("   {line}"));
                 }
             }
+            if !stale.is_empty() {
+                l.push(format!(
+                    "\nLưu ý: kết quả verify của {} đã hết hạn vì mã nguồn đổi; phải verify lại trước khi báo cáo kết quả.",
+                    stale.join(", ")
+                ));
+            }
             l.push(format!(
                 "\nContext cần nạp (đã chọn sẵn, đừng đọc thêm toàn repo): {}",
                 r.context.items.join(", ")
@@ -417,23 +480,7 @@ pub fn handle_engine(
             Ok(format!("Đã gắn check vào {task}."))
         }
         EngineAction::Verify { task, run } => {
-            let mut r = load(project_root, run.as_deref())?;
-            let out = r.verify_task(project_root, &task);
-            // Checkpoint kể cả khi fail để giữ evidence.
-            save(project_root, &mut r)?;
-            let msg = out?;
-            let m = r.metrics();
-            let next = r
-                .tasks
-                .iter()
-                .find(|t| t.id == task && t.status == Status::Failed)
-                .map(|t| format!("\n{}", instruction_for(t).join("\n")))
-                .unwrap_or_default();
-            Ok(format!(
-                "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%)",
-                m.verdict,
-                m.verification_coverage * 100.0
-            ))
+            verify_command(project_root, &task, run.as_deref()).map(|(text, _)| text)
         }
         EngineAction::Complete { task, note, run } => {
             let mut r = load(project_root, run.as_deref())?;

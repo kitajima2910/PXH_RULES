@@ -225,7 +225,7 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
 pub fn build_review_report(project_root: &Path, detected_agents: &[String]) -> String {
     let reviewer_mode = if detected_agents.len() > 1 {
         format!(
-            "Independent Reviewer Capable (Detected agents: {})",
+            "Structured Self-Review (agent configs found: {}; not proof of an independent reviewer)",
             detected_agents.join(", ")
         )
     } else {

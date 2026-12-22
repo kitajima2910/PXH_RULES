@@ -7,6 +7,8 @@ pub enum PxhError {
     Config(String),
     Validation(String),
     UnknownAgent(String),
+    /// Lệnh chạy đúng nhưng check FAIL: in kết quả ra stdout và thoát mã khác 0.
+    CheckFailed(String),
 }
 
 pub type Result<T> = std::result::Result<T, PxhError>;
@@ -18,6 +20,7 @@ impl fmt::Display for PxhError {
             PxhError::Json(err) => write!(f, "JSON parse error: {err}"),
             PxhError::Config(msg) => write!(f, "Configuration error: {msg}"),
             PxhError::Validation(msg) => write!(f, "Validation error: {msg}"),
+            PxhError::CheckFailed(out) => write!(f, "{out}"),
             PxhError::UnknownAgent(agent) => write!(f, "Unknown agent adapter: {agent}"),
         }
     }

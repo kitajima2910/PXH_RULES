@@ -810,3 +810,67 @@ fn test_bench_prepare_grade_detects_unsolved_tampered_and_solved() {
         .unwrap()
         .contains("bị thay đổi"));
 }
+
+#[test]
+fn test_review_report_never_claims_independent_from_agent_configs() {
+    use pxh::services::engineering::build_review_report;
+
+    let proj = TempDir::new("pxh-review-label");
+    for agents in [vec![], vec!["a".to_string(), "b".to_string()]] {
+        let out = build_review_report(&proj.0, &agents);
+        assert!(!out.contains("Independent Reviewer Capable"), "{out}");
+        assert!(out.contains("Self-Review"), "{out}");
+    }
+}
+
+#[test]
+fn test_binary_verify_exit_code_and_staleness_in_git_repo() {
+    let g = TempDir::new("pxh-exit-g");
+    let proj = TempDir::new("pxh-exit-p");
+    let pxh = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_pxh"))
+            .args(args)
+            .current_dir(&proj.0)
+            .env("USERPROFILE", &g.0)
+            .env("HOME", &g.0)
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).to_string(),
+        )
+    };
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&proj.0)
+        .status()
+        .is_ok_and(|s| s.success());
+    fs::write(proj.0.join(".gitignore"), "ignored.txt\n").unwrap();
+    fs::write(proj.0.join("README.md"), "[x](missing.md)\n").unwrap();
+    assert_eq!(pxh(&["engine", "plan", "implement cache"]).0, Some(0));
+    assert_eq!(
+        pxh(&["engine", "add-check", "t1-understand", "docs"]).0,
+        Some(0)
+    );
+
+    let (code, out) = pxh(&["engine", "verify", "t1-understand"]);
+    assert_eq!(code, Some(1), "FAIL phải thoát mã khác 0");
+    assert!(
+        out.contains("FAIL") && out.contains("Verdict"),
+        "kết quả vẫn ở stdout: {out}"
+    );
+
+    fs::write(proj.0.join("README.md"), "ok\n").unwrap();
+    assert_eq!(pxh(&["engine", "verify", "t1-understand"]).0, Some(0));
+    assert!(pxh(&["engine", "status"]).1.contains("[verified] t1"));
+    if git {
+        fs::write(proj.0.join("ignored.txt"), "1").unwrap();
+        assert!(
+            pxh(&["engine", "status"]).1.contains("[verified] t1"),
+            "file bị ignore không tính"
+        );
+    }
+    fs::write(proj.0.join("new.py"), "x").unwrap();
+    assert!(pxh(&["engine", "status"]).1.contains("[HẾT HẠN]"));
+    assert!(pxh(&["engine", "resume"]).1.contains("hết hạn"));
+}

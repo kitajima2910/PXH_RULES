@@ -15,7 +15,7 @@ const MAX_FILES_SCANNED: usize = 4000;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
 const MAX_SELECTED_FILES: usize = 8;
 
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     "target",
     "node_modules",
     "dist",

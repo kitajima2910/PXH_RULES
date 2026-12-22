@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::context::CompiledContext;
-use crate::engine::plan::{runnable, validate_dag, Status, Task};
+use crate::engine::fingerprint;
+use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{classify_failure, decide, next_tier, signature, Action};
 use crate::engine::verify::{now_secs, run_check, validate_check, Check};
 use crate::error::{PxhError, Result};
@@ -61,7 +62,9 @@ pub struct Metrics {
     pub tasks_done: usize,
     /// Task có evidence thực thi pass.
     pub tasks_verified: usize,
-    /// Task done nhưng chỉ do agent tự khai (không có check).
+    /// Task từng verified nhưng mã nguồn đã đổi sau đó: không được tính là verified.
+    pub tasks_stale: usize,
+    /// Task done nhưng chỉ do agent tự khai (không có check, hoặc là review).
     pub tasks_attested: usize,
     pub tasks_with_checks: usize,
     /// verified / total: tỷ lệ task được kiểm chứng bằng evidence.
@@ -100,22 +103,19 @@ impl Run {
             .iter()
             .filter(|t| t.status == Status::Done)
             .count();
-        let verified = self.tasks.iter().filter(|t| t.verified).count();
+        let verified = self.tasks.iter().filter(|t| t.is_fresh_verified()).count();
+        let stale = self.tasks.iter().filter(|t| t.verified && t.stale).count();
         let attested = self
             .tasks
             .iter()
             .filter(|t| t.status == Status::Done && !t.verified)
             .count();
         let with_checks = self.tasks.iter().filter(|t| !t.checks.is_empty()).count();
-        let retries = self
-            .tasks
-            .iter()
-            .map(|t| t.attempts.saturating_sub(1))
-            .sum();
+        let retries = self.tasks.iter().map(|t| t.retries).sum();
         let all_done = done == total && total > 0;
         let verdict = if verified == 0 {
             "Not Verified"
-        } else if all_done && attested == 0 {
+        } else if all_done && attested == 0 && stale == 0 {
             "Verified"
         } else {
             "Partially Verified"
@@ -124,6 +124,7 @@ impl Run {
             tasks_total: total,
             tasks_done: done,
             tasks_verified: verified,
+            tasks_stale: stale,
             tasks_attested: attested,
             tasks_with_checks: with_checks,
             verification_coverage: if total == 0 {
@@ -183,6 +184,36 @@ impl Run {
         let msg = format!("{task_id}: đã gỡ check [{index}] {}", removed.label());
         self.event(msg.clone());
         Ok(msg)
+    }
+
+    /// Đánh dấu kết quả verify đã hết hạn vì mã nguồn đổi. Run cũ không có dấu vân tay thì không
+    /// chứng minh được còn đúng nên cũng coi là hết hạn.
+    pub fn refresh_staleness(&mut self, project_root: &Path) {
+        let mut tree = None;
+        for t in &mut self.tasks {
+            t.stale = t.verified
+                && t.fingerprint.as_deref()
+                    != Some(fingerprint::for_checks(project_root, &t.checks, &mut tree).as_str());
+        }
+    }
+
+    /// Task fail thì kết quả của mọi task phụ thuộc (trực tiếp/gián tiếp) không còn giá trị.
+    fn invalidate_dependents(&mut self, task_id: &str) {
+        let mut bad = vec![task_id.to_string()];
+        let mut i = 0;
+        while i < bad.len() {
+            for t in &mut self.tasks {
+                if t.depends_on.contains(&bad[i]) && !bad.contains(&t.id) {
+                    if t.status == Status::Done {
+                        t.status = Status::Pending;
+                    }
+                    t.verified = false;
+                    t.fingerprint = None;
+                    bad.push(t.id.clone());
+                }
+            }
+            i += 1;
+        }
     }
 
     fn deps_done(&self, task_id: &str) -> Result<()> {
@@ -267,6 +298,9 @@ impl Run {
         let msg;
         {
             let t = self.task_mut(task_id)?;
+            if t.status == Status::Failed {
+                t.retries += 1;
+            }
             t.attempts += 1;
             t.attempts_at_tier += 1;
             t.evidence.extend(results.iter().cloned());
@@ -275,10 +309,24 @@ impl Run {
                 t.evidence.drain(0..d);
             }
             if all_pass {
-                t.status = Status::Done;
-                t.verified = true;
+                // Đã pass: ngân sách retry và chữ ký lỗi cũ không áp cho lỗi mới về sau.
+                t.attempts_at_tier = 0;
+                t.last_signature = None;
                 t.next_action = None;
-                msg = format!("{task_id}: PASS ({} check, evidence đã ghi)", results.len());
+                if is_review_title(&t.title) {
+                    // Check phụ không chứng minh được chất lượng review: không bao giờ verified.
+                    t.status = Status::Pending;
+                    t.verified = false;
+                    msg = format!(
+                        "{task_id}: check phụ PASS ({}), nhưng review chỉ được tính là attested. Chạy `pxh engine complete {task_id} --note \"<findings; self-review, không độc lập>\"`",
+                        results.len()
+                    );
+                } else {
+                    t.status = Status::Done;
+                    t.verified = true;
+                    t.fingerprint = Some(fingerprint::for_checks(project_root, &checks, &mut None));
+                    msg = format!("{task_id}: PASS ({} check, evidence đã ghi)", results.len());
+                }
             } else {
                 let f = failing.expect("có check fail");
                 t.status = Status::Failed;
@@ -305,6 +353,10 @@ impl Run {
         if escalated {
             self.escalations += 1;
         }
+        if !all_pass {
+            self.invalidate_dependents(task_id);
+        }
+        self.refresh_staleness(project_root);
         self.event(msg.clone());
         Ok(msg)
     }
@@ -318,7 +370,8 @@ impl Run {
             ));
         }
         let t = self.task_mut(task_id)?;
-        if !t.checks.is_empty() && !t.verified {
+        let review_ok = is_review_title(&t.title) && t.checks_passed();
+        if !t.checks.is_empty() && !t.verified && !review_ok {
             return Err(PxhError::Validation(format!(
                 "task {task_id} có check: chạy `pxh engine verify {task_id}` thay vì tự khai báo"
             )));
@@ -431,7 +484,7 @@ pub fn load(project_root: &Path, id: Option<&str>) -> Result<Run> {
     }
     let raw = fs::read_to_string(dir.join(format!("{id}.json")))
         .map_err(|_| PxhError::Validation(format!("không tìm thấy run '{id}'")))?;
-    let run: Run = serde_json::from_str(&raw)?;
+    let mut run: Run = serde_json::from_str(&raw)?;
     if run.version > STATE_VERSION {
         return Err(PxhError::Validation(format!(
             "state version {} mới hơn bản pxh này hỗ trợ ({STATE_VERSION})",
@@ -446,6 +499,11 @@ pub fn load(project_root: &Path, id: Option<&str>) -> Result<Run> {
                 .map_err(|e| PxhError::Validation(format!("{}: check không hợp lệ ({e})", t.id)))?;
         }
     }
+    // Run tạo bởi bản cũ có thể đã đánh dấu review là verified.
+    for t in run.tasks.iter_mut().filter(|t| is_review_title(&t.title)) {
+        t.verified = false;
+    }
+    run.refresh_staleness(project_root);
     Ok(run)
 }
 
@@ -488,9 +546,16 @@ pub fn render_status(run: &Run) -> String {
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));
     }
+    if m.tasks_stale > 0 {
+        l.push(format!(
+            "CẢNH BÁO: {} kết quả verify đã HẾT HẠN vì mã nguồn thay đổi sau khi chạy check; cần `pxh engine verify` lại.",
+            m.tasks_stale
+        ));
+    }
     let ready: Vec<&str> = runnable(&run.tasks).iter().map(|t| t.id.as_str()).collect();
     for t in &run.tasks {
         let mark = match (t.status, t.verified) {
+            (Status::Done, true) if t.stale => "[HẾT HẠN] ",
             (Status::Done, true) => "[verified]",
             (Status::Done, false) => "[attested]",
             (Status::Failed, _) => "[FAILED]  ",
@@ -651,6 +716,119 @@ mod tests {
             Some(Action::AskHuman { .. })
         ));
         assert!(!run.tasks[0].verified);
+    }
+
+    fn exists(p: &str) -> Check {
+        Check::FileExists { path: p.into() }
+    }
+
+    #[test]
+    fn verified_result_expires_when_source_changes() {
+        let root = tmp("stale");
+        fs::write(root.join("a.txt"), "1").unwrap();
+        fs::write(root.join("README.md"), "# x\n").unwrap();
+        let mut run = make_run(&root);
+        let (id0, id1) = (run.tasks[0].id.clone(), run.tasks[1].id.clone());
+        run.add_check(&id0, exists("a.txt")).unwrap(); // chỉ phụ thuộc a.txt
+        run.add_check(&id1, Check::DocSync).unwrap(); // phụ thuộc cả cây
+        run.verify_task(&root, &id0).unwrap();
+        run.verify_task(&root, &id1).unwrap();
+        save(&root, &mut run).unwrap();
+        assert_eq!(load(&root, None).unwrap().metrics().tasks_verified, 2);
+
+        fs::write(root.join("code.py"), "broken(").unwrap();
+        let r = load(&root, None).unwrap();
+        assert!(!r.tasks[0].stale && r.tasks[1].stale);
+        let m = r.metrics();
+        assert_eq!((m.tasks_verified, m.tasks_stale), (1, 1));
+        assert!(render_status(&r).contains("[HẾT HẠN]"));
+
+        fs::write(root.join("a.txt"), "2").unwrap();
+        assert_eq!(load(&root, None).unwrap().metrics().verdict, "Not Verified");
+        // Verify lại thì có giá trị trở lại.
+        let mut r = load(&root, None).unwrap();
+        r.verify_task(&root, &id1).unwrap();
+        assert!(r.tasks[1].is_fresh_verified());
+    }
+
+    #[test]
+    fn legacy_verified_without_fingerprint_is_stale() {
+        let root = tmp("legacy");
+        fs::write(root.join("a.txt"), "1").unwrap();
+        let mut run = make_run(&root);
+        let id0 = run.tasks[0].id.clone();
+        run.add_check(&id0, exists("a.txt")).unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        save(&root, &mut run).unwrap();
+        // Mô phỏng state do bản cũ ghi: không có các trường mới.
+        let p = runs_dir(&root).join(format!("{}.json", run.id));
+        let mut v: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+        for t in v["tasks"].as_array_mut().unwrap() {
+            let o = t.as_object_mut().unwrap();
+            for k in ["fingerprint", "stale", "retries"] {
+                o.remove(k);
+            }
+        }
+        fs::write(&p, v.to_string()).unwrap();
+        assert!(load(&root, None).unwrap().tasks[0].stale);
+    }
+
+    #[test]
+    fn failure_after_pass_retries_and_invalidates_dependents() {
+        let root = tmp("refail");
+        fs::write(root.join("a.txt"), "1").unwrap();
+        let mut run = make_run(&root);
+        let (id0, id1) = (run.tasks[0].id.clone(), run.tasks[1].id.clone());
+        run.add_check(&id0, exists("a.txt")).unwrap();
+        run.add_check(&id1, exists("a.txt")).unwrap();
+        for _ in 0..3 {
+            run.verify_task(&root, &id0).unwrap();
+        }
+        run.verify_task(&root, &id1).unwrap();
+        assert_eq!(
+            run.metrics().retries,
+            0,
+            "verify lại khi đã pass không phải retry"
+        );
+
+        fs::remove_file(root.join("a.txt")).unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        assert!(matches!(
+            run.tasks[0].next_action,
+            Some(Action::Retry { .. })
+        ));
+        assert_eq!(run.escalations, 0);
+        assert!(!run.tasks[1].verified && run.tasks[1].status == Status::Pending);
+
+        fs::write(root.join("a.txt"), "1").unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        assert_eq!(run.metrics().retries, 1);
+    }
+
+    #[test]
+    fn review_is_never_verified_even_with_passing_checks() {
+        let root = tmp("review");
+        fs::write(root.join("a.txt"), "1").unwrap();
+        let mut run = make_run(&root);
+        let i = run
+            .tasks
+            .iter()
+            .position(|t| is_review_title(&t.title))
+            .unwrap();
+        for t in &mut run.tasks[..i] {
+            t.status = Status::Done;
+        }
+        let id = run.tasks[i].id.clone();
+        run.add_check(&id, exists("a.txt")).unwrap();
+        assert!(
+            run.complete_task(&id, "findings").is_err(),
+            "phải chạy check trước"
+        );
+        assert!(run.verify_task(&root, &id).unwrap().contains("attested"));
+        assert!(!run.tasks[i].verified && run.tasks[i].status == Status::Pending);
+        run.complete_task(&id, "findings; self-review").unwrap();
+        assert!(!run.tasks[i].verified && run.tasks[i].status == Status::Done);
     }
 
     #[test]

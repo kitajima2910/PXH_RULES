@@ -11,6 +11,7 @@ pub mod bench;
 pub mod cli;
 pub mod context;
 pub mod exec;
+pub mod fingerprint;
 pub mod intent;
 pub mod plan;
 pub mod recovery;

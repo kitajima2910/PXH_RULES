@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use pxh::commands::{dispatch, Cli};
+use pxh::error::PxhError;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -20,6 +21,10 @@ fn main() -> ExitCode {
                 println!("{output}");
             }
             ExitCode::SUCCESS
+        }
+        Err(PxhError::CheckFailed(out)) => {
+            println!("{out}");
+            ExitCode::FAILURE
         }
         Err(err) => {
             eprintln!("Error: {err}");

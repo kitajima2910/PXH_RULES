@@ -392,14 +392,10 @@ pub fn render_report(r: &BenchReport) -> String {
     l.join("\n")
 }
 
-/// FNV-1a 64-bit: ổn định giữa các phiên bản (khác `DefaultHasher`), đủ để phát hiện sửa test.
 fn fnv(bytes: &[u8]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in bytes {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    format!("{h:016x}")
+    let mut h = crate::engine::fingerprint::Fnv::new();
+    h.write(bytes);
+    h.hex()
 }
 
 const MANIFEST: &str = ".bench.json";

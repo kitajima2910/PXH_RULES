@@ -39,6 +39,34 @@ pub struct Task {
     pub last_signature: Option<String>,
     pub next_action: Option<Action>,
     pub note: Option<String>,
+    /// Số lần verify lại sau một lần FAIL (verify lại sau khi đã pass không phải là retry).
+    #[serde(default)]
+    pub retries: u32,
+    /// Dấu vân tay mã nguồn lúc verify pass (xem `engine::fingerprint`).
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    /// Tính lại mỗi lần load: đã verified nhưng mã nguồn liên quan đã đổi.
+    #[serde(default, skip_deserializing)]
+    pub stale: bool,
+}
+
+impl Task {
+    /// Có evidence pass và evidence đó còn đúng với mã nguồn hiện tại.
+    pub fn is_fresh_verified(&self) -> bool {
+        self.verified && !self.stale
+    }
+
+    /// Lần chạy gần nhất của mọi check đều pass.
+    pub fn checks_passed(&self) -> bool {
+        self.checks.iter().all(|c| {
+            let label = c.label();
+            self.evidence
+                .iter()
+                .rev()
+                .find(|e| e.check == label)
+                .is_some_and(|e| e.passed)
+        })
+    }
 }
 
 pub fn workflow_steps(level: &str) -> Vec<String> {
@@ -145,6 +173,9 @@ pub fn decompose(
         last_signature: None,
         next_action: None,
         note: None,
+        retries: 0,
+        fingerprint: None,
+        stale: false,
     };
 
     let steps: Vec<String> = workflow_steps(class.level)

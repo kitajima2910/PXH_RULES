@@ -54,8 +54,12 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 
 ### Nguyên tắc trung thực của verdict
 - `Verified`: mọi task đã xong và không task nào chỉ là attested; `Partially Verified`: có evidence nhưng còn task chưa xong/attested; `Not Verified`: chưa có evidence nào.
-- Review luôn là attested: engine không thể chứng minh reviewer độc lập, nên không bao giờ tự tuyên bố "independent review".
-- Metrics (`status`): `verification_coverage` (task verified / tổng), `retries`, `escalations`, `context_reduction`, số task deterministic (không tốn model call). Các số này đo trên từng run thực tế, chưa có benchmark so sánh model.
+- **Kết quả verify có hạn theo mã nguồn.** Lúc pass, engine lưu dấu vân tay nội dung code (file tracked và untracked không bị ignore; không phải git repo thì quét thư mục, bỏ qua file sinh ra). Code đổi sau đó thì task hiện `[HẾT HẠN]`, không được tính là verified, và `resume` yêu cầu chạy lại. Task chỉ có check `exists`/`contains` chỉ theo dõi đúng các file đó. File bị ignore, dependency và công cụ bên ngoài không được theo dõi. Run do bản trước 1.1.11 tạo không có dấu vân tay nên cũng bị coi là hết hạn.
+- Một task FAIL thì kết quả của mọi task phụ thuộc nó bị hủy và phải chạy lại.
+- `pxh engine verify` thoát mã 1 khi check FAIL (kết quả vẫn in ra stdout), dùng được trong script/CI.
+- `verified` chỉ chứng minh các check đã gắn đều pass. Check yếu (vd. chỉ `exists`) vẫn được tính, nên hãy đọc cả loại check chứ không chỉ con số coverage.
+- Review luôn là attested, kể cả khi gắn check phụ và check pass (vẫn phải `complete --note`): engine không thể chứng minh reviewer độc lập, nên không bao giờ tự tuyên bố "independent review".
+- Metrics (`status`): `verification_coverage` (task verified / tổng), `tasks_stale`, `retries` (chỉ đếm verify lại sau FAIL), `escalations`, `context_reduction`, số task deterministic (không tốn model call). Các số này đo trên từng run thực tế, chưa có benchmark so sánh model.
 - Human Approval và Global Security Lock không bị engine thay đổi; engine không tự commit/merge/release/deploy.
 
 ## 5. Chi tiết Workflows

@@ -20,18 +20,29 @@ pub struct ExecResult {
 
 fn read_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
+        let half = MAX_OUTPUT_BYTES / 2;
         let mut buf = Vec::new();
+        let mut last: Vec<u8> = Vec::new();
+        let mut skipped = false;
         let mut chunk = [0u8; 8192];
         while let Ok(n) = r.read(&mut chunk) {
             if n == 0 {
                 break;
             }
-            // Vẫn đọc hết để tiến trình con không bị block, nhưng chỉ giữ phần đầu.
-            if buf.len() < MAX_OUTPUT_BYTES {
-                let take = n.min(MAX_OUTPUT_BYTES - buf.len());
-                buf.extend_from_slice(&chunk[..take]);
+            // Vẫn đọc hết để tiến trình con không bị block, nhưng chỉ giữ phần đầu và phần cuối
+            // (dòng tổng kết của test runner nằm ở cuối).
+            let take = n.min(half - buf.len());
+            buf.extend_from_slice(&chunk[..take]);
+            last.extend_from_slice(&chunk[take..n]);
+            if last.len() > half {
+                skipped = true;
+                last.drain(..last.len() - half);
             }
         }
+        if skipped {
+            buf.extend_from_slice(b"\n...\n");
+        }
+        buf.extend_from_slice(&last);
         buf
     })
 }
@@ -152,7 +163,11 @@ pub fn is_separator(l: &str) -> bool {
 
 /// Dòng có dấu hiệu lỗi (test fail, panic, assert, traceback...).
 pub fn is_failure_line(l: &str) -> bool {
-    let l = l.to_lowercase();
+    let l = l.trim().to_lowercase();
+    // Dòng báo pass không phải lỗi dù tên test chứa "failure"/"error" hay tổng kết ghi "0 failed".
+    if l.ends_with("... ok") || l.starts_with("ok ") || l.starts_with("test result: ok") {
+        return false;
+    }
     FAILURE_MARKERS.iter().any(|m| l.contains(m))
 }
 
@@ -190,6 +205,41 @@ const FAILURE_MARKERS: &[&str] = &[
     "✖",
     "×",
 ];
+
+/// Dòng tổng kết của các test runner phổ biến (cargo, unittest, pytest, node --test).
+fn is_summary_line(l: &str) -> bool {
+    let l = l.trim();
+    l.starts_with("test result:")
+        || l == "OK"
+        || l.starts_with("OK (")
+        || (l.starts_with("Ran ") && l.contains(" test"))
+        || l.starts_with("# pass")
+        || l.starts_with("# fail")
+        || (l.contains(" passed") && l.contains(" in "))
+}
+
+/// Trích output của lần chạy PASS: mọi dòng tổng kết, rồi phần đuôi trong giới hạn còn lại.
+pub fn pass_excerpt(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for l in s.lines().filter(|l| is_summary_line(l)) {
+        let n = l.chars().count() + 1;
+        if used + n > max {
+            break;
+        }
+        out.push_str(l);
+        out.push('\n');
+        used += n;
+    }
+    let left = max - used;
+    if left > 10 {
+        out.push_str(&tail(s, left));
+    }
+    out.trim_end().to_string()
+}
 
 /// Trích các dòng quanh chỗ lỗi (kèm 1 dòng trước, 3 dòng sau), tối đa `max` ký tự.
 /// Output ngắn thì giữ nguyên; không có dấu hiệu lỗi thì lấy phần đuôi.
@@ -255,6 +305,51 @@ mod tests {
         let f = focus_lines(&out, 400);
         assert!(f.contains("not ok 81") && f.contains("hi-there"));
         assert!(!f.contains("duration_ms 79"));
+    }
+
+    #[test]
+    fn passing_lines_are_not_failures() {
+        assert!(!is_failure_line(
+            "test a::failure_retries_then_escalates ... ok"
+        ));
+        assert!(!is_failure_line("ok 3 - handles error"));
+        assert!(!is_failure_line(
+            "test result: ok. 5 passed; 0 failed; 0 ignored"
+        ));
+        assert!(is_failure_line("test a::b ... FAILED"));
+        assert!(is_failure_line("test result: FAILED. 4 passed; 1 failed"));
+        assert!(is_failure_line("not ok 2 - x"));
+    }
+
+    #[test]
+    fn pass_excerpt_keeps_every_summary_within_limit() {
+        let mut s = String::new();
+        for i in 0..200 {
+            s.push_str(&format!("test mod::failure_case_{i} ... ok\n"));
+        }
+        s.push_str("test result: ok. 200 passed; 0 failed\n");
+        for i in 0..100 {
+            s.push_str(&format!("test other_{i} ... ok\n"));
+        }
+        s.push_str("test result: ok. 100 passed; 0 failed\n");
+        let e = pass_excerpt(&s, 500);
+        assert!(e.contains("200 passed") && e.contains("100 passed"), "{e}");
+        assert!(e.chars().count() <= 510);
+        assert_eq!(pass_excerpt("OK", 500), "OK");
+    }
+
+    #[test]
+    fn capped_reader_keeps_head_and_tail() {
+        let mut data = b"HEAD".to_vec();
+        data.extend(vec![b'x'; MAX_OUTPUT_BYTES * 3]);
+        data.extend_from_slice(b"TAIL");
+        let out = read_capped(std::io::Cursor::new(data)).join().unwrap();
+        assert!(out.starts_with(b"HEAD") && out.ends_with(b"TAIL"));
+        assert!(out.len() <= MAX_OUTPUT_BYTES + 16);
+        let small = read_capped(std::io::Cursor::new(b"abc".to_vec()))
+            .join()
+            .unwrap();
+        assert_eq!(small, b"abc");
     }
 
     #[test]

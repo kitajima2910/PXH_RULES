@@ -138,6 +138,99 @@ fn feature_request(lower: &str) -> Request {
     }
 }
 
+/// Mô tả triệu chứng mà không dùng từ nào trong `INTENTS` ("ném QueryException").
+const SYMPTOMS: &[&str] = &[
+    " ném ",
+    " văng ",
+    " trả về null",
+    " trả về undefined",
+    " trả về none",
+    " trả về rỗng",
+    " trả về nan",
+    " throws ",
+    " raises ",
+    " panics ",
+    " cannot ",
+    " can not ",
+    " can't ",
+    " doesn't ",
+    " does not ",
+    " isn't ",
+    " won't ",
+    " unable to ",
+    " no longer ",
+    " unexpectedly ",
+    " returns null",
+    " returns undefined",
+    " returns none",
+    " returns nan",
+];
+/// Mở đầu của câu muốn biết hoặc muốn xem.
+const READ_OPENINGS: &[&str] = &[
+    "does ",
+    "do ",
+    "did ",
+    "is ",
+    "are ",
+    "can ",
+    "could ",
+    "should ",
+    "will ",
+    "would ",
+    "which ",
+    "who ",
+    "where ",
+    "how ",
+    "what ",
+    "list ",
+    "show ",
+    "find ",
+    "tell ",
+    "describe ",
+    "summarize ",
+    "read ",
+    "liệt kê ",
+    "tìm ",
+    "xem ",
+    "đọc ",
+    "mô tả ",
+    "tóm tắt ",
+    "cho tôi ",
+    "cho mình ",
+    "có phải ",
+    "liệu ",
+    "tôi ",
+    "mình ",
+];
+
+/// Câu kể một triệu chứng, không phải câu hỏi: người dùng đang báo lỗi.
+fn symptom(lower: &str) -> bool {
+    let s = lower.replace('’', "'");
+    let end = s.trim_end_matches(['.', '!', ' ']);
+    let asks = s.contains('?')
+        || [" không", " chưa", " ko", " nào", " gì", " sao"]
+            .iter()
+            .any(|q| end.ends_with(q))
+        || [" nào ", " khi nào", " có phải "]
+            .iter()
+            .any(|q| s.contains(q))
+        || READ_OPENINGS.iter().any(|o| s.starts_with(o));
+    if asks {
+        return false;
+    }
+    let padded = format!(" {end} ");
+    // "không tìm được", "không đọc ra được", "không nhận diện được"
+    let words: Vec<&str> = end.split_whitespace().collect();
+    let cannot = words.iter().enumerate().any(|(i, w)| {
+        *w == "không"
+            && words[i + 1..]
+                .iter()
+                .take(4)
+                .any(|n| matches!(*n, "được" | "thấy" | "nổi"))
+    });
+    cannot || SYMPTOMS.iter().any(|k| padded.contains(k))
+}
+
 /// Câu hỏi/giải thích: thắng khi điểm >= điểm của các intent khác (an toàn: read-only).
 const ASK_PHRASES: &[&str] = &[
     "giải thích",
@@ -434,6 +527,8 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         && (best.1 == 0 || request == Request::Clear && !matches!(best.0, "Debug" | "Build"))
     {
         ("Build", 0.6, true)
+    } else if best.1 == 0 && ask_score == 0 && symptom(&lower) {
+        ("Debug", 0.6, true)
     } else if best.1 == 0 {
         ("Ask", 0.3, false)
     } else {
@@ -645,6 +740,35 @@ mod tests {
             "I want iter_index to take a key function",
         ] {
             check(p, "Build", false);
+        }
+    }
+
+    #[test]
+    fn describing_a_symptom_is_debug() {
+        for p in [
+            "select(0, 'name') ném QueryException",
+            "Row::select() không tìm được cột theo tên nếu tên đứng sau số thứ tự",
+            "parser không nhận ra được dấu phẩy cuối dòng",
+            "parse('') trả về null",
+            "Row::select throws QueryException for a name after an offset",
+            "Row::select() cannot resolve a column name after an offset",
+            "when the list is empty, sum() doesn’t return 0",
+        ] {
+            check(p, "Debug", false);
+        }
+        for p in [
+            "vì sao select() ném QueryException?",
+            "khi nào select() ném QueryException",
+            "hàm nào ném QueryException",
+            "liệt kê các hàm ném QueryException",
+            "does select() throw when a column cannot be found",
+            "which function throws QueryException",
+            "tôi không hiểu được module cache",
+            "select() có ném QueryException không",
+            "show functions that cannot return",
+            "review the code that throws",
+        ] {
+            assert!(classify(p, "tools").read_only, "{p}");
         }
     }
 

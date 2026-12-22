@@ -7,6 +7,7 @@ use crate::engine::exec::strip_ansi;
 use crate::engine::jvm::{is_wrapper, no_background, wrapper_file};
 use crate::engine::repo::Stamps;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
+use crate::engine::verify::safe_join;
 use crate::error::{PxhError, Result};
 use crate::services::npm_scripts::{self, Choice};
 
@@ -39,8 +40,14 @@ pub struct TestRunnerInfo {
 
 impl TestRunnerInfo {
     /// Thông báo khi binary của runner chưa cài.
+    /// Có công cụ nhưng thư viện test của project chưa được cài.
+    pub fn needs_install(&self) -> bool {
+        self.note.as_deref() == Some(PHP_NO_VENDOR)
+    }
+
     pub fn missing_reason(&self) -> String {
         match &self.note {
+            Some(n) if self.needs_install() => format!("không chạy được test: {n}"),
             Some(n) => format!("{} chưa có trên PATH ({n})", self.command),
             None => format!("{} chưa có trên PATH", self.command),
         }
@@ -172,6 +179,13 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
                             ));
                         }
                     }
+                    if let Some(php) = detect_php(project_root) {
+                        let n = format!(
+                            "project còn bộ test PHP không được chạy ở đây; thay đổi PHP cần `pxh engine add-check <task> cmd {}`",
+                            php.command_line()
+                        );
+                        info.note = Some(info.note.map_or(n.clone(), |w| format!("{w}. {n}")));
+                    }
                     return Some(info);
                 }
             }
@@ -193,6 +207,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
     // Project Java/Go thường kèm vài script Python: file build ở gốc mới cho biết test chính.
     detect_jvm(project_root)
         .or_else(|| detect_go(project_root))
+        .or_else(|| detect_php(project_root))
         .or_else(|| detect_python(project_root))
 }
 
@@ -233,6 +248,51 @@ fn detect_jvm(root: &Path) -> Option<TestRunnerInfo> {
     // Project có cả hai: ưu tiên cái kèm wrapper, rồi cái chạy được trên máy này.
     found.sort_by_key(|r| (!is_wrapper(&r.command), !r.available));
     found.into_iter().next()
+}
+
+const PHP_NO_VENDOR: &str =
+    "chưa có PHPUnit/Pest trong thư mục vendor; người dùng cần cài thư viện (`composer install`)";
+
+/// PHPUnit hoặc Pest cài qua Composer. Gọi thẳng file trong `vendor/bin` thay vì script `test` của
+/// `composer.json`, vì script thường kèm cả bước sửa định dạng và phân tích tĩnh.
+fn detect_php(root: &Path) -> Option<TestRunnerInfo> {
+    let raw = fs::read_to_string(root.join("composer.json")).ok()?;
+    let pkg: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let needs = |name: &str| {
+        ["require", "require-dev"]
+            .iter()
+            .any(|k| pkg[*k].get(name).is_some())
+    };
+    let bin = pkg["config"]["bin-dir"]
+        .as_str()
+        .map(|d| d.trim_end_matches('/').to_string())
+        .filter(|d| safe_join(root, d).is_some())
+        .unwrap_or_else(|| "vendor/bin".to_string());
+    let has = |tool: &str| root.join(&bin).join(tool).is_file();
+    let configured = ["phpunit.xml", "phpunit.xml.dist", "phpunit.dist.xml"]
+        .iter()
+        .any(|f| root.join(f).exists());
+    // Pest chạy được cả test kiểu PHPUnit; chiều ngược lại thì không.
+    let tool = if needs("pestphp/pest") {
+        "pest"
+    } else if needs("phpunit/phpunit") || configured {
+        "phpunit"
+    } else {
+        return None;
+    };
+    let php = has_binary("php");
+    Some(TestRunnerInfo {
+        name: if tool == "pest" { "Pest" } else { "PHPUnit" }.to_string(),
+        command: "php".to_string(),
+        args: [&format!("{bin}/{tool}"), "--no-coverage", "--colors=never"]
+            .iter()
+            .map(|a| a.to_string())
+            .collect(),
+        extra_runs: vec![],
+        note: (php && !has(tool)).then(|| PHP_NO_VENDOR.to_string()),
+        available: php && has(tool),
+        ask: None,
+    })
 }
 
 fn detect_go(root: &Path) -> Option<TestRunnerInfo> {
@@ -385,6 +445,16 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
         ));
     };
 
+    if runner.needs_install() {
+        return Ok((
+            format!(
+                "Verification Status: Not Verified
+Reason: {}",
+                runner.missing_reason()
+            ),
+            false,
+        ));
+    }
     if !runner.available {
         return Ok((
             format!(

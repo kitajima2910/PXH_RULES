@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::engine::js_focus::{failing_tests, js_focus};
 use crate::engine::jvm;
+use crate::engine::php_focus::{self, php_focus};
 use crate::engine::testcount::executed;
 use crate::engine::unittest_focus::{is_summary, unittest_focus};
 
@@ -124,6 +125,7 @@ fn is_test_failure(l: &str) -> bool {
         || t.ends_with("<<< FAILURE!")
         || t.ends_with("<<< ERROR!")
         || t.contains("panicked at ")
+        || php_focus::is_numbered_test(t)
 }
 
 /// Máy thiếu JDK/Android SDK phù hợp hoặc không có mạng để tải thư viện.
@@ -155,6 +157,9 @@ pub fn launch_failure(output: &str) -> Option<&str> {
                 && l.ends_with("not found")
             || l.starts_with("npm error Missing script:")
             || l.starts_with("npm ERR! Missing script:")
+            || l.starts_with("Could not open input file: ")
+            || l.contains("Failed opening required") && l.contains("autoload.php")
+            || l.starts_with("Composer detected issues in your platform")
     })
 }
 
@@ -353,6 +358,7 @@ pub fn headline(text: &str) -> String {
         // Thông báo của npm/pnpm về mã thoát và dòng nhắc lại lệnh (`> demo test`) không nói lên lỗi gì.
         if is_separator(l)
             || is_summary(l)
+            || php_focus::is_summary(l)
             || l.contains("ELIFECYCLE")
             || l.starts_with("npm error")
             || l.starts_with("> ")
@@ -393,6 +399,7 @@ fn is_summary_line(l: &str) -> bool {
         || l == "OK"
         || l.starts_with("OK (")
         || (l.starts_with("Ran ") && l.contains(" test"))
+        || php_focus::is_summary(l)
         || l.starts_with("# pass")
         || l.starts_with("# fail")
         || (l.contains(" passed") && l.contains(" in "))
@@ -542,6 +549,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
     if let Some(p) = pytest_focus(s, max)
         .or_else(|| unittest_focus(s, max))
         .or_else(|| tap_focus(s, max))
+        .or_else(|| php_focus(s, max))
         .or_else(|| js_focus(s, max))
         .or_else(|| jvm::jvm_focus(s, max))
     {

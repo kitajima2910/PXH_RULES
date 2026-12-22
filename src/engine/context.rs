@@ -58,6 +58,9 @@ const STOPWORDS: &[&str] = &[
 
 /// File lớn hơn mức này (hoặc không vừa ngân sách còn lại) chỉ được trích đoạn quanh chỗ khớp.
 const MAX_FULL_FILE_TOKENS: usize = 1200;
+/// File xếp đầu là nơi nhiều khả năng phải sửa nhất: đoạn trích có thể bỏ đúng dòng có lỗi nên đưa cả
+/// file khi còn vừa phải.
+const MAX_TOP_FULL_TOKENS: usize = 2000;
 const MAX_EXCERPT_TOKENS: usize = 1000;
 const MAX_TOP_EXCERPT_TOKENS: usize = 3000;
 const EXCERPT_BEFORE: usize = 3;
@@ -517,6 +520,8 @@ pub(crate) fn is_test_path(lc_rel: &str) -> bool {
         )
     }) || stem.starts_with("test_")
         || stem.ends_with("_test")
+        // PHPUnit, Pest: `CartTest.php`.
+        || base.ends_with("test.php") && !base.ends_with("latest.php")
         || base.contains(".test.")
         || base.contains(".spec.")
 }
@@ -836,7 +841,12 @@ pub fn compile(
         }
         let full_t = est_tokens(c.bytes);
         let remaining = budget_tokens.saturating_sub(used);
-        if full_t <= MAX_FULL_FILE_TOKENS && full_t <= remaining {
+        let whole = if picked == 0 {
+            MAX_TOP_FULL_TOKENS
+        } else {
+            MAX_FULL_FILE_TOKENS
+        };
+        if full_t <= whole && full_t <= remaining {
             used += full_t;
             picked += 1;
             items.push(ContextItem {
@@ -1346,6 +1356,29 @@ mod tests {
         );
         assert!(names("Sửa parseWeek trong es/parse.js").contains(&"es/parse.js".into()));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn moderate_top_file_is_given_whole() {
+        let root = std::env::temp_dir().join(format!("pxh-top-whole-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        let body = "        $row = $arrValues; // ghi de ban ghi\n".repeat(140);
+        fs::write(
+            root.join("src/Row.php"),
+            format!("<?php\nclass Row {{\n    public function select() {{}}\n    private function entry() {{\n{body}    }}\n}}\n"),
+        )
+        .unwrap();
+        let ctx = compile_for(&root, "Sửa lỗi Row::select()");
+        let item = ctx.items.iter().find(|i| i.name == "src/Row.php").unwrap();
+        assert!(item.est_tokens > MAX_FULL_FILE_TOKENS && item.ranges.is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn phpunit_files_are_tests() {
+        assert!(is_test_path("src/query/rowtest.php"));
+        assert!(!is_test_path("src/query/row.php") && !is_test_path("src/latest.php"));
     }
 
     #[test]

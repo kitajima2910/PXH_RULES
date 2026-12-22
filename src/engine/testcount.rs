@@ -2,6 +2,7 @@
 //! chạy test nào (bộ lọc gõ sai tên, mọi test bị skip, project chưa có test): đó không phải là pass.
 
 use crate::engine::jvm;
+use crate::engine::php_focus;
 
 pub const NO_TESTS_HINT: &str = "không có test nào được chạy. Kiểm tra lại tên/bộ lọc test và các test bị skip; nếu project chưa có test thì viết test cho thay đổi này";
 
@@ -29,6 +30,9 @@ pub fn ran_no_tests(output: &str, args: &[String]) -> bool {
 pub fn executed(line: &str) -> Option<i64> {
     let l = line.trim();
     if let Some(n) = jvm::executed(l) {
+        return Some(n);
+    }
+    if let Some(n) = php_focus::executed(l) {
         return Some(n);
     }
     // cargo

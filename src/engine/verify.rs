@@ -28,7 +28,7 @@ pub const NEEDS_CONSENT: &str = "chưa chạy lệnh test vì cần người dù
 /// cũng không biến thành đường thực thi tùy ý.
 const PROGRAM_ALLOWLIST: &[&str] = &[
     "cargo", "npm", "pytest", "node", "python", "python3", "go", "git", "mvn", "mvnw", "gradle",
-    "gradlew",
+    "gradlew", "php",
 ];
 const JVM_PROGRAMS: &[&str] = &["mvn", "mvnw", "gradle", "gradlew"];
 const GIT_READONLY: &[&str] = &["status", "diff", "log", "show", "rev-parse"];
@@ -44,6 +44,16 @@ pub enum Check {
 }
 
 impl Check {
+    /// Kết quả của check nói lên điều gì đó về việc code chạy được, thay vì chỉ về tài liệu, về việc
+    /// file có mặt hay lịch sử Git.
+    pub fn runs_code(&self) -> bool {
+        match self {
+            Check::TestRunner => true,
+            Check::Command { program, .. } => program != "git",
+            Check::DocSync | Check::FileExists { .. } | Check::FileContains { .. } => false,
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Check::TestRunner => "test_runner".into(),
@@ -146,6 +156,19 @@ pub fn runs_no_test(check: &Check) -> Option<&str> {
         "pytest" | "python" | "python3" => has(&["--collect-only", "--collectonly", "--co"]),
         "go" if args.first().is_some_and(|a| a == "test") => has(&["-list", "--list", "-c"]),
         p if JVM_PROGRAMS.contains(&p) => jvm::compiles_only(args),
+        "php"
+            if args
+                .iter()
+                .any(|a| a.contains("phpunit") || a.contains("pest")) =>
+        {
+            has(&[
+                "--list-tests",
+                "--list-tests-xml",
+                "--list-suites",
+                "--list-groups",
+                "--list-test-files",
+            ])
+        }
         "npm" | "node" => has(&["--listTests", "--dry-run"]),
         _ => None,
     }
@@ -320,7 +343,7 @@ fn exec_evidence(
     let since = SystemTime::now();
     let stamps = (program != "git").then(|| Stamps::take(root));
     let mut r = run_with_timeout(program, args, root, timeout);
-    if JVM_PROGRAMS.contains(&program) {
+    if JVM_PROGRAMS.contains(&program) || program == "php" {
         r.output = jvm::relative_paths(root, &r.output);
     }
     if !r.success && program.starts_with("gradle") {
@@ -414,6 +437,7 @@ mod tests {
         };
         for (p, a) in [
             ("cargo", "test --no-run"),
+            ("php", "vendor/bin/phpunit --list-tests"),
             ("cargo", "test -- --list"),
             ("pytest", "--collect-only -q"),
             ("python", "-m pytest --co"),

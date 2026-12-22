@@ -4,6 +4,7 @@
 
 use crate::engine::exec::strip_ansi;
 use crate::engine::jvm;
+use crate::engine::php_focus;
 use crate::engine::testcount::failed;
 
 pub(crate) const MAX_BLOCK_LINES: usize = 14;
@@ -66,7 +67,12 @@ pub fn failing_tests(s: &str) -> Vec<String> {
         .map(|b| b.head.trim().to_string())
         .collect();
     if names.is_empty() {
-        return jvm::failing(&clean);
+        let php = php_focus::failing(&clean);
+        return if php.is_empty() {
+            jvm::failing(&clean)
+        } else {
+            php
+        };
     }
     names
 }

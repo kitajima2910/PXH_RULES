@@ -139,11 +139,11 @@ impl Run {
         let with_checks = self.tasks.iter().filter(|t| !t.checks.is_empty()).count();
         let retries = self.tasks.iter().map(|t| t.retries).sum();
         let all_done = done == total && total > 0;
-        // Doc Sync chỉ chứng minh tài liệu khớp, không nói gì về code.
+        // Tài liệu khớp hoặc file có mặt không chứng minh code chạy được.
         let code_verified = self
             .tasks
             .iter()
-            .any(|t| t.is_fresh_verified() && t.checks.iter().any(|c| *c != Check::DocSync));
+            .any(|t| t.is_fresh_verified() && t.checks.iter().any(Check::runs_code));
         let verdict = if !code_verified {
             "Not Verified"
         } else if all_done && attested == 0 && stale == 0 {
@@ -689,7 +689,7 @@ pub fn render_status(run: &Run) -> String {
         l.push(NO_RUNNER.into());
     }
     if m.verdict == "Not Verified" && m.tasks_verified > 0 {
-        l.push("Lý do Not Verified: mới chỉ có tài liệu được kiểm chứng, chưa có bằng chứng thực thi nào về code.".into());
+        l.push("Lý do Not Verified: mới chỉ kiểm tra tài liệu, sự có mặt/nội dung của file hoặc lịch sử Git; chưa có lệnh test nào chạy trên code.".into());
     }
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));
@@ -961,8 +961,20 @@ mod tests {
         run.verify_task(&root, &id0).unwrap();
         assert_eq!(run.metrics().tasks_verified, 1);
         assert_eq!(run.metrics().verdict, "Not Verified");
-        assert!(render_status(&run).contains("mới chỉ có tài liệu"));
+        assert!(render_status(&run).contains("mới chỉ kiểm tra tài liệu"));
         run.add_check(&id0, exists("README.md")).unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        assert_eq!(run.metrics().verdict, "Not Verified");
+        assert!(!Check::Command {
+            program: "git".into(),
+            args: vec!["status".into()]
+        }
+        .runs_code());
+        // Có lệnh chạy thật thì mới tính.
+        run.tasks[0].checks.push(Check::Command {
+            program: "cargo".into(),
+            args: vec!["--version".into()],
+        });
         run.verify_task(&root, &id0).unwrap();
         assert_eq!(run.metrics().verdict, "Partially Verified");
     }

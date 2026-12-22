@@ -145,6 +145,22 @@ pub fn detect_project_context(project_root: &Path) -> ProjectContext {
         }
     }
 
+    if let Ok(raw) = fs::read_to_string(project_root.join("composer.json")) {
+        tech_stack.push("PHP".to_string());
+        let pkg: Value = serde_json::from_str(&raw).unwrap_or_default();
+        for (dep, name) in [
+            ("laravel/framework", "Laravel"),
+            ("symfony/framework-bundle", "Symfony"),
+        ] {
+            if pkg["require"].get(dep).is_some() {
+                tech_stack.push(name.to_string());
+                if project_type == "app" {
+                    project_type = "website".to_string();
+                }
+            }
+        }
+    }
+
     if project_root.join("go.mod").exists() {
         tech_stack.push("Go".to_string());
     }
@@ -215,6 +231,8 @@ pub fn render_dashboard(
                     "ghi file khi chạy, cần người dùng cho phép"
                 } else if r.available {
                     "ready"
+                } else if r.needs_install() {
+                    "chưa cài thư viện, cần `composer install`"
                 } else {
                     "missing binary"
                 }

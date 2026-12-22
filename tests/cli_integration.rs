@@ -1159,6 +1159,49 @@ fn test_failure_that_predates_the_change_is_not_blamed_on_it() {
 }
 
 #[test]
+fn test_php_project_is_detected() {
+    use pxh::services::engineering::detect_test_runner;
+    use pxh::services::project::detect_project_context;
+
+    let proj = TempDir::new("pxh-php");
+    let root = &proj.0;
+    let compose = |json: &str| fs::write(root.join("composer.json"), json).unwrap();
+    compose("{}");
+    assert!(detect_test_runner(root).is_none());
+    assert_eq!(detect_project_context(root).tech_stack, ["PHP"]);
+
+    compose(r#"{"require-dev":{"phpunit/phpunit":"^12"}}"#);
+    let r = detect_test_runner(root).unwrap();
+    assert_eq!((r.name.as_str(), r.available), ("PHPUnit", false));
+    assert_eq!(
+        r.command_line(),
+        "php vendor/bin/phpunit --no-coverage --colors=never"
+    );
+
+    // Script `npm test` không phủ code PHP: phải nói rõ.
+    let pkg = root.join("package.json");
+    fs::write(&pkg, r#"{"scripts":{"test":"node --test"}}"#).unwrap();
+    let r = detect_test_runner(root).unwrap();
+    assert_eq!(r.command, "npm");
+    assert!(r.note.unwrap().contains("cmd php vendor/bin/phpunit"));
+    fs::remove_file(pkg).unwrap();
+
+    compose(
+        r#"{"require":{"laravel/framework":"^12"},"require-dev":{"pestphp/pest":"*"},"config":{"bin-dir":"bin/"}}"#,
+    );
+    let r = detect_test_runner(root).unwrap();
+    assert_eq!(r.args[0], "bin/pest");
+    let c = detect_project_context(root);
+    assert_eq!(c.project_type, "website");
+    assert_eq!(c.tech_stack, ["PHP", "Laravel"]);
+    compose(r#"{"require-dev":{"phpunit/phpunit":"*"},"config":{"bin-dir":"../x"}}"#);
+    assert_eq!(
+        detect_test_runner(root).unwrap().args[0],
+        "vendor/bin/phpunit"
+    );
+}
+
+#[test]
 fn test_gradle_is_android_only_with_android_evidence() {
     use pxh::engine::intent::classify;
     use pxh::services::project::detect_project_context;

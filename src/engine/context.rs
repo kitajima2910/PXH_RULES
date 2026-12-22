@@ -221,6 +221,23 @@ fn mentions_file(prompt_lc: &str, name: &str) -> bool {
     })
 }
 
+fn squash(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Nội dung file là bản sao của prompt (bằng nhau, hoặc chứa nguyên prompt và không dài hơn nhiều).
+fn is_prompt_copy(content: &str, prompt: &str) -> bool {
+    let p = squash(prompt);
+    if p.chars().count() < 20 {
+        return false;
+    }
+    let c = squash(content);
+    c == p || (c.contains(&p) && c.len() <= p.len() * 2)
+}
+
 fn is_doc(lc_rel: &str) -> bool {
     lc_rel.ends_with(".md") || lc_rel.ends_with(".txt")
 }
@@ -339,6 +356,10 @@ fn score_sources(
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
+        // File chỉ chứa chính prompt (vd. PROMPT.txt) khớp mọi từ nhưng không có thông tin mới.
+        if is_prompt_copy(&content, prompt) {
+            continue;
+        }
         let lc_content = content.to_lowercase();
         let lc_rel = rel.to_lowercase();
         let mut score = 0usize;
@@ -816,6 +837,38 @@ mod tests {
         let (c, _) = score_sources(&root, &terms, &[], p);
         assert!(c.iter().any(|x| x.rel == "rangeutil.py"));
         assert!(!c.iter().any(|x| x.rel == "noise.py"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prompt_copy_files_are_not_context() {
+        let p = "sửa lỗi: giỏ hàng áp mã giảm giá xong tổng tiền bị sai";
+        assert!(is_prompt_copy(p, p));
+        assert!(is_prompt_copy(&format!("  {p}\n"), p));
+        assert!(is_prompt_copy(&format!("Task: {p}"), p));
+        // File dài hơn nhiều chứa câu đó (vd. tài liệu) vẫn là ngữ cảnh hợp lệ.
+        assert!(!is_prompt_copy(
+            &format!("{p} {}", "nội dung khác ".repeat(20)),
+            p
+        ));
+        // Prompt quá ngắn thì không kết luận.
+        assert!(!is_prompt_copy("fix", "fix"));
+        let root = std::env::temp_dir().join(format!("pxh-pc-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("PROMPT.txt"), p).unwrap();
+        fs::write(
+            root.join("coupons.py"),
+            "def giam_gia(tien):\n    return tien\n",
+        )
+        .unwrap();
+        let terms = extract_terms(p);
+        let (c, _) = score_sources(&root, &terms, &[], p);
+        assert!(
+            !c.iter().any(|x| x.rel == "PROMPT.txt"),
+            "{:?}",
+            c.iter().map(|x| &x.rel).collect::<Vec<_>>()
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

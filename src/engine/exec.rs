@@ -142,8 +142,41 @@ pub fn tail(s: &str, max: usize) -> String {
     format!("...{t}")
 }
 
+/// Dòng chỉ gồm ký tự ngăn cách (`-----`, `=====`, ...) hoặc rỗng.
+pub fn is_separator(l: &str) -> bool {
+    let t = l.trim();
+    t.is_empty()
+        || t.chars()
+            .all(|c| matches!(c, '-' | '=' | '_' | '*' | '#' | '~'))
+}
+
+/// Dòng có dấu hiệu lỗi (test fail, panic, assert, traceback...).
+pub fn is_failure_line(l: &str) -> bool {
+    let l = l.to_lowercase();
+    FAILURE_MARKERS.iter().any(|m| l.contains(m))
+}
+
+/// Dòng đáng đọc nhất để làm tiêu đề cho một đoạn lỗi: dòng lỗi đầu tiên không phải dòng ngăn cách;
+/// không có thì dòng đầu tiên không phải dòng ngăn cách.
+pub fn headline(text: &str) -> String {
+    let mut first_plain = None;
+    for l in text.lines() {
+        if is_separator(l) {
+            continue;
+        }
+        if is_failure_line(l) {
+            return l.trim().to_string();
+        }
+        first_plain.get_or_insert(l);
+    }
+    first_plain
+        .map(|l| l.trim().to_string())
+        .unwrap_or_default()
+}
+
 const FAILURE_MARKERS: &[&str] = &[
     "not ok",
+    "fail:",
     "error",
     "failed",
     "failure",
@@ -165,10 +198,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
         return s.to_string();
     }
     let lines: Vec<&str> = s.lines().collect();
-    let hit = |l: &str| {
-        let l = l.to_lowercase();
-        FAILURE_MARKERS.iter().any(|m| l.contains(m))
-    };
+    let hit = is_failure_line;
     let mut keep = vec![false; lines.len()];
     let mut any = false;
     for (i, l) in lines.iter().enumerate() {
@@ -225,6 +255,15 @@ mod tests {
         let f = focus_lines(&out, 400);
         assert!(f.contains("not ok 81") && f.contains("hi-there"));
         assert!(!f.contains("duration_ms 79"));
+    }
+
+    #[test]
+    fn headline_skips_separators_and_prefers_failure_line() {
+        let t = "----------------------------------------------------------------------\nRan 3 tests in 0.001s\nFAIL: test_cut (test_textutil.T.test_cut)\nAssertionError: 'a' != 'b'";
+        assert_eq!(headline(t), "FAIL: test_cut (test_textutil.T.test_cut)");
+        assert_eq!(headline("=====\n  plain line\nother"), "plain line");
+        assert_eq!(headline("-----\n"), "");
+        assert!(is_separator("=======") && !is_separator("== x =="));
     }
 
     #[test]

@@ -357,7 +357,7 @@ fn describe(a: &Action) -> String {
     match a {
         Action::Retry { focus } => format!(
             "RETRY cùng tier, context thu hẹp vào lỗi: {}",
-            focus.lines().last().unwrap_or("")
+            crate::engine::exec::headline(focus)
         ),
         Action::Escalate { to, reason } => format!("ESCALATE -> {to} ({reason})"),
         Action::AskHuman { reason } => format!("ASK HUMAN ({reason})"),

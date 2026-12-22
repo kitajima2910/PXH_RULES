@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 /// Đường dẫn (phân cách bằng `/`, tính từ `root`) mà lệnh git in ra. None khi không phải git repo.
 fn git_paths(root: &Path, args: &[&str]) -> Option<Vec<String>> {
@@ -22,6 +23,52 @@ fn git_paths(root: &Path, args: &[&str]) -> Option<Vec<String>> {
             .map(|s| String::from_utf8_lossy(s).to_string())
             .collect(),
     )
+}
+
+/// Mọi file được Git theo dõi. None khi không phải git repo.
+pub fn tracked_files(root: &Path) -> Option<Vec<String>> {
+    git_paths(root, &["ls-files", "-z"])
+}
+
+/// Kích thước và giờ sửa của các file được Git theo dõi, để biết một lệnh có ghi vào chúng không.
+pub struct Stamps(Vec<(String, Option<(u64, SystemTime)>)>);
+
+impl Stamps {
+    pub fn take(root: &Path) -> Self {
+        let files = tracked_files(root).unwrap_or_default();
+        Self(
+            files
+                .into_iter()
+                .map(|f| {
+                    let s = stamp(root, &f);
+                    (f, s)
+                })
+                .collect(),
+        )
+    }
+
+    /// Cảnh báo nếu có file bị ghi lại hoặc xóa từ lúc `take`.
+    pub fn warning(&self, root: &Path) -> Option<String> {
+        let changed: Vec<&str> = self
+            .0
+            .iter()
+            .filter(|(f, s)| stamp(root, f) != *s)
+            .map(|(f, _)| f.as_str())
+            .collect();
+        let shown = changed.get(..changed.len().min(3))?.join("`, `");
+        (!changed.is_empty()).then(|| {
+            format!(
+                "CẢNH BÁO: trong lúc chạy lệnh này, {} file được Git theo dõi đã bị ghi lại hoặc xóa (`{shown}`{}). Xem `git status` và `git diff`; báo người dùng nếu đó không phải thay đổi của task",
+                changed.len(),
+                if changed.len() > 3 { ", ..." } else { "" }
+            )
+        })
+    }
+}
+
+fn stamp(root: &Path, file: &str) -> Option<(u64, SystemTime)> {
+    let m = fs::metadata(root.join(file)).ok()?;
+    Some((m.len(), m.modified().ok()?))
 }
 
 /// File dữ liệu test được Git lưu bằng LF nhưng đang là CRLF trên đĩa (`core.autocrlf` trên Windows):

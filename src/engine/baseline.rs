@@ -159,7 +159,7 @@ pub fn adjust(action: Action, now: &Evidence, before: Option<&Evidence>, debug: 
         let shown: Vec<&str> = new.iter().take(5).copied().collect();
         return Action::Retry {
             focus: format!(
-                "{focus}\nMới hỏng sau khi sửa ({}): {}{}. {old} test khác đã hỏng từ trước.",
+                "Mới hỏng sau khi sửa ({}): {}{}. {old} test khác đã hỏng từ trước, không phải do thay đổi này.\n{focus}",
                 new.len(),
                 shown.join("; "),
                 if new.len() > 5 { "; ..." } else { "" }
@@ -171,6 +171,14 @@ pub fn adjust(action: Action, now: &Evidence, before: Option<&Evidence>, debug: 
 
 /// Một dòng cho `plan`/`status`. `passing`: bộ test hiện đã pass, nên lỗi cũ không còn là cảnh báo.
 pub fn describe(e: &Evidence, passing: bool) -> String {
+    let mut s = outcome(e, passing);
+    if let Some(n) = &e.note {
+        s.push_str(&format!("\nLưu ý về lần chạy đó: {n}."));
+    }
+    s
+}
+
+fn outcome(e: &Evidence, passing: bool) -> String {
     let secs = e.duration_ms as f32 / 1000.0;
     if passing && is_real_failure(e) {
         return "Test trước khi sửa: có lỗi; hiện bộ test đã PASS".into();
@@ -225,6 +233,7 @@ mod tests {
             at: 0,
             failures: failing_names(output),
             lines: line_hashes(output),
+            note: None,
         }
     }
 
@@ -289,7 +298,11 @@ mod tests {
         let Action::Retry { focus } = adjust(retry(), &now, Some(&before), false) else {
             panic!("lỗi mới phải được sửa");
         };
-        assert!(focus.contains("(1): a. 1 test khác"), "{focus}");
+        assert!(
+            focus.starts_with("Mới hỏng sau khi sửa (1): a. 1 test khác"),
+            "{focus}"
+        );
+        assert!(headline(&focus).starts_with("Mới hỏng sau khi sửa (1): a"));
     }
 
     #[test]

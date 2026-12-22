@@ -1291,6 +1291,100 @@ fn test_old_failures_stop_for_the_user_once_the_fix_is_proven() {
 }
 
 #[test]
+fn test_npm_steps_that_write_files_never_run_unasked() {
+    use pxh::engine::cli::{handle_engine, verify_command, EngineAction};
+
+    let global_tmp = TempDir::new("pxh-npm-global");
+    let proj = TempDir::new("pxh-npm-proj");
+    handle_install(&global_tmp.0).expect("install");
+    let root = &proj.0;
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let package = |unit: &str| {
+        let text = format!(
+            r#"{{"name":"demo","scripts":{{"test":"npm run format && {unit}","format":"node fmt.js --write","test:unit":"node --test"}}}}"#
+        );
+        fs::write(root.join("package.json"), text).unwrap();
+    };
+    package("npm run test:unit");
+    let source = "module.exports = () => 1;\n";
+    fs::write(root.join("a.js"), source).unwrap();
+    fs::write(
+        root.join("fmt.js"),
+        "require('fs').writeFileSync('a.js', 'module.exports = () => 1; // da format\\n');\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("a.test.js"),
+        "require('node:test')('one', () => { if (require('./a.js')() !== 1) throw new Error('x'); });\n",
+    )
+    .unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "a"]);
+
+    let engine = |a: EngineAction| handle_engine(root, &global_tmp.0, a).unwrap();
+    let plan = |engine: &dyn Fn(EngineAction) -> String| {
+        engine(EngineAction::Plan {
+            prompt: vec!["thêm hàm two".into()],
+            budget: 6000,
+            no_baseline: false,
+        })
+    };
+    let out = plan(&engine);
+    assert!(out.contains("Test trước khi sửa: PASS"), "{out}");
+    assert!(
+        out.contains("npm run test:unit") && out.contains("`format`"),
+        "{out}"
+    );
+    assert_eq!(fs::read_to_string(root.join("a.js")).unwrap(), source);
+
+    // Không tách được phần test: dừng và hỏi, không chạy gì.
+    fs::remove_file(root.join("package.json")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"node fmt.js --write && node --test"}}"#,
+    )
+    .unwrap();
+    let out = plan(&engine);
+    assert!(out.contains("cần người dùng cho phép"), "{out}");
+    let add = |spec: &[&str]| {
+        engine(EngineAction::AddCheck {
+            task: "t1-understand".into(),
+            spec: spec.iter().map(|s| s.to_string()).collect(),
+            run: None,
+        })
+    };
+    add(&["tests"]);
+    let (out, ok) = verify_command(root, "t1-understand", None).unwrap();
+    assert!(
+        !ok && out.contains("ASK HUMAN") && out.contains("cmd npm test"),
+        "{out}"
+    );
+    assert_eq!(fs::read_to_string(root.join("a.js")).unwrap(), source);
+
+    // Người dùng cho phép: lệnh chạy, và file nguồn bị ghi lại được báo rõ.
+    engine(EngineAction::RmCheck {
+        task: "t1-understand".into(),
+        index: 1,
+        run: None,
+    });
+    add(&["cmd", "npm", "test"]);
+    let (out, ok) = verify_command(root, "t1-understand", None).unwrap();
+    assert!(
+        ok && out.contains("1 file được Git theo dõi") && out.contains("`a.js`"),
+        "{out}"
+    );
+}
+
+#[test]
 fn test_cargo_baseline_sees_failures_in_every_test_file() {
     use pxh::engine::cli::{handle_engine, verify_command, EngineAction};
 

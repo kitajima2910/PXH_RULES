@@ -56,6 +56,21 @@ const INTENTS: &[(&str, &[&str])] = &[
             "sai",
             "không chạy",
             "không hoạt động",
+            "làm mất",
+            "biến mất",
+            "bị mất",
+            "bị thiếu",
+            "bị trùng",
+            "bị lặp",
+            "bị treo",
+            "bị nhầm",
+            "bị lệch",
+            "không hiển thị",
+            "không được đọc",
+            "incorrect",
+            "disappear",
+            "loses",
+            "hangs",
             "broken",
             "wrong",
             "fails",
@@ -462,6 +477,18 @@ mod tests {
         check("hàm add trả sai kết quả", "Debug", false);
         check("trang đăng nhập bị hỏng", "Debug", false);
         check("app không chạy trên Android", "Debug", false);
+        check(
+            "List làm mất giá trị undefined: phần tử đã thêm trước đó biến mất",
+            "Debug",
+            false,
+        );
+        check("menu bị lặp hai lần", "Debug", false);
+        check("the cart loses items after refresh", "Debug", false);
+        check(
+            "thêm xác nhận trước khi xóa để tránh mất dữ liệu",
+            "Build",
+            false,
+        );
         check("xem lại đoạn code này", "Review", true);
         check("rà soát bảo mật module auth", "Review", true);
         check("tìm hiểu cách module cache hoạt động", "Analyze", true);

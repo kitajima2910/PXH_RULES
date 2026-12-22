@@ -336,6 +336,10 @@ pub fn is_failure_line(l: &str) -> bool {
 /// Dòng đáng đọc nhất để làm tiêu đề cho một đoạn lỗi: dòng lỗi đầu tiên không phải dòng ngăn cách;
 /// không có thì dòng đầu tiên không phải dòng ngăn cách.
 pub fn headline(text: &str) -> String {
+    // Lỗi mới do thay đổi gây ra quan trọng hơn các lỗi có sẵn liệt kê bên dưới.
+    if let Some(l) = text.lines().next().filter(|l| l.starts_with("Mới hỏng")) {
+        return l.to_string();
+    }
     // pytest: dòng `E   ...` đầu tiên chính là thông báo lỗi.
     if let Some(l) = text.lines().find(|l| is_pytest_error(l)) {
         return l[1..].trim().to_string();

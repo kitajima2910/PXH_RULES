@@ -11,13 +11,16 @@ use serde::{Deserialize, Serialize};
 use crate::engine::baseline::{failing_names, line_hashes};
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
 use crate::engine::jvm;
+use crate::engine::repo::Stamps;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
-use crate::services::engineering::{audit_project_docs, detect_test_runner};
+use crate::services::engineering::{audit_project_docs, detect_test_runner, TestRunnerInfo};
+use crate::services::npm_scripts;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 const EXCERPT_CHARS: usize = 1500;
 /// Mở đầu evidence khi lệnh chạy nhưng công cụ bên trong không khởi chạy được.
 pub const LAUNCH_FAILED: &str = "lệnh test không khởi chạy được";
+pub const NEEDS_CONSENT: &str = "chưa chạy lệnh test vì cần người dùng cho phép";
 
 /// Chỉ cho phép các chương trình này (không qua shell) để state file bị sửa tay
 /// cũng không biến thành đường thực thi tùy ý.
@@ -64,6 +67,9 @@ pub struct Evidence {
     /// Dấu vân tay từng dòng output của `test_runner` khi fail mà không nêu tên test.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<u64>,
+    /// Điều cần cho người dùng biết dù pass hay fail: bước bị bỏ qua, file nguồn bị lệnh ghi lại.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 pub fn now_secs() -> u64 {
@@ -153,6 +159,7 @@ fn fail(check: &Check, msg: String) -> Evidence {
         at: now_secs(),
         failures: vec![],
         lines: vec![],
+        note: None,
     }
 }
 
@@ -195,6 +202,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 at: now_secs(),
                 failures: vec![],
                 lines: vec![],
+                note: None,
             }
         }
         Check::FileExists { path } => {
@@ -212,6 +220,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 at: now_secs(),
                 failures: vec![],
                 lines: vec![],
+                note: None,
             }
         }
         Check::FileContains { path, needle } => {
@@ -232,6 +241,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 at: now_secs(),
                 failures: vec![],
                 lines: vec![],
+                note: None,
             }
         }
         Check::Command { program, args } => {
@@ -246,11 +256,29 @@ pub fn run_tests(project_root: &Path, timeout: Duration) -> Evidence {
     match detect_test_runner(project_root) {
         None => fail(check, "không phát hiện test runner".into()),
         Some(r) if !r.available => fail(check, r.missing_reason()),
-        Some(r) => merge_runs(
-            r.runs()
-                .map(|args| exec_evidence(check, project_root, &r.command, args, timeout))
-                .collect(),
-        ),
+        Some(TestRunnerInfo { ask: Some(why), .. }) => {
+            fail(check, format!("{NEEDS_CONSENT}: {why}"))
+        }
+        Some(r) => {
+            let mut e = merge_runs(
+                r.runs()
+                    .map(|args| exec_evidence(check, project_root, &r.command, args, timeout))
+                    .collect(),
+            );
+            if let Some(n) = r.note {
+                e.note = Some(e.note.map_or(n.clone(), |w| format!("{n}. {w}")));
+            }
+            let other = npm_scripts::alternatives(project_root);
+            if r.command == "npm" && e.excerpt.starts_with(LAUNCH_FAILED) && !other.is_empty() {
+                let (first, rest) = e.excerpt.split_once('\n').unwrap_or((&e.excerpt, ""));
+                e.excerpt = format!(
+                    "{} (package.json còn script test khác: `npm run {}`)\n{rest}",
+                    first.trim_end_matches([',', '.']),
+                    other.join("`, `npm run ")
+                );
+            }
+            e
+        }
     }
 }
 
@@ -271,6 +299,7 @@ fn merge_runs(runs: Vec<Evidence>) -> Evidence {
         }
     };
     e.duration_ms = duration_ms;
+    e.note = runs.iter().find_map(|r| r.note.clone());
     let names: BTreeSet<String> = runs.iter().flat_map(|r| r.failures.clone()).collect();
     e.failures = names.into_iter().collect();
     let lines: BTreeSet<u64> = runs.iter().flat_map(|r| r.lines.clone()).collect();
@@ -286,6 +315,7 @@ fn exec_evidence(
     timeout: Duration,
 ) -> Evidence {
     let since = SystemTime::now();
+    let stamps = (program != "git").then(|| Stamps::take(root));
     let mut r = run_with_timeout(program, args, root, timeout);
     if JVM_PROGRAMS.contains(&program) {
         r.output = jvm::relative_paths(root, &r.output);
@@ -341,6 +371,7 @@ fn exec_evidence(
         at: now_secs(),
         failures,
         lines,
+        note: stamps.and_then(|s| s.warning(root)),
     }
 }
 

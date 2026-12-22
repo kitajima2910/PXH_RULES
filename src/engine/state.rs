@@ -340,7 +340,7 @@ impl Run {
         let debug = self.intent == "Debug" && !fixed;
         let crlf_hint = self.crlf_hint.clone();
         let mut escalated = false;
-        let msg;
+        let mut msg;
         {
             let t = self.task_mut(task_id)?;
             if t.status == Status::Failed && !std::mem::take(&mut t.test_first) {
@@ -399,8 +399,12 @@ impl Run {
                         focus.push_str("\nLưu ý: mới chỉ có file test thay đổi nên lần FAIL này không tính là một lần sửa hỏng. Nếu test fail đúng lý do mong đợi thì giờ sửa code.");
                     }
                 }
-                let environment =
-                    matches!(kind, FailureKind::ToolMissing | FailureKind::LaunchFailed);
+                let environment = matches!(
+                    kind,
+                    FailureKind::ToolMissing
+                        | FailureKind::LaunchFailed
+                        | FailureKind::NeedsConsent
+                );
                 let preexisting = known
                     && matches!(action, Action::AskHuman { .. })
                     && before.is_some_and(|b| baseline::is_preexisting(&f, &b));
@@ -422,6 +426,9 @@ impl Run {
                 msg = format!("{task_id}: FAIL [{}] -> {}", f.check, describe(&action));
                 t.next_action = Some(action);
             }
+        }
+        for n in results.iter().filter_map(|e| e.note.as_ref()) {
+            msg.push_str(&format!("\nLưu ý: {n}."));
         }
         if escalated {
             self.escalations += 1;

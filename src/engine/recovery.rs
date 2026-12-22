@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::engine::exec::focus_lines;
-use crate::engine::verify::{Evidence, LAUNCH_FAILED};
+use crate::engine::verify::{Evidence, LAUNCH_FAILED, NEEDS_CONSENT};
 
 pub const TIERS: [&str; 3] = ["economy", "standard", "premium"];
 /// Số lần được thử lại sau lần fail đầu tiên ở mỗi tier.
@@ -16,6 +16,8 @@ pub enum FailureKind {
     ToolMissing,
     /// Lệnh chạy nhưng công cụ bên trong không khởi chạy được.
     LaunchFailed,
+    /// Lệnh test sẽ ghi vào file của project: chưa chạy, chờ người dùng cho phép.
+    NeedsConsent,
     Rejected,
     Timeout,
     Failed,
@@ -51,6 +53,9 @@ pub fn tier_for_complexity(c: u8) -> &'static str {
 pub fn classify_failure(e: &Evidence) -> FailureKind {
     if e.excerpt.starts_with(LAUNCH_FAILED) {
         return FailureKind::LaunchFailed;
+    }
+    if e.excerpt.starts_with(NEEDS_CONSENT) {
+        return FailureKind::NeedsConsent;
     }
     // Đã có mã thoát: phần trích là output của test, có thể tình cờ chứa các cụm từ dưới đây.
     if e.exit_code.is_some() && !e.excerpt.starts_with("timeout sau") {
@@ -107,6 +112,11 @@ pub fn decide(
             let cause = cause.trim_end_matches([',', '.']);
             return Action::AskHuman { reason: format!("{cause}. Đây là lỗi môi trường, không phải lỗi code: đừng sửa code hay đổi model. Người dùng chọn: cài phần còn thiếu (vd. `npm install`), hoặc cho phép thay check bằng lệnh chạy được trên máy này (`pxh engine rm-check <task> <số>`, `pxh engine add-check <task> cmd ...`)") }
         }
+        FailureKind::NeedsConsent => {
+            return Action::AskHuman {
+                reason: excerpt.lines().next().unwrap_or(NEEDS_CONSENT).into(),
+            }
+        }
         FailureKind::Rejected => {
             return Action::AskHuman { reason: "check bị chính sách bảo mật từ chối; cần người duyệt lại check".into() }
         }
@@ -149,6 +159,7 @@ mod tests {
             at: 0,
             failures: vec![],
             lines: vec![],
+            note: None,
         }
     }
 

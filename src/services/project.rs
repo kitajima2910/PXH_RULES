@@ -211,7 +211,9 @@ pub fn render_dashboard(
             format!(
                 "{} ({})",
                 r.name,
-                if r.available {
+                if r.ask.is_some() {
+                    "ghi file khi chạy, cần người dùng cho phép"
+                } else if r.available {
                     "ready"
                 } else {
                     "missing binary"

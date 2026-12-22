@@ -5,8 +5,10 @@ use std::process::Command;
 use crate::assets::DOC_TEMPLATES;
 use crate::engine::exec::strip_ansi;
 use crate::engine::jvm::{is_wrapper, no_background, wrapper_file};
+use crate::engine::repo::Stamps;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::error::{PxhError, Result};
+use crate::services::npm_scripts::{self, Choice};
 
 #[derive(Debug, Clone)]
 pub struct ProjectDocStatus {
@@ -31,6 +33,8 @@ pub struct TestRunnerInfo {
     pub available: bool,
     /// Lý do chọn runner này khi cần giải thích cho người dùng.
     pub note: Option<String>,
+    /// Không được tự chạy: lý do và cách để người dùng cho phép.
+    pub ask: Option<String>,
 }
 
 impl TestRunnerInfo {
@@ -130,6 +134,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
             extra_runs: vec![],
             note: None,
             available: has_binary("cargo"),
+            ask: None,
         });
     }
 
@@ -143,14 +148,31 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
                     .and_then(|t| t.as_str())
                     .is_some_and(|s| !s.contains("no test specified"));
                 if has_test_script {
-                    return Some(TestRunnerInfo {
+                    let mut info = TestRunnerInfo {
                         name: "npm test".to_string(),
                         command: "npm".to_string(),
                         args: vec!["test".to_string()],
                         extra_runs: vec![],
                         note: None,
                         available: has_binary("npm"),
-                    });
+                        ask: None,
+                    };
+                    match npm_scripts::choose(project_root, &val) {
+                        Choice::AsIs => {}
+                        Choice::Ask(why) => info.ask = Some(why),
+                        Choice::Only { scripts, skipped } => {
+                            let mut runs = scripts.iter().map(|s| vec!["run".into(), s.clone()]);
+                            info.args = runs.next().unwrap_or_default();
+                            info.extra_runs = runs.collect();
+                            info.name = format!("npm run {}", scripts.join(", "));
+                            info.note = Some(format!(
+                                "chỉ chạy `{}`, bỏ qua các bước ghi file của `npm test`: `{}`",
+                                info.command_line(),
+                                skipped.join("`, `")
+                            ));
+                        }
+                    }
+                    return Some(info);
                 }
             }
         }
@@ -196,6 +218,7 @@ fn detect_jvm(root: &Path) -> Option<TestRunnerInfo> {
             extra_runs: vec![],
             note: None,
             available: wrapped || has_binary(tool),
+            ask: None,
         })
     };
     let maven = ["-B", "--fail-at-end", "test"];
@@ -220,6 +243,7 @@ fn detect_go(root: &Path) -> Option<TestRunnerInfo> {
         extra_runs: vec![],
         note: None,
         available: has_binary("go"),
+        ask: None,
     })
 }
 
@@ -305,6 +329,7 @@ fn detect_python(root: &Path) -> Option<TestRunnerInfo> {
             note: pytest_only.map(|f| {
                 format!("{f} có test kiểu pytest, unittest sẽ bỏ qua nên không được dùng thay thế")
             }),
+            ask: None,
         });
     }
     let mut runs = unittest_runs(root, &files).into_iter();
@@ -320,6 +345,7 @@ fn detect_python(root: &Path) -> Option<TestRunnerInfo> {
         extra_runs: runs.collect(),
         available: has_binary(command),
         note: None,
+        ask: None,
     })
 }
 
@@ -371,6 +397,14 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
         ));
     }
 
+    if let Some(why) = &runner.ask {
+        return Ok((
+            format!("Verification Status: Not Verified\nReason: {why}"),
+            false,
+        ));
+    }
+
+    let stamps = Stamps::take(project_root);
     // Chạy hết mọi lần, kể cả khi một lần fail, để báo cáo đủ lỗi.
     let mut ok = true;
     let mut no_tests = false;
@@ -402,8 +436,13 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
         "Verified".to_string()
     };
     let ok = ok && !no_tests;
+    let notes: String = [runner.note.clone(), stamps.warning(project_root)]
+        .into_iter()
+        .flatten()
+        .map(|n| format!("Note: {n}\n"))
+        .collect();
     let report = format!(
-        "Runner: {} ({})\nVerification Status: {}\n--- Output ---\n{}",
+        "Runner: {} ({})\nVerification Status: {}\n{notes}--- Output ---\n{}",
         runner.name,
         runner.command_line(),
         status,

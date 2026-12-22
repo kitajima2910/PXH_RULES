@@ -7,8 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::assets::ADAPTIVE_WORKFLOW_JSON;
+use crate::engine::exec::focus_lines;
 use crate::engine::intent::Classification;
-use crate::engine::recovery::{tier_for_complexity, tier_index, Action};
+use crate::engine::recovery::{
+    classify_failure, tier_for_complexity, tier_index, Action, FailureKind,
+};
 use crate::engine::verify::{Check, Evidence};
 use crate::services::engineering::detect_test_runner;
 
@@ -42,6 +45,9 @@ pub struct Task {
     /// Số lần verify lại sau một lần FAIL (verify lại sau khi đã pass không phải là retry).
     #[serde(default)]
     pub retries: u32,
+    /// Lần FAIL gần nhất xảy ra khi mới chỉ có file test thay đổi: chưa phải một lần sửa hỏng.
+    #[serde(default)]
+    pub test_first: bool,
     /// Dấu vân tay mã nguồn lúc verify pass (xem `engine::fingerprint`).
     #[serde(default)]
     pub fingerprint: Option<String>,
@@ -54,6 +60,23 @@ impl Task {
     /// Có evidence pass và evidence đó còn đúng với mã nguồn hiện tại.
     pub fn is_fresh_verified(&self) -> bool {
         self.verified && !self.stale
+    }
+
+    /// Lỗi của lần chạy check gần nhất bị fail, rút gọn; rỗng nếu check không chạy tới nơi
+    /// (thiếu công cụ, bị từ chối...) vì khi đó lý do đã nói đủ.
+    pub fn failure_focus(&self, max: usize) -> String {
+        self.evidence
+            .iter()
+            .rev()
+            .find(|e| !e.passed)
+            .filter(|e| {
+                matches!(
+                    classify_failure(e),
+                    FailureKind::Failed | FailureKind::Timeout
+                )
+            })
+            .map(|e| focus_lines(&e.excerpt, max))
+            .unwrap_or_default()
     }
 
     /// Lần chạy gần nhất của mọi check đều pass.
@@ -169,6 +192,7 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
         next_action: None,
         note: None,
         retries: 0,
+        test_first: false,
         fingerprint: None,
         stale: false,
     };

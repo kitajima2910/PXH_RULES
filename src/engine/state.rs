@@ -12,7 +12,7 @@ use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task}
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
-use crate::engine::repo::tests_changed;
+use crate::engine::repo::{only_tests_changed, tests_changed};
 use crate::engine::verify::{
     now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence,
 };
@@ -274,13 +274,7 @@ impl Run {
         let t = self.task_mut(task_id)?;
         match &t.next_action {
             Some(Action::Escalate { .. }) => {
-                let focus = t
-                    .evidence
-                    .iter()
-                    .rev()
-                    .find(|e| !e.passed)
-                    .map(|e| crate::engine::exec::focus_lines(&e.excerpt, 600))
-                    .unwrap_or_default();
+                let focus = t.failure_focus(600);
                 let tier = t.tier.clone();
                 t.next_action = Some(Action::Retry { focus });
                 let msg = format!("{task_id}: ack escalate, tiếp tục ở tier {tier}");
@@ -328,7 +322,7 @@ impl Run {
         let msg;
         {
             let t = self.task_mut(task_id)?;
-            if t.status == Status::Failed {
+            if t.status == Status::Failed && !std::mem::take(&mut t.test_first) {
                 t.retries += 1;
             }
             t.attempts += 1;
@@ -372,8 +366,18 @@ impl Run {
                     &f.excerpt,
                 );
                 let known = f.check == Check::TestRunner.label();
-                let action = baseline::adjust(action, &f, before.as_ref().filter(|_| known), debug);
+                let mut action =
+                    baseline::adjust(action, &f, before.as_ref().filter(|_| known), debug);
                 t.last_signature = Some(sig);
+                // Viết test trước rồi chạy là đúng quy trình: lần FAIL đó không phải do sửa hỏng.
+                if let Action::Retry { focus } = &mut action {
+                    if t.attempts == 1 && only_tests_changed(project_root, is_test_path) {
+                        t.test_first = true;
+                        t.attempts_at_tier = 0;
+                        t.last_signature = None;
+                        focus.push_str("\nLưu ý: mới chỉ có file test thay đổi nên lần FAIL này không tính là một lần sửa hỏng. Nếu test fail đúng lý do mong đợi thì giờ sửa code.");
+                    }
+                }
                 let environment =
                     matches!(kind, FailureKind::ToolMissing | FailureKind::LaunchFailed);
                 let preexisting = known
@@ -673,6 +677,13 @@ pub fn render_status(run: &Run) -> String {
         }
         if let Some(a) = &t.next_action {
             l.push(format!("      => {}", describe(a)));
+            let focus = t.failure_focus(600);
+            if !matches!(a, Action::Retry { .. }) && !focus.is_empty() {
+                l.push(format!(
+                    "         lỗi: {}",
+                    crate::engine::exec::headline(&focus)
+                ));
+            }
         }
     }
     l.join("\n")
@@ -825,6 +836,62 @@ mod tests {
             Some(Action::AskHuman { .. })
         ));
         assert!(!run.tasks[0].verified);
+    }
+
+    /// Viết test trước (FAIL), sửa hỏng 2 lần, lần thứ 3 vẫn hỏng mới nâng tier.
+    #[test]
+    fn writing_the_test_first_is_not_a_failed_fix() {
+        let root = tmp("tdd");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        fs::write(root.join("a.py"), "x = 0\n").unwrap();
+        if !git(&["init", "-q"]) || !git(&["add", "."]) {
+            return;
+        }
+        let id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        assert!(git(&[&id[..], &["commit", "-q", "-m", "x"]].concat()));
+
+        let mut run = make_run(&root);
+        let id0 = run.tasks[0].id.clone();
+        run.add_check(
+            &id0,
+            Check::FileContains {
+                path: "a.py".into(),
+                needle: "x = 1".into(),
+            },
+        )
+        .unwrap();
+        fs::write(root.join("test_a.py"), "import a\nassert a.x == 1\n").unwrap();
+        // Ghi lại nội dung cũ (như formatter) không phải là sửa code.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(root.join("a.py"), "x = 0\n").unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        let Some(Action::Retry { focus }) = &run.tasks[0].next_action else {
+            panic!("phải được sửa tiếp");
+        };
+        assert!(focus.contains("mới chỉ có file test"), "{focus}");
+
+        // Sửa code lần đầu mà lỗi vẫn y nguyên: đây mới là lần thử thứ nhất.
+        fs::write(root.join("a.py"), "x = 2\n").unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        let Some(Action::Retry { focus }) = &run.tasks[0].next_action else {
+            panic!("chưa được nâng tier");
+        };
+        assert!(!focus.contains("mới chỉ có file test"));
+        assert_eq!(run.metrics().retries, 0);
+        run.verify_task(&root, &id0).unwrap();
+        assert!(matches!(
+            run.tasks[0].next_action,
+            Some(Action::Escalate { .. })
+        ));
+        let told = crate::engine::cli::instruction_for(&run.tasks[0]).join("\n");
+        assert!(told.contains("Lỗi của lần chạy gần nhất"), "{told}");
+        assert!(render_status(&run).contains("lỗi: "));
     }
 
     fn exists(p: &str) -> Check {
@@ -1062,7 +1129,8 @@ mod tests {
             },
         )
         .unwrap();
-        // attempts_at_tier vẫn giữ lượt thử trước đó nên lần fail này đã chạm ngưỡng.
+        // attempts_at_tier vẫn giữ lượt thử trước đó nên chỉ còn một lần retry.
+        run.verify_task(&root, &id0).unwrap();
         run.verify_task(&root, &id0).unwrap();
         assert!(matches!(
             run.tasks[0].next_action,

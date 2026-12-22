@@ -166,7 +166,21 @@ const DOMAINS: &[(&str, &[&str])] = &[
     ),
     ("browser_qa", &["playwright", "browser", "screenshot"]),
     ("backend", &["backend", "api", "server"]),
-    ("database", &["database", "sql", "migration", "schema"]),
+    (
+        "database",
+        &[
+            "database",
+            "db",
+            "sql",
+            "mysql",
+            "postgres",
+            "sqlite",
+            "mongodb",
+            "prisma",
+            "cơ sở dữ liệu",
+            "csdl",
+        ],
+    ),
     (
         "security",
         &["security", "auth", "bảo mật", "secret", "credential"],
@@ -174,6 +188,33 @@ const DOMAINS: &[(&str, &[&str])] = &[
     ("android", &["android", "gradle", "compose"]),
     ("game_3d", &["game", "three.js", "threejs", "3d", "blender"]),
 ];
+
+/// "schema" và "migration" còn chỉ JSON schema, schema validate, hướng dẫn nâng cấp...: chỉ nói về
+/// database khi đi cùng một từ trong `DB_CONTEXT` hoặc cùng nhau.
+const DB_HINTS: &[&str] = &["schema", "migration"];
+const DB_CONTEXT: &[&str] = &[
+    "bảng",
+    "cột",
+    "table",
+    "column",
+    "khóa ngoại",
+    "khoá ngoại",
+    "foreign key",
+    "rollback",
+    "chạy migration",
+    "tạo migration",
+    "viết migration",
+    "thêm migration",
+    "run migration",
+    "create migration",
+    "add migration",
+    "write migration",
+];
+
+fn about_database(lower: &str, tokens: &[String]) -> bool {
+    let hints = DB_HINTS.iter().filter(|k| hits(lower, tokens, k)).count();
+    hints == DB_HINTS.len() || (hints > 0 && DB_CONTEXT.iter().any(|k| hits(lower, tokens, k)))
+}
 
 fn tokenize(lower: &str) -> Vec<String> {
     lower
@@ -273,9 +314,11 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let domains: Vec<&'static str> = score_table(&prose, &tokenize(&prose), DOMAINS)
+    let words = tokenize(&prose);
+    let database = about_database(&prose, &words);
+    let domains: Vec<&'static str> = score_table(&prose, &words, DOMAINS)
         .into_iter()
-        .filter(|(_, s)| *s > 0)
+        .filter(|(n, s)| *s > 0 || (*n == "database" && database))
         .map(|(n, _)| n)
         .collect();
     let complexity = complexity(&lower, &tokens, domains.len());
@@ -319,6 +362,31 @@ mod tests {
             ["backend"]
         );
         assert_eq!(classify("sửa ui/ux trang chủ", "tools").domains, ["ui_ux"]);
+    }
+
+    #[test]
+    fn schema_alone_is_not_a_database() {
+        let db = |p: &str| classify(p, "tools").domains.contains(&"database");
+        for p in [
+            "Fix intersect schema to infer correct types",
+            "Sửa lỗi GraphQL schema thiếu field",
+            "Fix JSON schema validation for nested arrays",
+            "Fix migration guide link",
+            "Khi bọc schema bằng cache thì path của issue bị dài thêm",
+        ] {
+            assert!(!db(p), "{p}");
+        }
+        for p in [
+            "Sửa lỗi bảng users thiếu cột email trong schema",
+            "chạy migration cho users",
+            "add a column to the users schema",
+            "fix schema migrations",
+            "Fix SQL injection in query builder",
+            "tối ưu database",
+            "sửa lỗi kết nối PostgreSQL",
+        ] {
+            assert!(db(p), "{p}");
+        }
     }
 
     #[test]

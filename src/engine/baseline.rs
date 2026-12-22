@@ -17,6 +17,10 @@ pub fn failing_names(output: &str) -> Vec<String> {
     let mut names: BTreeSet<String> = failing_tests(output)
         .iter()
         .map(|n| {
+            // Lỗi ngoài test của Vitest có số dòng, đổi theo mỗi lần sửa file.
+            if n.starts_with('⎯') {
+                return n.chars().filter(|c| !c.is_ascii_digit()).collect();
+            }
             // Số thứ tự của Mocha (`1) `) đổi theo số lỗi.
             n.trim_start_matches(|c: char| c.is_ascii_digit())
                 .trim_start_matches(") ")

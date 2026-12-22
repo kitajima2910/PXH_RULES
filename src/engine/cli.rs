@@ -169,6 +169,17 @@ fn capability_notes(
     notes
 }
 
+/// Lỗi đang phải xử lý, để người hoặc model tiếp nhận không phải chạy lại check mới biết.
+fn last_failure(t: &Task) -> Option<String> {
+    let focus = t.failure_focus(600);
+    (!focus.is_empty()).then(|| {
+        format!(
+            "Lỗi của lần chạy gần nhất:\n    {}",
+            focus.replace('\n', "\n    ")
+        )
+    })
+}
+
 /// Chỉ dẫn dạng mệnh lệnh cho đúng một task, để model nhỏ chỉ cần làm theo.
 pub fn instruction_for(t: &Task) -> Vec<String> {
     let id = &t.id;
@@ -176,12 +187,14 @@ pub fn instruction_for(t: &Task) -> Vec<String> {
     match &t.next_action {
         Some(Action::AskHuman { reason }) => {
             l.push(format!("DỪNG. Hỏi người dùng, không tự thử tiếp: {reason}"));
+            l.extend(last_failure(t));
             return l;
         }
         Some(Action::Escalate { to, reason }) => {
             l.push(format!(
                 "DỪNG model hiện tại. Task này vượt khả năng ở tier trước ({reason}). Task đã được nâng lên tier `{to}`. Nếu model đang chạy chưa đạt tier này: đổi sang model mạnh hơn. Khi đã dùng model đủ tier, chạy `pxh engine ack {id}` rồi `pxh engine verify {id}` (verify bị chặn cho tới khi ack)."
             ));
+            l.extend(last_failure(t));
             return l;
         }
         Some(Action::Retry { focus }) => {

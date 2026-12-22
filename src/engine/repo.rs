@@ -61,12 +61,29 @@ impl Ignored {
     }
 }
 
+/// File mới, đang sửa hoặc đã `git add` so với commit gần nhất. None khi không phải git repo.
+fn changed_files(root: &Path) -> Option<Vec<String>> {
+    let mut files = git_paths(root, &["ls-files", "-z", "-o", "--exclude-standard"])?;
+    // Không dùng `ls-files -m`: file được ghi lại với nội dung cũ (formatter) cũng bị coi là đã sửa.
+    let diff = ["diff", "--name-only", "--relative", "-z"];
+    for args in [&diff[..], &[&diff[..], &["--cached"]].concat()] {
+        files.extend(git_paths(root, args).unwrap_or_default());
+    }
+    files.retain(|f| !f.starts_with(".pxh/"));
+    Some(files)
+}
+
+/// Mới chỉ có file test (và tài liệu) thay đổi: test đã viết nhưng code chưa sửa.
+pub fn only_tests_changed(root: &Path, is_test: impl Fn(&str) -> bool) -> bool {
+    let files = changed_files(root).unwrap_or_default();
+    let lc: Vec<String> = files.iter().map(|f| f.to_lowercase()).collect();
+    let is_doc = |f: &str| f.ends_with(".md");
+    lc.iter().any(|f| is_test(f)) && lc.iter().all(|f| is_test(f) || is_doc(f))
+}
+
 /// Có file test nào mới hoặc đang được sửa so với commit gần nhất. None khi không phải git repo.
 pub fn tests_changed(root: &Path, is_test: impl Fn(&str) -> bool) -> Option<bool> {
-    let mut files = git_paths(root, &["ls-files", "-z", "-m", "-o", "--exclude-standard"])?;
-    let staged = ["diff", "--cached", "--name-only", "--relative", "-z"];
-    files.extend(git_paths(root, &staged).unwrap_or_default());
-    Some(files.iter().any(|f| {
+    Some(changed_files(root)?.iter().any(|f| {
         is_test(&f.to_lowercase())
             // Rust đặt unit test ngay trong file nguồn.
             || (f.ends_with(".rs")

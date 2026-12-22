@@ -87,6 +87,20 @@ fn blocks(clean: &str) -> Vec<Block> {
             open = start(&mut out, t.to_string());
             continue;
         }
+        // Dạng đã rút gọn của lỗi ngoài test, xem `unhandled`.
+        if t.starts_with(UNHANDLED) {
+            open = start(&mut out, t.to_string());
+            continue;
+        }
+        if let Some(head) = unhandled(t, &lines[i..]) {
+            i += lines[i..]
+                .iter()
+                .take_while(|l| l.trim().is_empty())
+                .count()
+                + 1;
+            open = start(&mut out, head);
+            continue;
+        }
         if i > mocha_from && is_numbered(t) {
             let mut head = t.to_string();
             // Tên `describe`/`it` nằm trên nhiều dòng, dòng cuối kết thúc bằng `:`.
@@ -121,6 +135,32 @@ fn blocks(clean: &str) -> Vec<Block> {
         b.body.push(l.to_string());
     }
     out
+}
+
+const UNHANDLED: &str = "⎯ Unhandled ";
+
+/// Vitest: lỗi kiểu TypeScript, promise bị từ chối... làm cả lần chạy FAIL dù mọi test đều pass.
+/// `rest` là các dòng sau tiêu đề mục. Trả về `⎯ Unhandled <loại> (<file:dòng>): <thông báo>`.
+fn unhandled(title: &str, rest: &[&str]) -> Option<String> {
+    let kind = title
+        .strip_prefix("⎯⎯")?
+        .trim_matches(|c: char| c == '⎯' || c == ' ');
+    // `Unhandled Errors` là tiêu đề của cả phần, các lỗi nằm trong mục con.
+    if !kind.starts_with("Unhandled ") || kind == "Unhandled Errors" {
+        return None;
+    }
+    let section = || {
+        rest.iter()
+            .map(|l| l.trim())
+            .take_while(|l| !l.starts_with("⎯⎯"))
+    };
+    let message = section().find(|l| !l.is_empty())?;
+    let place = section()
+        .find_map(|l| l.strip_prefix("❯ "))
+        .and_then(|l| l.split_whitespace().last())
+        .map(|p| format!(" ({p})"))
+        .unwrap_or_default();
+    Some(format!("⎯ {kind}{place}: {message}"))
 }
 
 /// Mở khối mới; Jest in lại mọi lỗi ở cuối (`Summary of all failing tests`) nên bỏ khối trùng tên.
@@ -203,6 +243,26 @@ mod tests {
         assert!(f.contains("2) math › throws:\n     TypeError: null"), "{f}");
         assert!(!f.contains("moment") && !f.contains("runner.js"), "{f}");
         assert_eq!(failing_tests(&focus_lines(&f, 150)).len(), 2);
+    }
+
+    #[test]
+    fn vitest_type_errors_are_named_with_their_place() {
+        let one = |n: u32| {
+            format!("⎯⎯⎯ Unhandled Source Error ⎯⎯⎯\nTypeCheckError: Type 'A' is not assignable to type 'B'.\n  Source provides no match\n ❯ src/clone.ts:{n}:5\n     25|     issues: x\n       |     ^\n\n")
+        };
+        let out = format!(
+            "{}⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯\n\nVitest caught 2 unhandled errors during the test run.\n\n{}{}⎯⎯⎯⎯⎯\n\n Test Files  5 passed (5)\n      Tests  46 passed (46)\nType Errors  no errors\n     Errors  2 errors\n",
+            NOISE.repeat(8), one(25), one(40)
+        );
+        let f = focus_lines(&out, 1000);
+        assert_eq!(headline(&f), "⎯ Unhandled Source Error (src/clone.ts:25:5): TypeCheckError: Type 'A' is not assignable to type 'B'.");
+        assert!(
+            f.contains("clone.ts:40:5") && !f.contains("no errors"),
+            "{f}"
+        );
+        let again = focus_lines(&f, 300);
+        assert_eq!(headline(&again), headline(&f));
+        assert_eq!(failing_tests(&f).len(), 2);
     }
 
     #[test]

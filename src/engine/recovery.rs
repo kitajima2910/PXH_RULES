@@ -7,6 +7,7 @@ use crate::engine::exec::focus_lines;
 use crate::engine::verify::{Evidence, LAUNCH_FAILED};
 
 pub const TIERS: [&str; 3] = ["economy", "standard", "premium"];
+/// Số lần được thử lại sau lần fail đầu tiên ở mỗi tier.
 pub const MAX_RETRIES_PER_TIER: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +113,7 @@ pub fn decide(
         _ => {}
     }
     let repeated = prev_signature.is_some_and(|p| !p.is_empty() && p == sig);
-    let exhausted = attempts_at_tier >= MAX_RETRIES_PER_TIER;
+    let exhausted = attempts_at_tier > MAX_RETRIES_PER_TIER;
     if repeated || exhausted {
         let why = if repeated {
             "lỗi lặp lại giống hệt lần trước"
@@ -183,8 +184,16 @@ mod tests {
 
     #[test]
     fn exhausted_at_top_tier_asks_human() {
-        let a = decide(FailureKind::Failed, "premium", 2, "a", Some("b"), "e");
+        let a = decide(FailureKind::Failed, "premium", 3, "a", Some("b"), "e");
         assert!(matches!(a, Action::AskHuman { .. }));
+    }
+
+    #[test]
+    fn two_retries_are_allowed_per_tier() {
+        let at = |n| decide(FailureKind::Failed, "economy", n, "a", Some("b"), "e");
+        assert!(matches!(at(1), Action::Retry { .. }));
+        assert!(matches!(at(2), Action::Retry { .. }));
+        assert!(matches!(at(3), Action::Escalate { .. }));
     }
 
     #[test]

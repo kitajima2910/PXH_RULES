@@ -293,7 +293,11 @@ pub fn is_separator(l: &str) -> bool {
 pub fn is_failure_line(l: &str) -> bool {
     let l = l.trim().to_lowercase();
     // Dòng báo pass không phải lỗi dù tên test chứa "failure"/"error" hay tổng kết ghi "0 failed".
-    if l.ends_with("... ok") || l.starts_with("ok ") || l.starts_with("test result: ok") {
+    if l.ends_with("... ok")
+        || l.starts_with("ok ")
+        || l.starts_with("test result: ok")
+        || l.ends_with(" no errors")
+    {
         return false;
     }
     FAILURE_MARKERS.iter().any(|m| l.contains(m))

@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::assets::{CORE_RULES, PXH_HMC_MD};
 use crate::engine::intent::Classification;
+use crate::engine::repo::Ignored;
 use crate::engine::symbols::{self, Symbols};
 use crate::engine::words::count_terms;
 use crate::services::skills::DiscoveredSkill;
@@ -16,6 +17,12 @@ pub const DEFAULT_TOKEN_BUDGET: usize = 6000;
 const MAX_FILES_SCANNED: usize = 4000;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
 const MAX_SELECTED_FILES: usize = 8;
+/// Số file mã nguồn quá lớn được nêu tên.
+const MAX_LARGE_LISTED: usize = 3;
+/// File dữ liệu/tài liệu lớn không đáng nhắc, trừ khi prompt nêu tên.
+const DATA_EXT: &[&str] = &[
+    "json", "md", "txt", "xml", "html", "css", "scss", "yml", "yaml", "toml", "sql",
+];
 
 pub(crate) const SKIP_DIRS: &[&str] = &[
     "target",
@@ -92,6 +99,8 @@ pub struct CompiledContext {
     pub dropped_for_budget: Vec<String>,
     /// Project có mã nguồn nhưng không file nào khớp prompt.
     pub no_source_match: bool,
+    /// File mã nguồn không được quét vì lớn hơn `MAX_FILE_BYTES`.
+    pub large_files: Vec<String>,
 }
 
 impl ContextItem {
@@ -156,6 +165,43 @@ pub fn extract_terms(prompt: &str) -> Vec<String> {
             out.push(w.to_string());
         }
     }
+    out.extend(
+        joined_names(prompt)
+            .into_iter()
+            .filter(|n| seen.insert(n.clone())),
+    );
+    out
+}
+
+/// Tên gồm chữ và số được viết rời: "ISO 8601", "SHA-256" -> `iso8601`, `sha256` như trong code.
+fn joined_names(prompt: &str) -> Vec<String> {
+    let words: Vec<&str> = prompt.split_whitespace().collect();
+    let edge = |c: char| !c.is_alphanumeric();
+    let is_name = |s: &str| s.len() >= 2 && s.chars().all(|c| c.is_ascii_alphabetic());
+    // Số đứng riêng ("32", "8601,", "32-bit"), không phải "3.14" hay "2nd".
+    let number = |s: &str| -> Option<String> {
+        let n: String = s.chars().take_while(char::is_ascii_digit).collect();
+        let mut rest = s[n.len()..].chars();
+        let glued = match rest.next() {
+            Some('.') => rest.next().is_some_and(char::is_alphanumeric),
+            c => c.is_some_and(char::is_alphanumeric),
+        };
+        (!n.is_empty() && !glued).then_some(n)
+    };
+    let mut out = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        let w = w.trim_start_matches(edge);
+        if let Some((name, n)) = w.split_once('-') {
+            if let Some(n) = number(n).filter(|_| is_name(name)) {
+                out.push(format!("{name}{n}").to_lowercase());
+            }
+        } else if let Some(n) = words.get(i + 1).and_then(|s| number(s)) {
+            // Một chữ số chỉ ghép với từ viết tắt ("MD 5"), không ghép "bước 2".
+            if is_name(w) && (n.len() >= 2 || w.chars().all(|c| c.is_ascii_uppercase())) {
+                out.push(format!("{w}{n}").to_lowercase());
+            }
+        }
+    }
     out
 }
 
@@ -196,8 +242,47 @@ struct Candidate {
     direct: bool,
 }
 
-fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, std::path::PathBuf, u64)>) {
-    if out.len() >= MAX_FILES_SCANNED {
+type SourceFile = (String, std::path::PathBuf, u64);
+
+#[derive(Default)]
+struct Listing {
+    files: Vec<SourceFile>,
+    large: Vec<String>,
+}
+
+/// Prompt ghi đường dẫn `path` tính từ gốc project (`lib/` không khớp trong `src/lib/`).
+fn names_path(prompt_lc: &str, path: &str) -> bool {
+    let p = prompt_lc.replace('\\', "/").replace("./", "");
+    let path = path.to_lowercase();
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/');
+    p.match_indices(&path).any(|(i, m)| {
+        let after = p[i + m.len()..].chars().next();
+        !p[..i].chars().next_back().is_some_and(part)
+            && (path.ends_with('/') || !after.is_some_and(|c| c.is_alphanumeric() || c == '_'))
+    })
+}
+
+/// Các file nguồn của project. File bị Git bỏ qua thường là kết quả build (`es/`, `lib/`): sửa vào đó
+/// sẽ mất ở lần build sau, nên chỉ lấy khi prompt nêu đích danh đường dẫn.
+fn list_files(root: &Path, prompt_lc: &str) -> Listing {
+    let ignored = Ignored::load(root);
+    let mut out = Listing::default();
+    walk(root, root, prompt_lc, &ignored, &mut out);
+    let base = |rel: &str| rel.rsplit('/').next().unwrap_or(rel).to_string();
+    let visible: BTreeSet<String> = out
+        .files
+        .iter()
+        .filter(|f| !ignored.contains(&f.0))
+        .map(|f| base(&f.0))
+        .collect();
+    // "index.js" là file nguồn cùng tên, không phải bản build ở gốc project.
+    out.files
+        .retain(|f| f.0.contains('/') || !ignored.contains(&f.0) || !visible.contains(&f.0));
+    out
+}
+
+fn walk(dir: &Path, root: &Path, prompt_lc: &str, ignored: &Ignored, out: &mut Listing) {
+    if out.files.len() >= MAX_FILES_SCANNED {
         return;
     }
     let Ok(entries) = fs::read_dir(dir) else {
@@ -209,22 +294,34 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, std::path::PathBuf, u64)
         let path = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         let Ok(ft) = e.file_type() else { continue };
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
         if ft.is_dir() {
             if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            walk(&path, root, out);
+            if ignored.contains(&rel) && !names_path(prompt_lc, &format!("{rel}/")) {
+                continue;
+            }
+            walk(&path, root, prompt_lc, ignored, out);
         } else if ft.is_file() {
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
             if !TEXT_EXT.contains(&ext) || name == "Cargo.lock" || name == "package-lock.json" {
                 continue;
             }
-            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
-            if len == 0 || len > MAX_FILE_BYTES {
+            if ignored.contains(&rel) && !names_path(prompt_lc, &rel) {
                 continue;
             }
-            if let Ok(rel) = path.strip_prefix(root) {
-                out.push((rel.to_string_lossy().replace('\\', "/"), path.clone(), len));
+            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+            if len > MAX_FILE_BYTES {
+                let data = DATA_EXT.contains(&ext) || name.contains(".min.");
+                if !data || mentions_file(prompt_lc, &name.to_lowercase()) {
+                    out.large.push(rel);
+                }
+            } else if len > 0 {
+                out.files.push((rel, path, len));
             }
         }
     }
@@ -405,7 +502,7 @@ fn window(lines: &[&str], i: usize) -> (usize, usize) {
 }
 
 /// File test: chỉ là nơi mô tả lỗi, không phải nơi cần sửa (trừ khi prompt nói về test).
-fn is_test_path(lc_rel: &str) -> bool {
+pub(crate) fn is_test_path(lc_rel: &str) -> bool {
     let base = lc_rel.rsplit('/').next().unwrap_or(lc_rel);
     let stem = base.split('.').next().unwrap_or(base);
     lc_rel
@@ -434,13 +531,14 @@ struct Sources {
     /// Term có trong hơn nửa số file: không giúp định vị.
     common: BTreeSet<String>,
     symbols: Symbols,
+    large: Vec<String>,
 }
 
 /// Tên có định nghĩa ở quá nhiều file (`get`, `run`...) không giúp định vị.
 const MAX_DEFINING_FILES: usize = 4;
 
 /// Từ thường được nêu như tên hàm chỉ thành định danh khi project có định nghĩa hàm đó.
-fn confirm_functions(symbols: &mut Symbols, files: &[(String, std::path::PathBuf, u64)]) {
+fn confirm_functions(symbols: &mut Symbols, files: &[SourceFile]) {
     if symbols.likely.is_empty() {
         return;
     }
@@ -464,8 +562,13 @@ fn confirm_functions(symbols: &mut Symbols, files: &[(String, std::path::PathBuf
 fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt: &str) -> Sources {
     let prompt_lc = prompt.to_lowercase();
     let mut symbols = Symbols::from_prompt(prompt);
-    let mut files = Vec::new();
-    walk(project_root, project_root, &mut files);
+    let Listing { files, mut large } = list_files(project_root, &prompt_lc);
+    // File khớp nhiều từ của prompt trước; sắp xếp ổn định nên còn lại theo thứ tự đường dẫn.
+    large.sort_by_key(|rel| {
+        let hits = count_terms(rel, terms).iter().filter(|n| **n > 0).count();
+        std::cmp::Reverse(hits + 10 * usize::from(mentions_file(&prompt_lc, &rel.to_lowercase())))
+    });
+    large.truncate(MAX_LARGE_LISTED);
     confirm_functions(&mut symbols, &files);
     let mut total_bytes = 0usize;
     let mut scans = Vec::new();
@@ -616,6 +719,7 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         total_bytes,
         common,
         symbols,
+        large,
     }
 }
 
@@ -709,6 +813,7 @@ pub fn compile(
         total_bytes,
         common,
         symbols,
+        large,
     } = score_sources(project_root, &terms, &soft, prompt);
     full += est_tokens(total_bytes);
     let mut picked = 0;
@@ -801,8 +906,17 @@ pub fn compile(
         soft_terms: soft,
         items,
         dropped_for_budget: dropped,
-        no_source_match: picked == 0 && total_bytes > 0,
+        no_source_match: picked == 0 && (total_bytes > 0 || !large.is_empty()),
+        large_files: large,
     }
+}
+
+pub fn large_note(files: &[String]) -> String {
+    format!(
+        "Chưa quét vì lớn hơn {} KB (tự tìm trong file nếu liên quan): {}",
+        MAX_FILE_BYTES / 1024,
+        files.join(", ")
+    )
 }
 
 pub fn render(ctx: &CompiledContext) -> String {
@@ -842,6 +956,9 @@ pub fn render(ctx: &CompiledContext) -> String {
             "CẢNH BÁO: không tìm được file mã nguồn nào khớp prompt. Hãy nêu tên hàm, lớp, file hoặc thông báo lỗi (giữ nguyên như trong code) rồi chạy lại, hoặc tự tìm trong project."
                 .to_string(),
         );
+    }
+    if !ctx.large_files.is_empty() {
+        l.push(large_note(&ctx.large_files));
     }
     if !ctx.dropped_for_budget.is_empty() {
         l.push(format!(
@@ -1147,6 +1264,103 @@ mod tests {
         assert!(ctx.items.iter().any(|i| i.name == "lib/fish.js"));
         let none = compile_for(&root, "sửa mật khẩu bắt đầu bằng chữ số");
         assert!(render(&none).contains("CẢNH BÁO"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn split_names_are_joined() {
+        assert_eq!(
+            joined_names("sai ISO 8601, SHA-256 và (base 32-bit) MD 5."),
+            ["iso8601", "sha256", "base32", "md5"]
+        );
+        assert!(
+            joined_names("bước 2, python 3.14, vào ngày 2020-W00-1, test 2nd, về 404").is_empty()
+        );
+        assert!(extract_terms("lỗi ISO 8601").contains(&"iso8601".to_string()));
+    }
+
+    #[test]
+    fn split_name_finds_the_joined_identifier() {
+        let root = js_project("joined");
+        fs::write(
+            root.join("lib/isISO8601.js"),
+            "export default function isISO8601(s) {}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("lib/isTax.js"),
+            "// iso country\nfunction isTax(s) { return 1; }\n",
+        )
+        .unwrap();
+        let ctx = compile_for(&root, "Sửa lỗi ISO 8601 nhận tuần 0");
+        let first = ctx.items.iter().find(|i| i.kind == "source").unwrap();
+        assert_eq!(first.name, "lib/isISO8601.js");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_ignored_build_output_is_not_source() {
+        let root = js_project("ignored");
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status();
+        if !git.is_ok_and(|s| s.success()) {
+            return;
+        }
+        for d in ["es", "src"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+            fs::write(
+                root.join(d).join("parse.js"),
+                "function parseWeek(s) { return s; }\n",
+            )
+            .unwrap();
+        }
+        for f in ["index.js", "src/index.js"] {
+            fs::write(root.join(f), "export { parseWeek };\n").unwrap();
+        }
+        fs::write(root.join(".gitignore"), "/es\n/index.js\n").unwrap();
+        let names = |p: &str| -> Vec<String> {
+            let c = compile_for(&root, p);
+            c.items
+                .into_iter()
+                .filter(|i| i.kind == "source")
+                .map(|i| i.name)
+                .collect()
+        };
+        let got = names("Sửa lỗi parseWeek trong index.js");
+        assert!(
+            got.contains(&"src/parse.js".into()) && got.contains(&"src/index.js".into()),
+            "{got:?}"
+        );
+        assert!(
+            !got.iter().any(|n| n.starts_with("es/") || n == "index.js"),
+            "{got:?}"
+        );
+        assert!(names("Sửa parseWeek trong es/parse.js").contains(&"es/parse.js".into()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn root_relative_paths_only() {
+        assert!(names_path("sửa ./lib/a.js nhé", "lib/a.js"));
+        assert!(names_path("sửa lib\\a.js", "lib/"));
+        assert!(!names_path("sửa src/lib/a.js", "lib/a.js"));
+    }
+
+    #[test]
+    fn oversized_code_files_are_reported() {
+        let root = js_project("large");
+        let big = "x();\n".repeat(60_000);
+        fs::write(root.join("tests/all.test.js"), &big).unwrap();
+        fs::write(root.join("data.json"), &big).unwrap();
+        let ctx = compile_for(&root, "Sửa lỗi getSourceWithGlobals");
+        assert_eq!(ctx.large_files, ["tests/all.test.js"]);
+        assert!(render(&ctx).contains("Chưa quét"));
+        assert_eq!(
+            compile_for(&root, "Sửa data.json").large_files[0],
+            "data.json"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

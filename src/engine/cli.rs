@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 
-use crate::engine::context::{compile, render as render_context, DEFAULT_TOKEN_BUDGET};
+use crate::engine::context::{compile, large_note, render as render_context, DEFAULT_TOKEN_BUDGET};
 use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
@@ -495,10 +495,20 @@ pub fn handle_engine(
                     stale.join(", ")
                 ));
             }
-            l.push(format!(
+            if r.context.no_source_match {
+                l.push(format!(
+                    "\nCHƯA TÌM ĐƯỢC FILE MÃ NGUỒN nào khớp mô tả. Tự tìm trước khi sửa: dịch mô tả sang từ tiếng Anh thường dùng trong code rồi chạy `pxh engine context \"<tên hàm/lớp/thông báo lỗi>\"`, hoặc tìm bằng grep. Quy tắc cần nạp: {}",
+                    r.context.items.join(", ")
+                ));
+            } else {
+                l.push(format!(
                 "\nContext cần nạp (đã chọn sẵn, đừng đọc cả repo; `file:từ-đến` = đọc các dòng đó trước, số dòng tính lúc tạo plan. Đoạn trích là phỏng đoán: nếu chưa thấy hàm/lớp cần sửa thì tìm theo tên trong chính file đó rồi mới sang file khác): {}",
                 r.context.items.join(", ")
-            ));
+                ));
+            }
+            if !r.context.large_files.is_empty() {
+                l.push(large_note(&r.context.large_files));
+            }
             Ok(l.join("\n"))
         }
         EngineAction::AddCheck { task, spec, run } => {

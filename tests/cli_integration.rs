@@ -1208,3 +1208,56 @@ fn test_cargo_baseline_sees_failures_in_every_test_file() {
     assert!(!out.contains("Mới hỏng"), "{out}");
     assert!(out.contains("đã hỏng từ trước khi sửa code"), "{out}");
 }
+
+#[test]
+fn test_resume_admits_missing_source_and_empty_test_strategy_warns() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+
+    let g = TempDir::new("pxh-nosrc-g");
+    let proj = TempDir::new("pxh-nosrc-p");
+    handle_install(&g.0).expect("install");
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&proj.0)
+        .status();
+    if !git.is_ok_and(|s| s.success()) {
+        return;
+    }
+    fs::write(proj.0.join("week.js"), "function parse(s) { return s; }\n").unwrap();
+    let run = |a: EngineAction| handle_engine(&proj.0, &g.0, a).unwrap();
+    let resume = || run(EngineAction::Resume { run: None });
+    let complete = |task: &str| {
+        run(EngineAction::Complete {
+            task: task.into(),
+            note: "xong".into(),
+            run: None,
+        })
+    };
+    let plan = |p: &str| {
+        run(EngineAction::Plan {
+            prompt: vec![p.into()],
+            budget: 6000,
+            no_baseline: true,
+        })
+    };
+
+    plan("Sửa lỗi chuỗi rỗng vẫn hợp lệ và thêm test");
+    let out = resume();
+    assert!(out.contains("CHƯA TÌM ĐƯỢC FILE MÃ NGUỒN"), "{out}");
+    assert!(!out.contains("đã chọn sẵn"), "{out}");
+    complete("t1-understand");
+    complete("t2-plan");
+    let out = complete("t3-test-strategy");
+    assert!(
+        out.contains("DONE") && out.contains("chưa có file test nào"),
+        "{out}"
+    );
+
+    plan("Sửa lỗi hàm parse trả về chuỗi rỗng và thêm test");
+    assert!(resume().contains("đã chọn sẵn"));
+    fs::write(proj.0.join("week.test.js"), "parse('')\n").unwrap();
+    complete("t1-understand");
+    complete("t2-plan");
+    let out = complete("t3-test-strategy");
+    assert!(!out.contains("CẢNH BÁO"), "{out}");
+}

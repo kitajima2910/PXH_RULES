@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::baseline;
-use crate::engine::context::CompiledContext;
+use crate::engine::context::{is_test_path, CompiledContext};
 use crate::engine::fingerprint;
 use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
+use crate::engine::repo::tests_changed;
 use crate::engine::verify::{
     now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence,
 };
@@ -26,6 +27,10 @@ pub struct ContextSummary {
     pub full_corpus_tokens: usize,
     pub reduction: f32,
     pub items: Vec<String>,
+    #[serde(default)]
+    pub no_source_match: bool,
+    #[serde(default)]
+    pub large_files: Vec<String>,
 }
 
 impl From<&CompiledContext> for ContextSummary {
@@ -39,6 +44,8 @@ impl From<&CompiledContext> for ContextSummary {
                 .iter()
                 .map(|i| format!("{}:{}", i.kind, i.location()))
                 .collect(),
+            no_source_match: c.no_source_match,
+            large_files: c.large_files.clone(),
         }
     }
 }
@@ -424,6 +431,7 @@ impl Run {
                 stale.join(", ")
             )));
         }
+        let is_strategy = t.title == "Test Strategy";
         let review_ok = is_review_title(&t.title) && t.checks_passed();
         if !t.checks.is_empty() && !t.verified && !review_ok {
             return Err(PxhError::Validation(format!(
@@ -442,7 +450,21 @@ impl Run {
             }
         );
         self.event(msg.clone());
+        if is_strategy && self.strategy_is_empty(project_root) {
+            return Ok(format!(
+                "{msg}\nCẢNH BÁO: chưa có file test nào được thêm/sửa và chưa có check nào được gắn cho bước Implement. Nếu bạn vừa viết test, hãy kiểm tra file đã thật sự được ghi; nếu chưa, viết test tái hiện lỗi trước khi sửa code."
+            ));
+        }
         Ok(msg)
+    }
+
+    /// Chưa có gì để kiểm chứng bước Implement: không check, không file test nào thay đổi.
+    fn strategy_is_empty(&self, project_root: &Path) -> bool {
+        let checked = self
+            .tasks
+            .iter()
+            .any(|t| t.title.contains("Implement") && !t.checks.is_empty());
+        !checked && tests_changed(project_root, is_test_path) == Some(false)
     }
 
     pub fn escalate_manually(&mut self, task_id: &str, reason: &str) -> Result<String> {
@@ -686,6 +708,8 @@ mod tests {
                 full_corpus_tokens: 1000,
                 reduction: 0.9,
                 items: vec![],
+                no_source_match: false,
+                large_files: vec![],
             },
             capability_notes: vec![],
             doc_baseline: vec![],
@@ -909,6 +933,7 @@ mod tests {
             items: vec![item(vec![[3, 9], [20, 30]]), item(vec![])],
             dropped_for_budget: vec![],
             no_source_match: false,
+            large_files: vec![],
         };
         assert_eq!(
             ContextSummary::from(&ctx).items,

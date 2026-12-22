@@ -124,7 +124,8 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
         return Some(TestRunnerInfo {
             name: "Cargo Test".to_string(),
             command: "cargo".to_string(),
-            args: vec!["test".to_string()],
+            // Mặc định cargo dừng ở file test hỏng đầu tiên: sẽ không biết các lỗi có sẵn ở file sau.
+            args: vec!["test".to_string(), "--no-fail-fast".to_string()],
             extra_runs: vec![],
             note: None,
             available: has_binary("cargo"),

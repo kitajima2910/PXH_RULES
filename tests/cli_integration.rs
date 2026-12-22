@@ -1157,3 +1157,54 @@ fn test_failure_that_predates_the_change_is_not_blamed_on_it() {
         "{out}"
     );
 }
+
+#[test]
+fn test_cargo_baseline_sees_failures_in_every_test_file() {
+    use pxh::engine::cli::{handle_engine, verify_command, EngineAction};
+
+    let global_tmp = TempDir::new("pxh-two-global");
+    let proj = TempDir::new("pxh-two-proj");
+    handle_install(&global_tmp.0).expect("install");
+    let write = |rel: &str, text: &str| {
+        let p = proj.0.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[package]\nname = \"two\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    );
+    write("src/lib.rs", "pub fn f() -> i32 { 1 }\n");
+    write(
+        "tests/a.rs",
+        "#[test]\nfn to_fix() { assert_eq!(two::f(), 2) }\n",
+    );
+    write("tests/b.rs", "#[test]\nfn unrelated() { panic!() }\n");
+
+    let plan = handle_engine(
+        &proj.0,
+        &global_tmp.0,
+        EngineAction::Plan {
+            prompt: vec!["sửa lỗi hàm f trả về 1 thay vì 2".into()],
+            budget: 6000,
+            no_baseline: false,
+        },
+    )
+    .expect("plan");
+    assert!(plan.contains("2 test: to_fix; unrelated"), "{plan}");
+
+    write("src/lib.rs", "pub fn f() -> i32 { 2 }\n");
+    handle_engine(
+        &proj.0,
+        &global_tmp.0,
+        EngineAction::AddCheck {
+            task: "t1-understand".into(),
+            spec: vec!["tests".into()],
+            run: None,
+        },
+    )
+    .unwrap();
+    let (out, _) = verify_command(&proj.0, "t1-understand", None).unwrap();
+    assert!(!out.contains("Mới hỏng"), "{out}");
+    assert!(out.contains("đã hỏng từ trước khi sửa code"), "{out}");
+}

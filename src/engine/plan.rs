@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::assets::ADAPTIVE_WORKFLOW_JSON;
 use crate::engine::intent::Classification;
-use crate::engine::recovery::{tier_for_complexity, tier_index, Action, TIERS};
+use crate::engine::recovery::{tier_for_complexity, tier_index, Action};
 use crate::engine::verify::{Check, Evidence};
 use crate::services::engineering::detect_test_runner;
 
@@ -137,16 +137,11 @@ fn slug(step: &str) -> String {
 }
 
 /// Sinh DAG từ workflow level. Intent read-only không bao giờ có bước ghi.
-pub fn decompose(
-    class: &Classification,
-    project_root: &Path,
-    extra_context_pressure: bool,
-) -> Vec<Task> {
-    let base_tier = {
-        let t =
-            tier_index(tier_for_complexity(class.complexity)) + usize::from(extra_context_pressure);
-        TIERS[t.min(TIERS.len() - 1)]
-    };
+///
+/// Tier chỉ theo độ phức tạp của task. Context không vừa ngân sách không phải dấu hiệu task khó: ở
+/// project cỡ vừa trở lên gần như lúc nào cũng có file xếp hạng thấp bị bỏ lại.
+pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
+    let base_tier = tier_for_complexity(class.complexity);
     let has_runner = detect_test_runner(project_root).is_some();
 
     let mut tasks: Vec<Task> = Vec::new();
@@ -326,7 +321,7 @@ mod tests {
     #[test]
     fn read_only_plan_has_no_write_steps() {
         let c = classify("review the architecture", "tools");
-        let tasks = decompose(&c, &tmp_empty(), false);
+        let tasks = decompose(&c, &tmp_empty());
         assert!(!tasks.iter().any(|t| is_write_step(&t.title)));
         assert!(validate_dag(&tasks).is_ok());
     }
@@ -335,7 +330,7 @@ mod tests {
     fn independent_review_is_labelled_honestly_but_id_is_stable() {
         let c = classify("sửa lỗi bảo mật: hàm read_upload path traversal", "tools");
         assert_eq!(c.level, "specialized");
-        let tasks = decompose(&c, &tmp_empty(), false);
+        let tasks = decompose(&c, &tmp_empty());
         let t = tasks
             .iter()
             .find(|t| t.id.ends_with("-independent-review"))
@@ -349,7 +344,7 @@ mod tests {
             .iter()
             .any(|a| a.contains("Không tuyên bố 'independent'")));
         // Workflow Standard giữ nguyên nhãn "Review".
-        let std = decompose(&classify("fix typo", "tools"), &tmp_empty(), false);
+        let std = decompose(&classify("fix typo", "tools"), &tmp_empty());
         assert!(std.iter().any(|t| t.title == "Review"));
     }
 
@@ -359,7 +354,7 @@ mod tests {
             "implement a cache layer for the parser module with tests",
             "tools",
         );
-        let tasks = decompose(&c, &tmp_empty(), false);
+        let tasks = decompose(&c, &tmp_empty());
         assert!(tasks.iter().any(|t| t.title == "Implement"));
         assert!(tasks
             .iter()
@@ -372,11 +367,11 @@ mod tests {
     #[test]
     fn cycle_and_missing_dep_detected() {
         let c = classify("implement feature", "tools");
-        let mut tasks = decompose(&c, &tmp_empty(), false);
+        let mut tasks = decompose(&c, &tmp_empty());
         let last = tasks.last().unwrap().id.clone();
         tasks[0].depends_on.push(last);
         assert!(validate_dag(&tasks).is_err());
-        let mut tasks = decompose(&c, &tmp_empty(), false);
+        let mut tasks = decompose(&c, &tmp_empty());
         tasks[1].depends_on.push("nope".into());
         assert!(validate_dag(&tasks).unwrap_err().contains("không tồn tại"));
     }
@@ -384,18 +379,17 @@ mod tests {
     #[test]
     fn runnable_respects_dependencies() {
         let c = classify("implement feature", "tools");
-        let mut tasks = decompose(&c, &tmp_empty(), false);
+        let mut tasks = decompose(&c, &tmp_empty());
         assert_eq!(runnable(&tasks).len(), 1);
         tasks[0].status = Status::Done;
         assert_eq!(runnable(&tasks)[0].id, tasks[1].id);
     }
 
     #[test]
-    fn context_pressure_raises_tier() {
-        let c = classify("fix typo", "tools");
-        let a = decompose(&c, &tmp_empty(), false);
-        let b = decompose(&c, &tmp_empty(), true);
-        let imp = |v: &Vec<Task>| tier_index(&v.iter().find(|t| t.title == "Plan").unwrap().tier);
-        assert_eq!(imp(&b), imp(&a) + 1);
+    fn small_fix_starts_at_the_cheapest_tier() {
+        let c = classify("sửa lỗi hàm split trả về sai", "tools");
+        let tasks = decompose(&c, &tmp_empty());
+        let plan = tasks.iter().find(|t| t.title == "Plan").unwrap();
+        assert_eq!(plan.tier, "economy");
     }
 }

@@ -258,7 +258,7 @@ fn run_fixture(f: &Fixture, root: &Path, python: bool) -> Result<FixtureResult> 
     }
 
     // Plan: bước ghi chỉ có khi không read-only; fixture có test thì Verify phải deterministic.
-    let tasks = decompose(&class, &dir, false);
+    let tasks = decompose(&class, &dir);
     let has_impl = tasks
         .iter()
         .any(|t| t.title.contains("Implement") || t.title == "Minimal Patch");

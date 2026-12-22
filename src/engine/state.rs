@@ -690,7 +690,7 @@ mod tests {
             capability_notes: vec![],
             doc_baseline: vec![],
             test_baseline: None,
-            tasks: decompose(&c, root, false),
+            tasks: decompose(&c, root),
             escalations: 0,
             events: vec![],
         }

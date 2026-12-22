@@ -385,7 +385,7 @@ pub fn handle_engine(
             let skills = discover_skills(project_root, global_dir)?;
             let ctx = compile(&p, project_root, &pt, &class, &skills, budget);
             let caps = probe_capabilities(project_root, global_dir)?;
-            let tasks = decompose(&class, project_root, !ctx.dropped_for_budget.is_empty());
+            let tasks = decompose(&class, project_root);
             validate_dag(&tasks).map_err(PxhError::Validation)?;
             let mut run = Run {
                 version: STATE_VERSION,
@@ -556,12 +556,8 @@ mod tests {
     use super::*;
 
     fn blank_task() -> Task {
-        crate::engine::plan::decompose(
-            &classify("implement feature", "tools"),
-            Path::new("."),
-            false,
-        )
-        .remove(0)
+        crate::engine::plan::decompose(&classify("implement feature", "tools"), Path::new("."))
+            .remove(0)
     }
 
     #[test]

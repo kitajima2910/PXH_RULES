@@ -16,7 +16,7 @@
 ## 3. Project Engineering Docs & CLI
 - `pxh spec [--init]` / `pxh roadmap [--init]` / `pxh tasks [--init]`: Kiểm tra hoặc khởi tạo `SPEC.md`, `ROADMAP.md`, `TASKS.md` (không tự tạo thừa cho project nhỏ, không bao giờ ghi đè file đã có).
 - `pxh review`: Hiển thị checklist Independent Review và trạng thái git thực tế.
-- `pxh test [--run]`: Kiểm tra test runner thực tế (`cargo test`, `npm test`, `pytest`; Python không có cấu hình pytest nhưng có `test*.py` thì dùng `python -m unittest`, hoặc `discover -s tests` khi test nằm trong `tests/`) và phân loại `Verified` / `Partially Verified` / `Not Verified`.
+- `pxh test [--run]`: Kiểm tra test runner thực tế (`cargo test`, `npm test`, `pytest`; Python không có cấu hình pytest nhưng có `test*.py` hoặc `*_test.py` thì dùng `python -m unittest`, hoặc `discover -s tests` khi test nằm trong `tests/`; có test ở cả hai nơi thì chạy cả hai) và phân loại `Verified` / `Partially Verified` / `Not Verified`.
 - `pxh hmc [prompt]`: Hiển thị Engineering Dashboard thực tế (Project Type, Workflow, Project Docs, Test Runner, Capabilities).
 
 ## 4. PXH Intelligence Engine (`pxh engine`)
@@ -34,7 +34,7 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 ### Lệnh
 - `pxh engine context [--json] [--budget N] <prompt>`: chỉ compile context.
 - `pxh engine plan <prompt>`: classify + compile + decompose + tạo run.
-- `pxh engine status [--run ID] [--json]` / `resume [--run ID]`: trạng thái và task sẵn sàng.
+- `pxh engine status [--run ID] [--json]` / `resume [--run ID]`: trạng thái và task sẵn sàng; `resume` in kèm khoảng dòng của file được trích đoạn (`file:từ-đến`).
 - `pxh engine add-check <task> exists <path> | contains <path> <text> | cmd <program> [args] | tests | docs`.
 - `pxh engine rm-check <task> <index>`: gỡ check theo số thứ tự 1-based (xem `status`). Không lách được chốt chặn Escalate.
 - `pxh engine verify <task>`: chạy check, ghi evidence, áp dụng recovery policy.
@@ -54,7 +54,7 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 
 ### Nguyên tắc trung thực của verdict
 - `Verified`: mọi task đã xong và không task nào chỉ là attested; `Partially Verified`: có evidence nhưng còn task chưa xong/attested; `Not Verified`: chưa có evidence nào.
-- **Kết quả verify có hạn theo mã nguồn.** Lúc pass, engine lưu dấu vân tay nội dung code (file tracked và untracked không bị ignore; không phải git repo thì quét thư mục, bỏ qua file sinh ra). Code đổi sau đó thì task hiện `[HẾT HẠN]`, không được tính là verified, và `resume` yêu cầu chạy lại. Task chỉ có check `exists`/`contains` chỉ theo dõi đúng các file đó. File bị ignore, dependency và công cụ bên ngoài không được theo dõi. Run do bản trước 1.1.11 tạo không có dấu vân tay nên cũng bị coi là hết hạn.
+- **Kết quả verify có hạn theo mã nguồn.** Lúc pass, engine lưu dấu vân tay nội dung code (file tracked và untracked không bị ignore; không phải git repo thì quét thư mục, bỏ qua file sinh ra). Code đổi sau đó thì task hiện `[HẾT HẠN]`, không được tính là verified, và `resume` yêu cầu chạy lại. Task Report không hoàn tất được khi còn kết quả hết hạn. Task chỉ có check `exists`/`contains` chỉ theo dõi đúng các file đó. File bị ignore, dependency và công cụ bên ngoài không được theo dõi. Run do bản trước 1.1.11 tạo không có dấu vân tay nên cũng bị coi là hết hạn.
 - Một task FAIL thì kết quả của mọi task phụ thuộc nó bị hủy và phải chạy lại.
 - `pxh engine verify` thoát mã 1 khi check FAIL (kết quả vẫn in ra stdout), dùng được trong script/CI.
 - `verified` chỉ chứng minh các check đã gắn đều pass. Check yếu (vd. chỉ `exists`) vẫn được tính, nên hãy đọc cả loại check chứ không chỉ con số coverage.

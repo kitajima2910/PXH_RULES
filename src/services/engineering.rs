@@ -23,7 +23,23 @@ pub struct TestRunnerInfo {
     pub name: String,
     pub command: String,
     pub args: Vec<String>,
+    /// Các lần chạy bổ sung với cùng `command`; mọi lần chạy đều phải pass.
+    pub extra_runs: Vec<Vec<String>>,
     pub available: bool,
+}
+
+impl TestRunnerInfo {
+    /// Đối số của mọi lần chạy cần thiết để phủ hết test.
+    pub fn runs(&self) -> impl Iterator<Item = &Vec<String>> {
+        std::iter::once(&self.args).chain(&self.extra_runs)
+    }
+
+    pub fn command_line(&self) -> String {
+        self.runs()
+            .map(|a| format!("{} {}", self.command, a.join(" ")))
+            .collect::<Vec<_>>()
+            .join(" && ")
+    }
 }
 
 pub fn inspect_project_docs(project_root: &Path) -> Vec<ProjectDocStatus> {
@@ -97,6 +113,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
             name: "Cargo Test".to_string(),
             command: "cargo".to_string(),
             args: vec!["test".to_string()],
+            extra_runs: vec![],
             available: has_binary("cargo"),
         });
     }
@@ -115,6 +132,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
                         name: "npm test".to_string(),
                         command: "npm".to_string(),
                         args: vec!["test".to_string()],
+                        extra_runs: vec![],
                         available: has_binary("npm"),
                     });
                 }
@@ -127,6 +145,7 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
             name: "pytest".to_string(),
             command: "pytest".to_string(),
             args: Vec::new(),
+            extra_runs: vec![],
             available: has_binary("pytest"),
         });
     }
@@ -134,32 +153,48 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
     detect_python_unittest(project_root)
 }
 
-fn has_test_py(dir: &Path) -> bool {
-    fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten().any(|e| {
-                let n = e.file_name().to_string_lossy().to_lowercase();
-                e.path().is_file() && n.starts_with("test") && n.ends_with(".py")
-            })
-        })
-        .unwrap_or(false)
+/// Mẫu tên file test có trong `dir`: None = không có file test nào; `Some(false)` = chỉ có `test*.py`
+/// (mẫu mặc định của unittest); `Some(true)` = có `*_test.py` nên phải mở rộng mẫu tìm kiếm.
+fn python_test_naming(dir: &Path) -> Option<bool> {
+    let (mut prefix, mut suffix) = (false, false);
+    for e in fs::read_dir(dir).ok()?.flatten() {
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        if n.ends_with(".py") && e.path().is_file() {
+            prefix |= n.starts_with("test");
+            suffix |= n.ends_with("_test.py");
+        }
+    }
+    (prefix || suffix).then_some(suffix)
 }
 
-/// Project Python không có cấu hình pytest nhưng có `test*.py`: dùng `python -m unittest`
-/// (root) hoặc `python -m unittest discover -s tests` (thư mục tests/).
+fn unittest_args(dir: &str, suffix: bool) -> Vec<String> {
+    let mut args = vec!["-m", "unittest"];
+    if suffix || dir != "." {
+        args.extend(["discover", "-s", dir]);
+    }
+    if suffix {
+        args.extend(["-p", "*test*.py"]);
+    }
+    args.into_iter().map(String::from).collect()
+}
+
+/// Project Python không có cấu hình pytest nhưng có `test*.py` hoặc `*_test.py`: dùng
+/// `python -m unittest` ở root và/hoặc trong thư mục tests/. unittest mặc định bỏ qua `*_test.py`,
+/// nên khi có kiểu tên đó phải truyền mẫu khớp cả hai. Tìm từ root chỉ đi vào `tests/` khi đó là
+/// package (`__init__.py`); nếu không thì phải chạy thêm một lần riêng cho `tests/`.
 fn detect_python_unittest(project_root: &Path) -> Option<TestRunnerInfo> {
-    let args: Vec<String> = if has_test_py(project_root) {
-        vec!["-m".into(), "unittest".into()]
-    } else if has_test_py(&project_root.join("tests")) {
-        vec![
-            "-m".into(),
-            "unittest".into(),
-            "discover".into(),
-            "-s".into(),
-            "tests".into(),
-        ]
-    } else {
-        return None;
+    let tests_dir = project_root.join("tests");
+    let (args, extra_runs) = match (
+        python_test_naming(project_root),
+        python_test_naming(&tests_dir),
+    ) {
+        (None, None) => return None,
+        (Some(root), None) => (unittest_args(".", root), vec![]),
+        (None, Some(sub)) => (unittest_args("tests", sub), vec![]),
+        (Some(root), Some(sub)) if tests_dir.join("__init__.py").exists() => {
+            (unittest_args(".", root || sub), vec![])
+        }
+        (Some(root), Some(sub)) => (unittest_args(".", root), vec![unittest_args("tests", sub)]),
     };
     let command = ["python", "python3"]
         .into_iter()
@@ -169,6 +204,7 @@ fn detect_python_unittest(project_root: &Path) -> Option<TestRunnerInfo> {
         name: "python unittest".to_string(),
         command: command.to_string(),
         args,
+        extra_runs,
         available: has_binary(command),
     })
 }
@@ -192,34 +228,36 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
         ));
     }
 
-    let output = Command::new(crate::engine::exec::resolve_program(&runner.command))
-        .args(&runner.args)
-        .current_dir(project_root)
-        .output()?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let status = if output.status.success() {
+    // Chạy hết mọi lần, kể cả khi một lần fail, để báo cáo đủ lỗi.
+    let mut ok = true;
+    let mut text = Vec::new();
+    for args in runner.runs() {
+        let output = Command::new(crate::engine::exec::resolve_program(&runner.command))
+            .args(args)
+            .current_dir(project_root)
+            .output()?;
+        ok &= output.status.success();
+        for part in [&output.stdout, &output.stderr] {
+            let part = String::from_utf8_lossy(part);
+            if !part.trim().is_empty() {
+                text.push(part.trim().to_string());
+            }
+        }
+    }
+    let status = if ok {
         "Verified"
     } else {
         "Not Verified (Tests Failed)"
     };
-
     let report = format!(
-        "Runner: {} ({} {})\nVerification Status: {}\n--- Output ---\n{}{}",
+        "Runner: {} ({})\nVerification Status: {}\n--- Output ---\n{}",
         runner.name,
-        runner.command,
-        runner.args.join(" "),
+        runner.command_line(),
         status,
-        stdout.trim(),
-        if stderr.trim().is_empty() {
-            String::new()
-        } else {
-            format!("\n{}", stderr.trim())
-        }
+        text.join("\n")
     );
 
-    Ok((report, output.status.success()))
+    Ok((report, ok))
 }
 
 pub fn build_review_report(project_root: &Path, detected_agents: &[String]) -> String {

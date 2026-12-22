@@ -32,7 +32,7 @@ impl From<&CompiledContext> for ContextSummary {
             items: c
                 .items
                 .iter()
-                .map(|i| format!("{}:{}", i.kind, i.name))
+                .map(|i| format!("{}:{}", i.kind, i.location()))
                 .collect(),
         }
     }
@@ -362,14 +362,33 @@ impl Run {
     }
 
     /// Đánh dấu xong cho task không có check. Chỉ là *attested*, không bao giờ *verified*.
-    pub fn complete_task(&mut self, task_id: &str, note: &str) -> Result<String> {
+    pub fn complete_task(
+        &mut self,
+        project_root: &Path,
+        task_id: &str,
+        note: &str,
+    ) -> Result<String> {
         self.deps_done(task_id)?;
         if note.trim().is_empty() {
             return Err(PxhError::Validation(
                 "cần --note mô tả kết quả/bằng chứng của bước này".into(),
             ));
         }
+        // Báo cáo dựa trên kết quả đã hết hạn là báo cáo sai: phải verify lại trước.
+        self.refresh_staleness(project_root);
+        let stale: Vec<String> = self
+            .tasks
+            .iter()
+            .filter(|t| t.verified && t.stale)
+            .map(|t| format!("`pxh engine verify {}`", t.id))
+            .collect();
         let t = self.task_mut(task_id)?;
+        if t.title == "Report" && !stale.is_empty() {
+            return Err(PxhError::Validation(format!(
+                "chưa thể hoàn tất {task_id}: mã nguồn đã đổi sau khi verify, kết quả hết hạn. Chạy lại: {}. (Nếu chính test ghi ra file trong project làm kết quả luôn hết hạn, hãy đưa file đó vào .gitignore.)",
+                stale.join(", ")
+            )));
+        }
         let review_ok = is_review_title(&t.title) && t.checks_passed();
         if !t.checks.is_empty() && !t.verified && !review_ok {
             return Err(PxhError::Validation(format!(
@@ -661,10 +680,11 @@ mod tests {
         let root = tmp("blk");
         let mut run = make_run(&root);
         let id1 = run.tasks[1].id.clone();
-        assert!(run.complete_task(&id1, "x").is_err());
+        assert!(run.complete_task(&root, &id1, "x").is_err());
         let id0 = run.tasks[0].id.clone();
-        assert!(run.complete_task(&id0, " ").is_err());
-        run.complete_task(&id0, "đã xác định TARGET").unwrap();
+        assert!(run.complete_task(&root, &id0, " ").is_err());
+        run.complete_task(&root, &id0, "đã xác định TARGET")
+            .unwrap();
         assert_eq!(run.metrics().verdict, "Not Verified");
         assert_eq!(run.metrics().tasks_attested, 1);
     }
@@ -752,6 +772,54 @@ mod tests {
     }
 
     #[test]
+    fn report_is_blocked_while_results_are_stale() {
+        let root = tmp("report");
+        fs::write(root.join("a.txt"), "1").unwrap();
+        let mut run = make_run(&root);
+        let last = run.tasks.len() - 1;
+        assert_eq!(run.tasks[last].title, "Report");
+        let (id0, rep) = (run.tasks[0].id.clone(), run.tasks[last].id.clone());
+        run.add_check(&id0, exists("a.txt")).unwrap();
+        run.verify_task(&root, &id0).unwrap();
+        for t in &mut run.tasks[1..last] {
+            t.status = Status::Done;
+        }
+        fs::write(root.join("a.txt"), "2").unwrap();
+        let err = run
+            .complete_task(&root, &rep, "xong")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(&format!("verify {id0}")), "{err}");
+        run.verify_task(&root, &id0).unwrap();
+        run.complete_task(&root, &rep, "xong").unwrap();
+    }
+
+    #[test]
+    fn context_summary_keeps_excerpt_ranges() {
+        let item = |ranges| crate::engine::context::ContextItem {
+            kind: "source",
+            name: "src/a.rs".into(),
+            est_tokens: 1,
+            reason: String::new(),
+            ranges,
+        };
+        let ctx = CompiledContext {
+            budget_tokens: 1,
+            selected_tokens: 1,
+            full_corpus_tokens: 1,
+            reduction: 0.0,
+            terms: vec![],
+            soft_terms: vec![],
+            items: vec![item(vec![[3, 9], [20, 30]]), item(vec![])],
+            dropped_for_budget: vec![],
+        };
+        assert_eq!(
+            ContextSummary::from(&ctx).items,
+            ["source:src/a.rs:3-9,20-30", "source:src/a.rs"]
+        );
+    }
+
+    #[test]
     fn legacy_verified_without_fingerprint_is_stale() {
         let root = tmp("legacy");
         fs::write(root.join("a.txt"), "1").unwrap();
@@ -822,12 +890,13 @@ mod tests {
         let id = run.tasks[i].id.clone();
         run.add_check(&id, exists("a.txt")).unwrap();
         assert!(
-            run.complete_task(&id, "findings").is_err(),
+            run.complete_task(&root, &id, "findings").is_err(),
             "phải chạy check trước"
         );
         assert!(run.verify_task(&root, &id).unwrap().contains("attested"));
         assert!(!run.tasks[i].verified && run.tasks[i].status == Status::Pending);
-        run.complete_task(&id, "findings; self-review").unwrap();
+        run.complete_task(&root, &id, "findings; self-review")
+            .unwrap();
         assert!(!run.tasks[i].verified && run.tasks[i].status == Status::Done);
     }
 

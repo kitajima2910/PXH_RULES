@@ -122,7 +122,13 @@ pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
         Check::TestRunner => match detect_test_runner(project_root) {
             None => fail(check, "không phát hiện test runner".into()),
             Some(r) if !r.available => fail(check, format!("{} chưa có trên PATH", r.command)),
-            Some(r) => exec_evidence(check, project_root, &r.command, &r.args),
+            Some(r) => {
+                let runs: Vec<Evidence> = r
+                    .runs()
+                    .map(|args| exec_evidence(check, project_root, &r.command, args))
+                    .collect();
+                merge_runs(runs)
+            }
         },
         Check::DocSync => {
             let audit = audit_project_docs(project_root);
@@ -174,6 +180,26 @@ pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
         }
         Check::Command { program, args } => exec_evidence(check, project_root, program, args),
     }
+}
+
+/// Gộp nhiều lần chạy của một check: pass khi tất cả pass; nếu có lần fail thì giữ evidence của
+/// lần fail đầu tiên để phần trích chỉ đúng chỗ lỗi.
+fn merge_runs(runs: Vec<Evidence>) -> Evidence {
+    let duration_ms = runs.iter().map(|e| e.duration_ms).sum();
+    let mut e = match runs.iter().find(|e| !e.passed) {
+        Some(f) => f.clone(),
+        None => {
+            let mut e = runs[0].clone();
+            e.excerpt = runs
+                .iter()
+                .map(|r| r.excerpt.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            e
+        }
+    };
+    e.duration_ms = duration_ms;
+    e
 }
 
 fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> Evidence {

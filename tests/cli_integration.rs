@@ -874,3 +874,64 @@ fn test_binary_verify_exit_code_and_staleness_in_git_repo() {
     assert!(pxh(&["engine", "status"]).1.contains("[HẾT HẠN]"));
     assert!(pxh(&["engine", "resume"]).1.contains("hết hạn"));
 }
+
+#[test]
+fn test_python_suffix_test_files_are_detected_and_run() {
+    use pxh::services::engineering::detect_test_runner;
+
+    const PASS: &str = "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n";
+    const FAIL: &str = "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(False)\n";
+    for sub in ["", "tests"] {
+        let p = TempDir::new("pxh-py-suffix");
+        let dir = p.0.join(sub);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("calc_test.py"), PASS).unwrap();
+        assert!(detect_test_runner(&p.0).is_some(), "dir={sub:?}");
+        if !python_available() {
+            continue;
+        }
+        let (out, ok) = handle_test(&p.0, true).unwrap();
+        assert!(ok && out.contains("Ran 1 test"), "{out}");
+        // Có cả hai kiểu tên: file *_test.py đang fail không được bị bỏ sót.
+        fs::write(dir.join("test_ok.py"), PASS).unwrap();
+        fs::write(dir.join("calc_test.py"), FAIL).unwrap();
+        let (out, ok) = handle_test(&p.0, true).unwrap();
+        assert!(!ok && out.contains("Ran 2 tests"), "{out}");
+    }
+}
+
+#[test]
+fn test_python_tests_in_root_and_tests_dir_all_run() {
+    use pxh::engine::verify::{run_check, Check};
+    use pxh::services::engineering::detect_test_runner;
+
+    let body = |ok: &str| {
+        format!("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue({ok})\n")
+    };
+    for package in [false, true] {
+        let p = TempDir::new("pxh-py-both");
+        let sub = p.0.join("tests");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(p.0.join("test_root.py"), body("True")).unwrap();
+        fs::write(sub.join("test_sub.py"), body("False")).unwrap();
+        if package {
+            fs::write(sub.join("__init__.py"), "").unwrap();
+        }
+        // Package thì một lần chạy từ root đã đủ; không thì cần chạy riêng cho tests/.
+        assert_eq!(
+            detect_test_runner(&p.0).unwrap().runs().count(),
+            if package { 1 } else { 2 }
+        );
+        if !python_available() {
+            continue;
+        }
+        let (out, ok) = handle_test(&p.0, true).unwrap();
+        assert!(!ok, "test fail trong tests/ không được bị bỏ sót: {out}");
+        let e = run_check(&p.0, &Check::TestRunner);
+        assert!(!e.passed && e.excerpt.contains("test_sub"), "{}", e.excerpt);
+
+        fs::write(sub.join("test_sub.py"), body("True")).unwrap();
+        assert!(handle_test(&p.0, true).unwrap().1);
+        assert!(run_check(&p.0, &Check::TestRunner).passed);
+    }
+}

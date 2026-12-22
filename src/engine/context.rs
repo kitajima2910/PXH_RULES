@@ -88,6 +88,21 @@ pub struct CompiledContext {
     pub dropped_for_budget: Vec<String>,
 }
 
+impl ContextItem {
+    /// `path` hoặc `path:từ-đến,từ-đến` khi chỉ trích đoạn.
+    pub fn location(&self) -> String {
+        if self.ranges.is_empty() {
+            return self.name.clone();
+        }
+        let lines: Vec<String> = self
+            .ranges
+            .iter()
+            .map(|r| format!("{}-{}", r[0], r[1]))
+            .collect();
+        format!("{}:{}", self.name, lines.join(","))
+    }
+}
+
 pub fn est_tokens(bytes: usize) -> usize {
     bytes.div_ceil(4)
 }
@@ -620,19 +635,7 @@ pub fn render(ctx: &CompiledContext) -> String {
         l.push(format!(
             "  [{:<6}] {} (~{} tok) - {}",
             i.kind,
-            if i.ranges.is_empty() {
-                i.name.clone()
-            } else {
-                format!(
-                    "{}:{}",
-                    i.name,
-                    i.ranges
-                        .iter()
-                        .map(|r| format!("{}-{}", r[0], r[1]))
-                        .collect::<Vec<_>>()
-                        .join(",")
-                )
-            },
+            i.location(),
             i.est_tokens,
             i.reason
         ));

@@ -448,6 +448,13 @@ pub fn handle_engine(
                 r.id,
                 ready.len()
             )];
+            if !stale.is_empty() && ready.iter().any(|t| t.title == "Report") {
+                l.push(
+                    "TRƯỚC HẾT chạy lại các kết quả đã hết hạn (Report bị chặn cho tới khi xong):"
+                        .into(),
+                );
+                l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
+            }
             for t in ready {
                 l.push(format!(
                     "\n>> {} ({}, tier {}, đã thử {} lần)",
@@ -467,7 +474,7 @@ pub fn handle_engine(
                 ));
             }
             l.push(format!(
-                "\nContext cần nạp (đã chọn sẵn, đừng đọc thêm toàn repo): {}",
+                "\nContext cần nạp (đã chọn sẵn, đừng đọc thêm toàn repo; `file:từ-đến` = chỉ đọc các dòng đó, số dòng tính lúc tạo plan): {}",
                 r.context.items.join(", ")
             ));
             Ok(l.join("\n"))
@@ -484,7 +491,7 @@ pub fn handle_engine(
         }
         EngineAction::Complete { task, note, run } => {
             let mut r = load(project_root, run.as_deref())?;
-            let msg = r.complete_task(&task, &note)?;
+            let msg = r.complete_task(project_root, &task, &note)?;
             save(project_root, &mut r)?;
             Ok(msg)
         }

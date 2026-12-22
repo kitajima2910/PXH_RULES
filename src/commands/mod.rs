@@ -483,10 +483,9 @@ pub fn handle_test(project_root: &Path, run: bool) -> Result<(String, bool)> {
     match detect_test_runner(project_root) {
         Some(r) => Ok((
             format!(
-                "Detected Test Runner: {} (`{} {}`)\nBinary Available: {}\nVerification Status: Not Verified (pass `--run` to execute)",
+                "Detected Test Runner: {} (`{}`)\nBinary Available: {}\nVerification Status: Not Verified (pass `--run` to execute)",
                 r.name,
-                r.command,
-                r.args.join(" "),
+                r.command_line(),
                 r.available
             ),
             true,

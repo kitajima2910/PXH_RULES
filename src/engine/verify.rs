@@ -8,7 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::exec::{focus_lines, pass_excerpt, run_with_timeout};
-use crate::services::engineering::{audit_project_docs, detect_test_runner, ran_no_tests};
+use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
+use crate::services::engineering::{audit_project_docs, detect_test_runner};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 const EXCERPT_CHARS: usize = 1500;
@@ -235,9 +236,11 @@ fn exec_evidence(check: &Check, root: &Path, program: &str, args: &[String]) -> 
     } else {
         focus_lines(&r.output, EXCERPT_CHARS)
     };
-    let no_tests = r.success && ran_no_tests(&r.output);
+    let no_tests = r.success && program != "git" && ran_no_tests(&r.output, args);
     let excerpt = if no_tests {
-        format!("error: không có test nào được chạy\n{excerpt}")
+        format!(
+            "error: {NO_TESTS_HINT}. Check ghi sai tên test thì `pxh engine rm-check` rồi `add-check` lại\n{excerpt}"
+        )
     } else {
         excerpt
     };

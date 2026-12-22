@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::engine::testcount::executed;
+
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
@@ -77,6 +79,10 @@ impl FailureLines {
             let line = std::mem::take(&mut self.partial);
             if is_test_failure(&String::from_utf8_lossy(&line)) {
                 self.remaining = LINES_AFTER_FAILURE + 1;
+            }
+            // Dòng tổng kết ở giữa (nhiều target/package) cần cho việc đếm số test đã chạy.
+            if self.remaining == 0 && executed(&String::from_utf8_lossy(&line)).is_some() {
+                self.remaining = 1;
             }
             if self.remaining > 0 {
                 self.remaining -= 1;
@@ -600,6 +606,21 @@ mod tests {
         assert!(e.contains("200 passed") && e.contains("100 passed"), "{e}");
         assert!(e.chars().count() <= 510);
         assert_eq!(pass_excerpt("OK", 500), "OK");
+    }
+
+    #[test]
+    fn test_counts_in_the_middle_of_huge_output_survive() {
+        let noise = "warning: unused variable\n".repeat(MAX_OUTPUT_BYTES / 10);
+        let zero = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured\n";
+        let one = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n";
+        for (middle, no_tests) in [(one, false), (zero, true)] {
+            let full = format!("{noise}{middle}{noise}{zero}");
+            let kept = read_capped(std::io::Cursor::new(full.into_bytes()))
+                .join()
+                .unwrap();
+            let out = String::from_utf8(kept).unwrap();
+            assert_eq!(crate::engine::testcount::ran_no_tests(&out, &[]), no_tests);
+        }
     }
 
     #[test]

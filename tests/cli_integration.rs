@@ -1067,3 +1067,32 @@ fn test_doc_sync_accepts_percent_encoded_links() {
         .iter()
         .any(|i| i.contains("AF%E8") || i.contains("my%20")));
 }
+
+#[test]
+fn test_cargo_run_with_zero_tests_is_not_a_pass() {
+    use pxh::engine::verify::{run_check, Check};
+
+    let proj = TempDir::new("pxh-zero-tests");
+    fs::create_dir_all(proj.0.join("src")).unwrap();
+    fs::write(
+        proj.0.join("Cargo.toml"),
+        "[package]\nname = \"zero\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    let lib = proj.0.join("src").join("lib.rs");
+    fs::write(&lib, "pub fn f() {}\n").unwrap();
+
+    let e = run_check(&proj.0, &Check::TestRunner);
+    assert!(!e.passed && e.exit_code == Some(0), "{e:?}");
+    assert!(e.excerpt.contains("không có test nào được chạy"));
+    let (report, ok) = pxh::services::engineering::run_detected_tests(&proj.0).unwrap();
+    assert!(!ok && report.contains("No Tests Ran"), "{report}");
+
+    fs::write(&lib, "#[test]\nfn adds() {}\n").unwrap();
+    let cmd = |filter: &str| Check::Command {
+        program: "cargo".into(),
+        args: ["test", "--lib", filter].map(String::from).to_vec(),
+    };
+    assert!(run_check(&proj.0, &cmd("adds")).passed);
+    assert!(!run_check(&proj.0, &cmd("go_sai_ten")).passed);
+}

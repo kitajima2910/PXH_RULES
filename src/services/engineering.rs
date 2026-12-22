@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::assets::DOC_TEMPLATES;
+use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::error::{PxhError, Result};
 
 #[derive(Debug, Clone)]
@@ -282,13 +283,6 @@ fn unittest_runs(root: &Path, files: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// unittest trước Python 3.12 thoát mã 0 cả khi không chạy test nào: đó không phải là pass.
-pub fn ran_no_tests(output: &str) -> bool {
-    output
-        .lines()
-        .any(|l| l.trim_start().starts_with("Ran 0 tests"))
-}
-
 pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
     let Some(runner) = detect_test_runner(project_root) else {
         return Ok((
@@ -312,6 +306,7 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
 
     // Chạy hết mọi lần, kể cả khi một lần fail, để báo cáo đủ lỗi.
     let mut ok = true;
+    let mut no_tests = false;
     let mut text = Vec::new();
     for args in runner.runs() {
         let output = Command::new(crate::engine::exec::resolve_program(&runner.command))
@@ -319,19 +314,23 @@ pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
             .current_dir(project_root)
             .output()?;
         ok &= output.status.success();
-        for part in [&output.stdout, &output.stderr] {
-            let part = String::from_utf8_lossy(part);
-            ok &= !ran_no_tests(&part);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        no_tests |= ran_no_tests(&format!("{stdout}\n{stderr}"), args);
+        for part in [stdout, stderr] {
             if !part.trim().is_empty() {
                 text.push(part.trim().to_string());
             }
         }
     }
-    let status = if ok {
-        "Verified"
+    let status = if !ok {
+        "Not Verified (Tests Failed)".to_string()
+    } else if no_tests {
+        format!("Not Verified (No Tests Ran)\nReason: {NO_TESTS_HINT}")
     } else {
-        "Not Verified (Tests Failed)"
+        "Verified".to_string()
     };
+    let ok = ok && !no_tests;
     let report = format!(
         "Runner: {} ({})\nVerification Status: {}\n--- Output ---\n{}",
         runner.name,

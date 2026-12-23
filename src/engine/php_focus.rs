@@ -165,13 +165,14 @@ fn push(out: &mut Vec<Block>, head: String, body: Vec<String>) {
     }
 }
 
-/// `   FAILED  Tests\CartTest > adds prices            RuntimeException   `
+/// `   FAILED  Tests\CartTest > adds prices            RuntimeException   `; tên dài thì chỉ còn hai
+/// khoảng trắng trước tên lớp.
 fn pest_head(l: &str) -> Option<(String, Option<&str>)> {
     let r = l.trim().strip_prefix("FAILED  ")?;
     if !r.contains(" > ") {
         return None;
     }
-    let (name, class) = match r.split_once("   ") {
+    let (name, class) = match r.split_once("  ") {
         Some((n, c)) => (n, Some(c.trim())),
         None => (r, None),
     };
@@ -261,6 +262,20 @@ mod tests {
         assert_eq!(headline(&once), "FAILED  Tests\\CartTest > adds prices");
         assert_eq!(failing_names(&raw).len(), 2);
         assert_eq!(php_focus(&once, 1500).as_deref(), Some(once.as_str()));
+    }
+
+    #[test]
+    fn long_pest_name_is_separate_from_the_exception_class() {
+        let head = pest_head(
+            "   FAILED  Tests\\A > it shows an error when it cannot be c…  AssertionFailedError   ",
+        );
+        assert_eq!(
+            head,
+            Some((
+                "FAILED  Tests\\A > it shows an error when it cannot be c…".into(),
+                Some("AssertionFailedError")
+            ))
+        );
     }
 
     #[test]

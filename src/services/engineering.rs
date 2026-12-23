@@ -5,6 +5,7 @@ use std::process::Command;
 use crate::assets::DOC_TEMPLATES;
 use crate::engine::exec::strip_ansi;
 use crate::engine::jvm::{is_wrapper, no_background, wrapper_file};
+use crate::engine::pao;
 use crate::engine::repo::Stamps;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::engine::verify::safe_join;
@@ -490,6 +491,7 @@ Reason: {}",
         .output()?;
         ok &= output.status.success();
         let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
+        let stdout = pao::expand(&stdout).unwrap_or(stdout);
         let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));
         no_tests |= ran_no_tests(&format!("{stdout}\n{stderr}"), args);
         for part in [stdout, stderr] {

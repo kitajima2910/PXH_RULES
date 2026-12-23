@@ -8,11 +8,14 @@ use std::time::{Duration, Instant};
 
 use crate::engine::js_focus::{failing_tests, js_focus};
 use crate::engine::jvm;
+use crate::engine::pao;
 use crate::engine::php_focus::{self, php_focus};
 use crate::engine::testcount::executed;
 use crate::engine::unittest_focus::{is_summary, unittest_focus};
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+/// JSON phải còn nguyên mới đọc được; vài trăm test lỗi đã là 400 KB.
+const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct ExecResult {
@@ -26,7 +29,7 @@ pub struct ExecResult {
 
 fn read_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
-        let half = MAX_OUTPUT_BYTES / 2;
+        let mut half = MAX_OUTPUT_BYTES / 2;
         let mut buf = Vec::new();
         let mut last: Vec<u8> = Vec::new();
         let mut middle = FailureLines::default();
@@ -35,6 +38,9 @@ fn read_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>
         while let Ok(n) = r.read(&mut chunk) {
             if n == 0 {
                 break;
+            }
+            if buf.is_empty() && chunk[..n].starts_with(pao::PREFIX) {
+                half = MAX_JSON_BYTES / 2;
             }
             // Vẫn đọc hết để tiến trình con không bị block, nhưng chỉ giữ phần đầu, phần cuối (dòng
             // tổng kết của test runner) và các đoạn báo fail ở giữa.
@@ -237,7 +243,12 @@ pub fn run_with_timeout(
     timeout: Duration,
 ) -> ExecResult {
     let start = Instant::now();
-    let spawned = Command::new(resolve_in(cwd, program))
+    let mut command = Command::new(resolve_in(cwd, program));
+    if program == "php" {
+        // Pest cắt tên test theo bề rộng terminal; hai test khác nhau có thể thành trùng tên.
+        command.env("COLUMNS", "300");
+    }
+    let spawned = command
         .args(args)
         .args(jvm::no_background(program))
         .current_dir(cwd)
@@ -290,6 +301,10 @@ pub fn run_with_timeout(
                 output.push_str(s.trim());
             }
         }
+    }
+
+    if let Some(text) = pao::expand(&output) {
+        output = text;
     }
 
     ExecResult {
@@ -540,6 +555,32 @@ fn pytest_focus(s: &str, max: usize) -> Option<String> {
     (!out.is_empty()).then(|| out.trim_end().to_string())
 }
 
+const MIN_CLIPPED: usize = 80;
+
+/// Phần dài tối đa `max` ký tự của một dòng, lấy quanh dấu hiệu lỗi đầu tiên.
+fn clip(l: &str, max: usize) -> String {
+    let lower = l.to_ascii_lowercase();
+    let at = FAILURE_MARKERS
+        .iter()
+        .filter_map(|m| lower.find(m))
+        .min()
+        .map_or(0, |b| lower[..b].chars().count());
+    let room = max.saturating_sub(6);
+    let start = if at + room / 2 <= room {
+        0
+    } else {
+        at - room / 4
+    };
+    let part: String = l.chars().skip(start).take(room).collect();
+    let before = if start > 0 { "..." } else { "" };
+    let after = if start + room < l.chars().count() {
+        "..."
+    } else {
+        ""
+    };
+    format!("{before}{part}{after}")
+}
+
 /// Trích các dòng quanh chỗ lỗi (kèm 1 dòng trước, 3 dòng sau), tối đa `max` ký tự.
 /// Output ngắn thì giữ nguyên; không có dấu hiệu lỗi thì lấy phần đuôi.
 pub fn focus_lines(s: &str, max: usize) -> String {
@@ -552,6 +593,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
         .or_else(|| php_focus(s, max))
         .or_else(|| js_focus(s, max))
         .or_else(|| jvm::jvm_focus(s, max))
+        .filter(|p| !p.trim().is_empty())
     {
         return p;
     }
@@ -582,7 +624,12 @@ pub fn focus_lines(s: &str, max: usize) -> String {
                 out.push_str("...\n");
             }
             gap = false;
-            if out.chars().count() + l.chars().count() + 1 > max {
+            let left = max.saturating_sub(out.chars().count() + 1);
+            if l.chars().count() > left {
+                // Dòng quá dài (JSON, code đã nén) thì cắt bớt, đừng để mất cả lỗi.
+                if out.is_empty() || left >= MIN_CLIPPED && is_failure_line(l) {
+                    out.push_str(&clip(l, left));
+                }
                 break;
             }
             out.push_str(l);
@@ -613,6 +660,27 @@ mod tests {
         let f = focus_lines(&out, 400);
         assert!(f.contains("not ok 81") && f.contains("hi-there"));
         assert!(!f.contains("duration_ms 79"));
+    }
+
+    #[test]
+    fn very_long_lines_never_leave_the_excerpt_empty() {
+        let head = format!("{{\"ok\":[{}]", "1,".repeat(3000));
+        let line = format!(
+            "{head},\"message\":\"Error: no such table ứ\",{}}}",
+            "2,".repeat(3000)
+        );
+        let f = focus_lines(&line, 600);
+        assert!(
+            f.contains("no such table") && f.chars().count() <= 600,
+            "{f}"
+        );
+        let f = focus_lines(&format!("boot\n{line}\nend"), 600);
+        assert!(
+            f.contains("no such table") && f.chars().count() <= 600,
+            "{f}"
+        );
+        // Lần rút gọn thứ hai vẫn còn lỗi.
+        assert!(focus_lines(&f, 200).contains("no such table"));
     }
 
     #[test]

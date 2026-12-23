@@ -16,6 +16,7 @@ pub mod fingerprint;
 pub mod intent;
 pub mod js_focus;
 pub mod jvm;
+pub mod pao;
 pub mod php_focus;
 pub mod plan;
 pub mod recovery;

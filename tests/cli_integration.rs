@@ -1236,6 +1236,54 @@ fn test_silent_failure_is_explained() {
 }
 
 #[test]
+fn test_missing_node_modules_is_not_a_test_failure() {
+    use pxh::services::engineering::run_detected_tests;
+
+    let proj = TempDir::new("pxh-not-installed");
+    let pkg = |script: &str| {
+        let raw = format!(
+            r#"{{"scripts":{{"test":"{script}"}},"devDependencies":{{"khongcotool":"1"}}}}"#
+        );
+        fs::write(proj.0.join("package.json"), raw).unwrap();
+        run_detected_tests(&proj.0).unwrap()
+    };
+    let (report, ok) = pkg("khongcotool --run");
+    assert!(!ok);
+    assert!(report.contains("Tests Could Not Start"), "{report}");
+    assert!(report.contains("cần `npm install`"), "{report}");
+    // Test chạy được và fail thì vẫn là test fail.
+    fs::write(
+        proj.0.join("t.js"),
+        "console.log('not ok 1 - a');process.exit(1)\n",
+    )
+    .unwrap();
+    let (report, ok) = pkg("node t.js");
+    assert!(!ok && report.contains("Tests Failed"), "{report}");
+}
+
+#[test]
+fn test_github_pages_are_not_broken_links() {
+    use pxh::services::engineering::audit_project_docs;
+
+    let proj = TempDir::new("pxh-gh-links");
+    let root = &proj.0;
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(
+        root.join("README.md"),
+        "[1](../../security/policy) [2](../../issues?q=is) [3](../../secret.md) [4](../issues)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/a.md"),
+        "[1](../../../issues) [2](../../issues)\n",
+    )
+    .unwrap();
+    let issues = audit_project_docs(root).issues;
+    assert_eq!(issues.len(), 3, "{issues:?}");
+    assert!(!issues.iter().any(|i| i.contains("security/policy")));
+}
+
+#[test]
 fn test_doc_links_without_extension_and_web_apps_with_three() {
     use pxh::services::engineering::audit_project_docs;
     use pxh::services::project::detect_project_context;

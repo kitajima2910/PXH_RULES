@@ -571,6 +571,36 @@ fn confirm_functions(symbols: &mut Symbols, files: &[SourceFile]) {
     }
 }
 
+const IMPORTING_FILES: usize = 2;
+
+fn rank(cands: &mut [Candidate]) {
+    cands.sort_by(|a, b| {
+        b.direct
+            .cmp(&a.direct)
+            .then(b.score.cmp(&a.score))
+            .then(a.bytes.cmp(&b.bytes))
+            .then(a.rel.cmp(&b.rel))
+    });
+}
+
+/// `source` (JS/TS) import file `rel` bằng đường dẫn tương đối: `from './Route.js'`, `require('../a')`.
+fn imports(source: &str, rel: &str) -> bool {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+    source
+        .lines()
+        .filter(|l| l.contains("from ") || l.contains("require(") || l.contains("import "))
+        .filter_map(|l| {
+            let start = l.find(['\'', '"'])? + 1;
+            let end = start + l[start..].find(['\'', '"'])?;
+            l[start..end].starts_with('.').then(|| &l[start..end])
+        })
+        .any(|p| {
+            let last = p.rsplit('/').next().unwrap_or(p);
+            last == base || last == stem || last.strip_suffix(".js") == Some(stem)
+        })
+}
+
 fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt: &str) -> Sources {
     let prompt_lc = prompt.to_lowercase();
     let mut symbols = Symbols::from_prompt(prompt);
@@ -582,6 +612,11 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
     });
     large.truncate(MAX_LARGE_LISTED);
     confirm_functions(&mut symbols, &files);
+    let about_types = ["type", "kiểu", "d.ts", "intellisense"]
+        .iter()
+        .any(|w| prompt_lc.contains(w));
+    // Chỉ khai báo kiểu cho code nằm ở file khác.
+    let only_declares = |lc_rel: &str| lc_rel.ends_with(".d.ts") && !about_types;
     let mut total_bytes = 0usize;
     let mut scans = Vec::new();
     for (rel, path, len) in files {
@@ -603,7 +638,7 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
                 .filter(|t| is_identifier_use(&lc_content, t))
                 .cloned()
                 .collect(),
-            defined: if is_doc(&lc_rel) {
+            defined: if is_doc(&lc_rel) || only_declares(&lc_rel) {
                 BTreeSet::new()
             } else {
                 symbols.defined_in(&content)
@@ -653,6 +688,7 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         let lc_rel = f.rel.to_lowercase();
         let mut score = 0usize;
         let mut matched = Vec::new();
+        let mut defines = None;
         // Định danh hiếm (vd. `inclusive_range`) xuất hiện trong nội dung là tín hiệu rất đặc hiệu.
         let mut ident_hit = false;
         for (k, t) in terms.iter().enumerate() {
@@ -673,7 +709,9 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         matched.extend(f.soft);
         // Tài liệu và test thường nhắc nhiều từ khóa hơn chính đoạn code cần sửa.
         if score > 1
-            && ((is_doc(&lc_rel) && !about_docs) || (is_test_path(&lc_rel) && !about_tests))
+            && ((is_doc(&lc_rel) && !about_docs)
+                || (is_test_path(&lc_rel) && !about_tests)
+                || only_declares(&lc_rel))
         {
             score /= 2;
         }
@@ -687,6 +725,8 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         // File định nghĩa hàm/lớp được nêu trong prompt gần như chắc chắn là nơi cần đọc.
         if !f.defined.is_empty() {
             score += 8 + 2 * f.defined.len().min(4);
+            let names: Vec<&str> = f.defined.iter().map(String::as_str).collect();
+            defines = Some(format!("định nghĩa `{}`", names.join("`, `")));
         }
         // Tên module đứng riêng trong prompt (vd. "setutils: ...").
         let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
@@ -703,6 +743,7 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         let need = if distinct >= 4 { 2 } else { 1 };
         let relevant =
             direct || module || ident_hit || !f.defined.is_empty() || matched.len() >= need;
+        matched.extend(defines);
         // Prompt nêu đúng tên hàm/lớp có trong project: file không hề nhắc tới tên đó chỉ là nhiễu.
         let off_topic = !defined_anywhere.is_empty()
             && !named
@@ -719,13 +760,31 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
             });
         }
     }
-    cands.sort_by(|a, b| {
-        b.direct
-            .cmp(&a.direct)
-            .then(b.score.cmp(&a.score))
-            .then(a.bytes.cmp(&b.bytes))
-            .then(a.rel.cmp(&b.rel))
-    });
+    rank(&mut cands);
+    // Lỗi thấy ở một hàm thường nằm trong file mà file của hàm đó import.
+    let leading: String = cands
+        .iter()
+        .take(IMPORTING_FILES)
+        .filter_map(|c| fs::read_to_string(&c.path).ok())
+        .collect();
+    let is_code = |c: &Candidate| {
+        let lc_rel = c.rel.to_lowercase();
+        !is_doc(&lc_rel) && !is_test_path(&lc_rel) && !lc_rel.ends_with(".d.ts")
+    };
+    // Chỉ đưa lên trên tài liệu và test; mã nguồn khớp prompt hơn vẫn đứng trước.
+    let below = cands
+        .iter()
+        .filter(|c| !c.direct && !is_code(c))
+        .map(|c| c.score)
+        .max()
+        .unwrap_or(0);
+    for c in cands.iter_mut().skip(1) {
+        if c.score <= below && is_code(c) && imports(&leading, &c.rel) {
+            c.score = below + 1;
+            c.matched.push("được file xếp đầu import".to_string());
+        }
+    }
+    rank(&mut cands);
     Sources {
         cands,
         total_bytes,
@@ -1401,6 +1460,42 @@ mod tests {
             compile_for(&root, "Sửa data.json").large_files[0],
             "data.json"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imported_file_beats_docs_and_type_declarations() {
+        assert!(imports("import Route from './Route.js';", "src/Route.js"));
+        assert!(imports("import { a } from '../lib/a.js'", "lib/a.ts"));
+        assert!(imports("const a = require(\"./a\")", "lib/a.js"));
+        assert!(!imports("import Route from 'route';", "src/route.js"));
+        assert!(!imports("import x from './Router.js';", "src/Route.js"));
+
+        let root = js_project("imports");
+        let put = |p: &str, s: &str| fs::write(root.join(p), s).unwrap();
+        put(
+            "lib/finder.js",
+            "import Leaf from './leaf.js';\nexport function locate(url) {\n  return new Leaf(url);\n}\n",
+        );
+        put(
+            "lib/leaf.js",
+            "// used by locate()\nexport default class Leaf {\n  url;\n}\n",
+        );
+        put(
+            "lib/finder.d.ts",
+            "export function locate(url: string): string;\n",
+        );
+        put("GUIDE.md", "locate url browser malformed locate url\n");
+        let ctx = compile_for(&root, "locate() ném lỗi khi url của browser bị malformed");
+        let at = |n: &str| ctx.items.iter().position(|i| i.name == n);
+        assert_eq!(
+            at("lib/finder.js").map(|i| ctx.items[i].reason.contains("định nghĩa `locate`")),
+            Some(true)
+        );
+        let leaf = at("lib/leaf.js").expect("file được import phải có mặt");
+        for other in ["lib/finder.d.ts", "GUIDE.md"] {
+            assert!(at(other).is_none_or(|i| i > leaf), "{other}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 

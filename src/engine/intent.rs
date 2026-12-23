@@ -60,6 +60,12 @@ const REQUESTS: &[&str] = &[
     "turn",
     "write",
     "provide",
+    "use",
+    "change",
+    "switch",
+    "convert",
+    "dùng",
+    "sử dụng",
 ];
 /// Các mở đầu đủ rõ để thắng cả từ khóa read-only phía sau ("cho phép người dùng kiểm tra đơn hàng").
 const CLEAR_REQUESTS: &[&str] = &[
@@ -203,19 +209,113 @@ const READ_OPENINGS: &[&str] = &[
     "mình ",
 ];
 
-/// Câu kể một triệu chứng, không phải câu hỏi: người dùng đang báo lỗi.
-fn symptom(lower: &str) -> bool {
-    let s = lower.replace('’', "'");
+/// Câu hỏi hoặc câu muốn biết, muốn xem.
+fn asks(s: &str) -> bool {
     let end = s.trim_end_matches(['.', '!', ' ']);
-    let asks = s.contains('?')
+    s.contains('?')
         || [" không", " chưa", " ko", " nào", " gì", " sao"]
             .iter()
             .any(|q| end.ends_with(q))
         || [" nào ", " khi nào", " có phải "]
             .iter()
             .any(|q| s.contains(q))
-        || READ_OPENINGS.iter().any(|o| s.starts_with(o));
-    if asks {
+        || READ_OPENINGS.iter().any(|o| s.starts_with(o))
+}
+
+/// "A thay vì B": hoặc là kết quả sai so với mong đợi, hoặc là yêu cầu đổi cách làm.
+const CONTRASTS: &[&str] = &[" thay vì ", " instead of ", " rather than "];
+/// Động từ kể kết quả của phần mềm, đứng trước "thay vì" và sau chủ ngữ.
+const OUTCOMES: &[&str] = &[
+    "trả",
+    "tạo",
+    "mở",
+    "hiện",
+    "hiển thị",
+    "in ra",
+    "ghi",
+    "lưu",
+    "gọi",
+    "nhận",
+    "lấy",
+    "đọc",
+    "gửi",
+    "chạy",
+    "ra",
+    "chuyển",
+    "tính",
+    "chọn",
+    "xóa",
+    "returns",
+    "writes",
+    "creates",
+    "generates",
+    "opens",
+    "shows",
+    "displays",
+    "prints",
+    "renders",
+    "gives",
+    "goes",
+    "sends",
+    "reads",
+    "picks",
+    "selects",
+    "saves",
+    "stores",
+    "redirects",
+    "calls",
+    "uses",
+    "runs",
+    "produces",
+    "outputs",
+    "emits",
+    "takes",
+    "points",
+    "resolves",
+    "deletes",
+    "removes",
+    "gets",
+    "becomes",
+];
+
+/// "nút Lưu mở trang chủ thay vì trang chi tiết": có chủ ngữ rồi mới tới kết quả là báo lỗi. Câu bắt
+/// đầu bằng động từ ("dùng Redis thay vì file") là yêu cầu.
+fn wrong_outcome(lower: &str) -> bool {
+    let s = lower.replace('’', "'");
+    let Some(at) = CONTRASTS.iter().filter_map(|c| s.find(c)).min() else {
+        return false;
+    };
+    let ordered = feature_request(&s) != Request::None
+        || ["hãy ", "please ", "giúp "]
+            .iter()
+            .any(|p| s.starts_with(p))
+        || INTENTS
+            .iter()
+            .flat_map(|(_, kws)| *kws)
+            .any(|k| s.strip_prefix(k).is_some_and(|r| r.starts_with(' ')));
+    if asks(&s) || ordered {
+        return false;
+    }
+    let before = format!(" {} ", s[..at].trim());
+    OUTCOMES.iter().any(|v| {
+        before
+            .find(&format!(" {v} "))
+            // Tiếng Anh chia động từ nên không cần chủ ngữ: "returns null instead of []".
+            .is_some_and(|i| i > 0 || v.is_ascii() && v.ends_with('s'))
+    })
+}
+
+/// Yêu cầu đổi cách làm mà động từ không có trong danh sách nào: "cache in Redis instead of files".
+fn asks_for_contrast(lower: &str) -> bool {
+    let s = lower.strip_prefix("show ").unwrap_or(lower);
+    CONTRASTS.iter().any(|c| lower.contains(c)) && !asks(s)
+}
+
+/// Câu kể một triệu chứng, không phải câu hỏi: người dùng đang báo lỗi.
+fn symptom(lower: &str) -> bool {
+    let s = lower.replace('’', "'");
+    let end = s.trim_end_matches(['.', '!', ' ']);
+    if asks(&s) {
         return false;
     }
     let padded = format!(" {end} ");
@@ -498,7 +598,9 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
     let lower = prompt.trim().to_lowercase();
     let tokens = tokenize(&lower);
 
-    let scores = score_table(&lower, &tokens, INTENTS);
+    // "thay vì" không phải động từ "thay".
+    let verbs = lower.replace("thay vì", " ");
+    let scores = score_table(&verbs, &tokenize(&verbs), INTENTS);
     // Thứ tự trong INTENTS là thứ tự ưu tiên khi hòa điểm (max_by_key lấy phần tử cuối nên duyệt ngược).
     let best = scores
         .iter()
@@ -522,6 +624,8 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         ("Analyze", 0.5, true)
     } else if ask_score > 0 && ask_score >= best.1 {
         ("Ask", (0.5 + 0.1 * ask_score as f32).min(0.9), true)
+    } else if ask_score == 0 && (best.1 == 0 || best.0 == "Build") && wrong_outcome(&lower) {
+        ("Debug", 0.6, true)
     } else if ask_score == 0
         && request != Request::None
         && (best.1 == 0 || request == Request::Clear && !matches!(best.0, "Debug" | "Build"))
@@ -529,6 +633,8 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         ("Build", 0.6, true)
     } else if best.1 == 0 && ask_score == 0 && symptom(&lower) {
         ("Debug", 0.6, true)
+    } else if best.1 == 0 && ask_score == 0 && asks_for_contrast(&lower) {
+        ("Build", 0.6, true)
     } else if best.1 == 0 {
         ("Ask", 0.3, false)
     } else {
@@ -767,6 +873,41 @@ mod tests {
             "select() có ném QueryException không",
             "show functions that cannot return",
             "review the code that throws",
+        ] {
+            assert!(classify(p, "tools").read_only, "{p}");
+        }
+    }
+
+    #[test]
+    fn contrast_is_a_bug_report_or_a_request() {
+        for p in [
+            "Lệnh X tạo ra file tên là 1 thay vì file mặc định",
+            "nút Lưu mở trang chủ thay vì trang chi tiết",
+            "generate writes a file named 1 instead of ziggy.d.ts",
+            "route() returns the home url instead of the post url",
+            "returns null instead of an empty list",
+        ] {
+            check(p, "Debug", false);
+        }
+        for p in [
+            "dùng Redis thay vì file cho cache",
+            "thêm lệnh export tạo file CSV thay vì JSON",
+            "use Redis instead of files for the cache",
+            "cache in Redis instead of files",
+            "show 20 rows instead of 10",
+            "hiển thị 20 dòng thay vì 10",
+            "change the default port",
+        ] {
+            check(p, "Build", false);
+        }
+        for p in [
+            "why does route() return the home url instead of the post url",
+            "vì sao nút Lưu mở trang chủ thay vì trang chi tiết",
+            "is it better to use Redis instead of files",
+            "review code trả về null thay vì 0",
+            "tôi muốn hiểu khi nào hàm trả về null thay vì 0",
+            "có nên dùng Redis thay vì file không",
+            "which function returns null instead of throwing",
         ] {
             assert!(classify(p, "tools").read_only, "{p}");
         }

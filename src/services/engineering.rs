@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::assets::DOC_TEMPLATES;
-use crate::engine::exec::strip_ansi;
+use crate::engine::exec::{launch_failure, strip_ansi};
 use crate::engine::jvm::{is_wrapper, no_background, wrapper_file};
 use crate::engine::pao;
 use crate::engine::repo::Stamps;
@@ -513,6 +513,7 @@ Reason: {}",
     // Chạy hết mọi lần, kể cả khi một lần fail, để báo cáo đủ lỗi.
     let mut ok = true;
     let mut no_tests = false;
+    let mut not_launched = None;
     let mut text = Vec::new();
     for args in runner.runs() {
         let output = Command::new(crate::engine::exec::resolve_in(
@@ -528,13 +529,29 @@ Reason: {}",
         let stdout = pao::expand(&stdout).unwrap_or(stdout);
         let stderr = strip_ansi(&String::from_utf8_lossy(&output.stderr));
         no_tests |= ran_no_tests(&format!("{stdout}\n{stderr}"), args);
+        if !output.status.success() && not_launched.is_none() {
+            let all = format!("{stdout}\n{stderr}");
+            not_launched = if all.trim().is_empty() {
+                let code = output.status.code();
+                let code = code.map_or("không rõ".to_string(), |c| c.to_string());
+                Some(format!("lệnh thoát với mã {code} mà không in gì ra"))
+            } else {
+                launch_failure(&all).map(|l| l.trim_end_matches([',', '.']).to_string())
+            };
+        }
         for part in [stdout, stderr] {
             if !part.trim().is_empty() {
                 text.push(part.trim().to_string());
             }
         }
     }
-    let status = if !ok {
+    let status = if let Some(why) = not_launched {
+        let install = runner_select::js_install_hint(project_root)
+            .filter(|_| runner.command == "npm")
+            .map(|cmd| format!(" (chưa có node_modules, cần `{cmd}`)"))
+            .unwrap_or_default();
+        format!("Not Verified (Tests Could Not Start)\nReason: {why}{install}. Đây là lỗi môi trường, không phải lỗi code")
+    } else if !ok {
         "Not Verified (Tests Failed)".to_string()
     } else if no_tests {
         format!("Not Verified (No Tests Ran)\nReason: {NO_TESTS_HINT}")
@@ -665,12 +682,54 @@ fn link_ok(project_root: &Path, parent: &Path, link: &str) -> bool {
         // gốc project thì đọc trên GitHub, nơi link như vậy hỏng thật.
         let page = link.split('?').next().unwrap_or(link).trim_end_matches('/');
         return link_exists(parent, link)
-            || parent != project_root && link_exists(parent, &format!("{page}.md"));
+            || parent != project_root && link_exists(parent, &format!("{page}.md"))
+            || is_github_page(project_root, parent, link);
     };
     let path = rooted.split('?').next().unwrap_or(rooted);
     Path::new(path).extension().is_none()
         || link_exists(project_root, rooted)
         || link_exists(&project_root.join("docs"), rooted)
+}
+
+/// Trang của repo trên GitHub, không phải file: `../../security/policy` trong README ở gốc được mở từ
+/// `/<owner>/<repo>/blob/<branch>/` nên trỏ tới `/<owner>/<repo>/security/policy`.
+fn is_github_page(project_root: &Path, parent: &Path, link: &str) -> bool {
+    const PAGES: &[&str] = &[
+        "actions",
+        "blob",
+        "commits",
+        "compare",
+        "contributors",
+        "discussions",
+        "fork",
+        "graphs",
+        "issues",
+        "labels",
+        "milestones",
+        "network",
+        "packages",
+        "projects",
+        "pull",
+        "pulls",
+        "raw",
+        "releases",
+        "security",
+        "stargazers",
+        "tags",
+        "tree",
+        "wiki",
+    ];
+    let Ok(inside) = parent.strip_prefix(project_root) else {
+        return false;
+    };
+    let mut rest = link.strip_prefix("./").unwrap_or(link);
+    let mut ups = 0;
+    while let Some(r) = rest.strip_prefix("../") {
+        rest = r;
+        ups += 1;
+    }
+    let page = rest.split(['/', '?']).next().unwrap_or(rest);
+    ups == inside.components().count() + 2 && PAGES.contains(&page)
 }
 
 /// Link trong Markdown có thể được mã hóa phần trăm (`%E6%9C%AF.md`, `my%20file.md`) và có `?query`.

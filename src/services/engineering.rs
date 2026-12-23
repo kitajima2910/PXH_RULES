@@ -11,6 +11,7 @@ use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::engine::verify::safe_join;
 use crate::error::{PxhError, Result};
 use crate::services::npm_scripts::{self, Choice};
+use crate::services::runner_select;
 
 #[derive(Debug, Clone)]
 pub struct ProjectDocStatus {
@@ -132,7 +133,46 @@ fn has_binary(cmd: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// Bộ test chính của project.
 pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
+    detect_test_runners(project_root).into_iter().next()
+}
+
+/// Mọi bộ test của project, bộ chính đứng đầu.
+pub fn detect_test_runners(project_root: &Path) -> Vec<TestRunnerInfo> {
+    let python = [
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "pytest.ini",
+        "tox.ini",
+    ]
+    .iter()
+    .any(|f| project_root.join(f).exists());
+    let marked = if python {
+        detect_python(project_root)
+    } else {
+        None
+    };
+    let found: Vec<TestRunnerInfo> = [
+        detect_cargo(project_root),
+        detect_npm(project_root),
+        marked,
+        detect_jvm(project_root),
+        detect_go(project_root),
+        detect_php(project_root),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if found.is_empty() {
+        // Project khác thường kèm vài script Python: chỉ xét khi không có file cấu hình nào.
+        return detect_python(project_root).into_iter().collect();
+    }
+    found
+}
+
+fn detect_cargo(project_root: &Path) -> Option<TestRunnerInfo> {
     if project_root.join("Cargo.toml").exists() {
         return Some(TestRunnerInfo {
             name: "Cargo Test".to_string(),
@@ -145,7 +185,10 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
             ask: None,
         });
     }
+    None
+}
 
+fn detect_npm(project_root: &Path) -> Option<TestRunnerInfo> {
     let pkg_path = project_root.join("package.json");
     if pkg_path.exists() {
         if let Ok(raw) = fs::read_to_string(&pkg_path) {
@@ -180,36 +223,12 @@ pub fn detect_test_runner(project_root: &Path) -> Option<TestRunnerInfo> {
                             ));
                         }
                     }
-                    if let Some(php) = detect_php(project_root) {
-                        let n = format!(
-                            "project còn bộ test PHP không được chạy ở đây; thay đổi PHP cần `pxh engine add-check <task> cmd {}`",
-                            php.command_line()
-                        );
-                        info.note = Some(info.note.map_or(n.clone(), |w| format!("{w}. {n}")));
-                    }
                     return Some(info);
                 }
             }
         }
     }
-
-    let python = [
-        "pyproject.toml",
-        "setup.py",
-        "setup.cfg",
-        "pytest.ini",
-        "tox.ini",
-    ]
-    .iter()
-    .any(|f| project_root.join(f).exists());
-    if python {
-        return detect_python(project_root);
-    }
-    // Project Java/Go thường kèm vài script Python: file build ở gốc mới cho biết test chính.
-    detect_jvm(project_root)
-        .or_else(|| detect_go(project_root))
-        .or_else(|| detect_php(project_root))
-        .or_else(|| detect_python(project_root))
+    None
 }
 
 /// Maven/Gradle: dùng wrapper của project nếu có (đúng phiên bản), không thì bản cài trên máy.
@@ -438,14 +457,29 @@ fn unittest_runs(root: &Path, files: &[String]) -> Vec<Vec<String>> {
 }
 
 pub fn run_detected_tests(project_root: &Path) -> Result<(String, bool)> {
-    let Some(runner) = detect_test_runner(project_root) else {
+    let selection = runner_select::select(project_root, detect_test_runners(project_root));
+    if selection.runners.is_empty() {
         return Ok((
             "Verification Status: Not Verified\nReason: No test runner detected in project."
                 .to_string(),
             true,
         ));
-    };
+    }
+    let mut ok = true;
+    let mut reports: Vec<String> = selection
+        .note
+        .iter()
+        .map(|n| format!("Note: {n}"))
+        .collect();
+    for runner in &selection.runners {
+        let (report, passed) = run_one(project_root, runner)?;
+        ok &= passed;
+        reports.push(report);
+    }
+    Ok((reports.join("\n\n"), ok))
+}
 
+fn run_one(project_root: &Path, runner: &TestRunnerInfo) -> Result<(String, bool)> {
     if runner.needs_install() {
         return Ok((
             format!(
@@ -508,6 +542,9 @@ Reason: {}",
         "Verified".to_string()
     };
     let ok = ok && !no_tests;
+    if text.is_empty() {
+        text.push("(lệnh không in gì ra)".to_string());
+    }
     let notes: String = [runner.note.clone(), stamps.warning(project_root)]
         .into_iter()
         .flatten()
@@ -624,7 +661,11 @@ fn extract_local_links(content: &str) -> Vec<String> {
 /// đuôi file (`/using_pro`) thì đó là đường dẫn trang web, không kiểm tra được nên không báo hỏng.
 fn link_ok(project_root: &Path, parent: &Path, link: &str) -> bool {
     let Some(rooted) = link.strip_prefix('/') else {
-        return link_exists(parent, link);
+        // Trang tài liệu (VitePress, Docusaurus...) viết `./usage/ffmpeg` cho `usage/ffmpeg.md`. File ở
+        // gốc project thì đọc trên GitHub, nơi link như vậy hỏng thật.
+        let page = link.split('?').next().unwrap_or(link).trim_end_matches('/');
+        return link_exists(parent, link)
+            || parent != project_root && link_exists(parent, &format!("{page}.md"));
     };
     let path = rooted.split('?').next().unwrap_or(rooted);
     Path::new(path).extension().is_none()

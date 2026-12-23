@@ -133,7 +133,7 @@ impl Ignored {
 }
 
 /// File mới, đang sửa hoặc đã `git add` so với commit gần nhất. None khi không phải git repo.
-fn changed_files(root: &Path) -> Option<Vec<String>> {
+pub fn changed_files(root: &Path) -> Option<Vec<String>> {
     let mut files = git_paths(root, &["ls-files", "-z", "-o", "--exclude-standard"])?;
     // Không dùng `ls-files -m`: file được ghi lại với nội dung cũ (formatter) cũng bị coi là đã sửa.
     let diff = ["diff", "--name-only", "--relative", "-z"];

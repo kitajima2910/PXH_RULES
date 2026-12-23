@@ -436,7 +436,7 @@ pub fn handle_engine(
                 .iter()
                 .any(|t| t.checks.contains(&Check::TestRunner));
             if !no_baseline && !run.read_only && has_test_check {
-                let before = run_tests(project_root, BASELINE_TIMEOUT);
+                let before = run_tests(project_root, BASELINE_TIMEOUT, true);
                 if crate::engine::baseline::is_real_failure(&before) {
                     let files = crate::engine::repo::crlf_test_data(
                         project_root,

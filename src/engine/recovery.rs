@@ -124,6 +124,20 @@ pub fn decide(
     }
     let repeated = prev_signature.is_some_and(|p| !p.is_empty() && p == sig);
     let exhausted = attempts_at_tier > MAX_RETRIES_PER_TIER;
+    if kind == FailureKind::Timeout {
+        // Phần output in dở khi hết giờ không phải là lỗi: nói rõ là hết giờ, không trích nó như lỗi.
+        let limit = excerpt.lines().next().unwrap_or("hết giờ");
+        let narrow = "thay check bằng lệnh chỉ chạy test liên quan (`pxh engine rm-check <task> <số>`, `pxh engine add-check <task> cmd ...`)";
+        return if repeated || exhausted {
+            Action::AskHuman {
+                reason: format!("lệnh lại hết giờ ({limit}), chưa có kết quả test nào để kết luận; đổi model không giúp được. Người dùng chọn: cho phép {narrow}, hoặc tự chạy cả bộ test bên ngoài"),
+            }
+        } else {
+            Action::Retry {
+                focus: format!("HẾT GIỜ ({limit}): lệnh bị dừng giữa chừng, chưa biết test pass hay fail. Kiểm tra xem thay đổi có gây lặp vô hạn hay treo không; nếu không thì bộ test chỉ là quá lâu: hỏi người dùng để được {narrow}"),
+            }
+        };
+    }
     if repeated || exhausted {
         let why = if repeated {
             "lỗi lặp lại giống hệt lần trước"
@@ -178,6 +192,15 @@ mod tests {
                 focus: "error: boom".into()
             }
         );
+    }
+
+    #[test]
+    fn timeout_is_named_and_never_escalates() {
+        let out = format!("timeout sau 300s\n{}", "INFO: no files (s).\n".repeat(80));
+        let run = |prev| decide(FailureKind::Timeout, "economy", 1, "t", prev, &out);
+        assert!(matches!(run(None), Action::Retry { focus }
+            if focus.contains("HẾT GIỜ (timeout sau 300s)") && !focus.contains("INFO")));
+        assert!(matches!(run(Some("t")), Action::AskHuman { .. }));
     }
 
     #[test]

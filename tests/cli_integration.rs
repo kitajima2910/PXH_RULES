@@ -1159,6 +1159,113 @@ fn test_failure_that_predates_the_change_is_not_blamed_on_it() {
 }
 
 #[test]
+fn test_mixed_project_runs_the_suite_of_the_edited_files() {
+    use pxh::engine::verify::{run_check, Check};
+
+    let proj = TempDir::new("pxh-mixed");
+    let root = &proj.0;
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "{args:?}");
+    };
+    fs::write(root.join(".gitignore"), "target\nCargo.lock\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"mixed\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "#[test]\nfn rust_side() {}\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"test":"khong-co-lenh-nay"},"devDependencies":{"x":"1"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("app.js"), "1;\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "x"]);
+
+    // Chưa sửa gì: bộ thiếu công cụ không che kết quả của bộ chạy được.
+    let e = run_check(root, &Check::TestRunner);
+    assert!(e.passed, "{e:?}");
+    assert!(e.note.unwrap().contains("có bộ test chưa chạy được"));
+
+    fs::write(root.join("app.js"), "2;\n").unwrap();
+    let e = run_check(root, &Check::TestRunner);
+    assert!(!e.passed && e.excerpt.contains("npm install"), "{e:?}");
+
+    git(&["commit", "-qam", "y"]);
+    fs::write(root.join("src/lib.rs"), "#[test]\nfn rust_side2() {}\n").unwrap();
+    let e = run_check(root, &Check::TestRunner);
+    assert!(e.passed, "{e:?}");
+    assert!(e.note.unwrap().contains("chỉ chạy Cargo Test"));
+}
+
+#[test]
+fn test_silent_failure_is_explained() {
+    use pxh::engine::recovery::{classify_failure, FailureKind};
+    use pxh::engine::verify::{run_check, Check};
+
+    let proj = TempDir::new("pxh-silent");
+    fs::write(proj.0.join("jest.js"), "process.exit(3)\n").unwrap();
+    fs::write(proj.0.join("check.js"), "process.exit(3)\n").unwrap();
+    let run = |file: &str| {
+        run_check(
+            &proj.0,
+            &Check::Command {
+                program: "node".into(),
+                args: vec![file.into()],
+            },
+        )
+    };
+    let e = run("jest.js");
+    assert!(e.excerpt.contains("mã 3"), "{e:?}");
+    assert_eq!(classify_failure(&e), FailureKind::LaunchFailed);
+    // Script kiểm tra tự viết có thể cố ý im lặng.
+    let e = run("check.js");
+    assert!(e.excerpt.contains("mã 3"), "{e:?}");
+    assert_eq!(classify_failure(&e), FailureKind::Failed);
+}
+
+#[test]
+fn test_doc_links_without_extension_and_web_apps_with_three() {
+    use pxh::services::engineering::audit_project_docs;
+    use pxh::services::project::detect_project_context;
+
+    let proj = TempDir::new("pxh-doc-ext");
+    let root = &proj.0;
+    fs::create_dir_all(root.join("docs/usage")).unwrap();
+    fs::write(root.join("docs/usage/ffmpeg.md"), "x\n").unwrap();
+    fs::write(
+        root.join("docs/a.md"),
+        "[1](./usage/ffmpeg) [2](usage/ffmpeg/#x) [3](usage/missing)\n",
+    )
+    .unwrap();
+    fs::write(root.join("README.md"), "[1](docs/usage/ffmpeg)\n").unwrap();
+    let issues = audit_project_docs(root).issues;
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert!(issues.iter().any(|i| i.contains("usage/missing")));
+    assert!(issues.iter().any(|i| i.starts_with("README.md")));
+
+    let kind = |deps: &str| {
+        let pkg = format!("{{\"dependencies\":{{{deps}}}}}");
+        fs::write(root.join("package.json"), pkg).unwrap();
+        detect_project_context(root).project_type
+    };
+    assert_eq!(kind(r#""three":"1","vite":"1""#), "game");
+    assert_eq!(kind(r#""three":"1","vue":"3""#), "website");
+    assert_eq!(kind(r#""phaser":"3","react":"19""#), "game");
+}
+
+#[test]
 fn test_php_project_is_detected() {
     use pxh::services::engineering::detect_test_runner;
     use pxh::services::project::detect_project_context;
@@ -1178,12 +1285,12 @@ fn test_php_project_is_detected() {
         "php vendor/bin/phpunit --no-coverage --colors=never"
     );
 
-    // Script `npm test` không phủ code PHP: phải nói rõ.
+    // Có cả test JavaScript: phải nhận ra cả hai.
     let pkg = root.join("package.json");
     fs::write(&pkg, r#"{"scripts":{"test":"node --test"}}"#).unwrap();
-    let r = detect_test_runner(root).unwrap();
-    assert_eq!(r.command, "npm");
-    assert!(r.note.unwrap().contains("cmd php vendor/bin/phpunit"));
+    let all = pxh::services::engineering::detect_test_runners(root);
+    let commands: Vec<&str> = all.iter().map(|r| r.command.as_str()).collect();
+    assert_eq!(commands, ["npm", "php"]);
     fs::remove_file(pkg).unwrap();
 
     compose(

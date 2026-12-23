@@ -164,6 +164,7 @@ pub fn launch_failure(output: &str) -> Option<&str> {
             || l.starts_with("npm error Missing script:")
             || l.starts_with("npm ERR! Missing script:")
             || l.starts_with("Could not open input file: ")
+            || l.starts_with("PHPUnit requires the ")
             || l.contains("Failed opening required") && l.contains("autoload.php")
             || l.starts_with("Composer detected issues in your platform")
     })

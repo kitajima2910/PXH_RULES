@@ -4,7 +4,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::config::ResolvedConfig;
-use crate::services::engineering::{audit_project_docs, detect_test_runner, inspect_project_docs};
+use crate::services::engineering::{audit_project_docs, detect_test_runners, inspect_project_docs};
+use crate::services::runner_select;
 use crate::services::tools::CapabilityStatus;
 
 #[derive(Debug, Clone)]
@@ -48,6 +49,13 @@ fn uses_android(dir: &Path, depth: usize) -> bool {
                         && uses_android(&e.path(), depth - 1)
                 })
             })
+}
+
+fn php_requires(project_root: &Path, package: &str) -> bool {
+    fs::read_to_string(project_root.join("composer.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .is_some_and(|pkg| pkg["require"].get(package).is_some())
 }
 
 pub fn detect_project_context(project_root: &Path) -> ProjectContext {
@@ -108,7 +116,13 @@ pub fn detect_project_context(project_root: &Path) -> ProjectContext {
                             .is_some_and(|m| m.contains_key(name))
                 };
 
-                if has_dep("three") || has_dep("phaser") || has_dep("pixi.js") {
+                let web = ["next", "react", "vue", "svelte"]
+                    .iter()
+                    .any(|f| has_dep(f))
+                    || php_requires(project_root, "laravel/framework")
+                    || php_requires(project_root, "symfony/framework-bundle");
+                // Ứng dụng web dùng `three` để vẽ hiệu ứng thì không phải game.
+                if has_dep("phaser") || !web && (has_dep("three") || has_dep("pixi.js")) {
                     if project_type == "app" {
                         project_type = "game".to_string();
                     }
@@ -145,14 +159,13 @@ pub fn detect_project_context(project_root: &Path) -> ProjectContext {
         }
     }
 
-    if let Ok(raw) = fs::read_to_string(project_root.join("composer.json")) {
+    if project_root.join("composer.json").exists() {
         tech_stack.push("PHP".to_string());
-        let pkg: Value = serde_json::from_str(&raw).unwrap_or_default();
         for (dep, name) in [
             ("laravel/framework", "Laravel"),
             ("symfony/framework-bundle", "Symfony"),
         ] {
-            if pkg["require"].get(dep).is_some() {
+            if php_requires(project_root, dep) {
                 tech_stack.push(name.to_string());
                 if project_type == "app" {
                     project_type = "website".to_string();
@@ -222,13 +235,18 @@ pub fn render_dashboard(
         .iter()
         .map(|d| format!("{}:{}", d.name, if d.exists { "yes" } else { "no" }))
         .collect();
-    let test_runner = detect_test_runner(&resolved.project_root)
+    let runners = detect_test_runners(&resolved.project_root);
+    let install = runner_select::js_install_hint(&resolved.project_root);
+    let states: Vec<String> = runners
+        .iter()
         .map(|r| {
             format!(
                 "{} ({})",
                 r.name,
                 if r.ask.is_some() {
                     "ghi file khi chạy, cần người dùng cho phép"
+                } else if let Some(cmd) = install.filter(|_| r.command == "npm" && r.available) {
+                    return format!("{} (chưa có node_modules, cần `{cmd}`)", r.name);
                 } else if r.available {
                     "ready"
                 } else if r.needs_install() {
@@ -238,7 +256,12 @@ pub fn render_dashboard(
                 }
             )
         })
-        .unwrap_or_else(|| "none detected".to_string());
+        .collect();
+    let test_runner = if states.is_empty() {
+        "none detected".to_string()
+    } else {
+        states.join(" + ")
+    };
 
     let mut lines = Vec::new();
     lines.push("==================================================".to_string());

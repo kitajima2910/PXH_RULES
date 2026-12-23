@@ -12,7 +12,7 @@ use crate::engine::cli::{handle_engine, verify_command, EngineAction};
 use crate::error::{PxhError, Result};
 use crate::services::adapters::{load_adapters, sync_adapters};
 use crate::services::engineering::{
-    build_review_report, detect_test_runner, init_project_doc, inspect_project_docs,
+    build_review_report, detect_test_runners, init_project_doc, inspect_project_docs,
     run_detected_tests,
 };
 use crate::services::project::{
@@ -480,26 +480,27 @@ pub fn handle_test(project_root: &Path, run: bool) -> Result<(String, bool)> {
     if run {
         return run_detected_tests(project_root);
     }
-    match detect_test_runner(project_root) {
-        Some(r) => Ok((
-            format!(
-                "Detected Test Runner: {} (`{}`)\nBinary Available: {}\n{}Verification Status: Not Verified (pass `--run` to execute)",
-                r.name,
-                r.command_line(),
-                r.available,
-                r.ask
-                    .as_ref()
-                    .or(r.note.as_ref())
-                    .map(|n| format!("Note: {n}\n"))
-                    .unwrap_or_default()
-            ),
-            true,
-        )),
-        None => Ok((
+    let runners = detect_test_runners(project_root);
+    if runners.is_empty() {
+        return Ok((
             "Detected Test Runner: none\nVerification Status: Not Verified".to_string(),
             true,
-        )),
+        ));
     }
+    let mut out = String::new();
+    for r in &runners {
+        out.push_str(&format!(
+            "Detected Test Runner: {} (`{}`)\nBinary Available: {}\n",
+            r.name,
+            r.command_line(),
+            r.available
+        ));
+        if let Some(n) = r.ask.as_ref().or(r.note.as_ref()) {
+            out.push_str(&format!("Note: {n}\n"));
+        }
+    }
+    out.push_str("Verification Status: Not Verified (pass `--run` to execute)");
+    Ok((out, true))
 }
 
 pub fn handle_bench(project_root: &Path, action: Option<BenchAction>) -> Result<String> {

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +13,9 @@ use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_ti
 use crate::engine::jvm;
 use crate::engine::repo::Stamps;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
-use crate::services::engineering::{audit_project_docs, detect_test_runner, TestRunnerInfo};
+use crate::services::engineering::{audit_project_docs, detect_test_runners, TestRunnerInfo};
 use crate::services::npm_scripts;
+use crate::services::runner_select;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 const EXCERPT_CHARS: usize = 1500;
@@ -44,6 +45,21 @@ pub enum Check {
 }
 
 impl Check {
+    /// Lệnh của một test runner quen thuộc.
+    fn runs_tests(&self) -> bool {
+        const TOOLS: &[&str] = &["phpunit", "pest", "pytest", "vitest", "jest", "unittest"];
+        match self {
+            Check::TestRunner => true,
+            Check::Command { program, args } => {
+                program == "pytest"
+                    || args.iter().any(|a| {
+                        a == "test" || a == "--test" || TOOLS.iter().any(|t| a.contains(t))
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// Kết quả của check nói lên điều gì đó về việc code chạy được, thay vì chỉ về tài liệu, về việc
     /// file có mặt hay lịch sử Git.
     pub fn runs_code(&self) -> bool {
@@ -199,7 +215,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
         return fail(check, format!("bị từ chối: {e}"));
     }
     match check {
-        Check::TestRunner => run_tests(project_root, COMMAND_TIMEOUT),
+        Check::TestRunner => run_tests(project_root, COMMAND_TIMEOUT, false),
         Check::DocSync => {
             let audit = audit_project_docs(project_root);
             let note = audit.scanned_files.is_empty().then(|| NO_DOCS.to_string());
@@ -276,16 +292,52 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
     }
 }
 
-/// Chạy test runner của project; `timeout` áp cho từng lần chạy.
-pub fn run_tests(project_root: &Path, timeout: Duration) -> Evidence {
+/// Chạy bộ test ứng với các file đang sửa; `timeout` áp cho từng lần chạy, hoặc chia sẻ cho mọi bộ test
+/// khi `shared` (lần chạy trước khi sửa phải kết thúc trong giới hạn đó).
+pub fn run_tests(project_root: &Path, timeout: Duration, shared: bool) -> Evidence {
+    let selection = runner_select::select(project_root, detect_test_runners(project_root));
+    if selection.runners.is_empty() {
+        return fail(&Check::TestRunner, "không phát hiện test runner".into());
+    }
+    let start = Instant::now();
+    let mut runs: Vec<Evidence> = Vec::new();
+    for r in selection.runners {
+        let left = if shared {
+            timeout
+                .saturating_sub(start.elapsed())
+                .max(Duration::from_secs(5))
+        } else {
+            timeout
+        };
+        runs.push(run_runner(project_root, r, left));
+    }
+    // Không rõ thay đổi thuộc bộ nào: bộ thiếu công cụ không được che kết quả của bộ chạy được.
+    let mut skipped = None;
+    let launched = |e: &Evidence| !e.excerpt.starts_with(LAUNCH_FAILED);
+    if !selection.certain && runs.iter().any(launched) {
+        skipped = runs
+            .iter()
+            .find(|e| !launched(e))
+            .and_then(|e| e.excerpt.lines().next())
+            .map(|l| format!("có bộ test chưa chạy được: {l}"));
+        runs.retain(launched);
+    }
+    // Bộ hết giờ thì không biết lỗi nào có sẵn, nên không được coi là đã biết hết.
+    let timed_out = |e: &Evidence| !e.passed && e.excerpt.starts_with("timeout sau");
+    runs.sort_by_key(|e| (timed_out(e) != shared, !launched(e)));
+    let mut e = merge_runs(runs);
+    for n in [skipped, selection.note].into_iter().flatten() {
+        e.note = Some(e.note.map_or(n.clone(), |w| format!("{n}. {w}")));
+    }
+    e
+}
+
+fn run_runner(project_root: &Path, runner: TestRunnerInfo, timeout: Duration) -> Evidence {
     let check = &Check::TestRunner;
-    match detect_test_runner(project_root) {
-        None => fail(check, "không phát hiện test runner".into()),
-        Some(r) if !r.available => fail(check, r.missing_reason()),
-        Some(TestRunnerInfo { ask: Some(why), .. }) => {
-            fail(check, format!("{NEEDS_CONSENT}: {why}"))
-        }
-        Some(r) => {
+    match runner {
+        r if !r.available => fail(check, r.missing_reason()),
+        TestRunnerInfo { ask: Some(why), .. } => fail(check, format!("{NEEDS_CONSENT}: {why}")),
+        r => {
             let mut e = merge_runs(
                 r.runs()
                     .map(|args| exec_evidence(check, project_root, &r.command, args, timeout))
@@ -293,6 +345,16 @@ pub fn run_tests(project_root: &Path, timeout: Duration) -> Evidence {
             );
             if let Some(n) = r.note {
                 e.note = Some(e.note.map_or(n.clone(), |w| format!("{n}. {w}")));
+            }
+            if let (true, Some(cmd)) = (
+                r.command == "npm" && e.excerpt.starts_with(LAUNCH_FAILED),
+                runner_select::js_install_hint(project_root),
+            ) {
+                let (first, rest) = e.excerpt.split_once('\n').unwrap_or((&e.excerpt, ""));
+                e.excerpt = format!(
+                    "{} (chưa có node_modules, cần `{cmd}`)\n{rest}",
+                    first.trim_end_matches([',', '.'])
+                );
             }
             let other = npm_scripts::alternatives(project_root);
             if r.command == "npm" && e.excerpt.starts_with(LAUNCH_FAILED) && !other.is_empty() {
@@ -354,6 +416,22 @@ fn exec_evidence(
     }
     let excerpt = if let Some(e) = &r.spawn_error {
         format!("không chạy được: {e}")
+    } else if !r.success && !r.timed_out && r.output.trim().is_empty() {
+        let code = r
+            .exit_code
+            .map_or("không rõ".to_string(), |c| c.to_string());
+        let what = format!("lệnh thoát với mã {code} mà không in gì ra");
+        if check.runs_tests() {
+            // Bộ test chạy được thì luôn in kết quả.
+            let hint = if program == "php" {
+                "; thường do PHP thiếu extension (vd. mbstring), xem `php -m`"
+            } else {
+                ""
+            };
+            format!("{LAUNCH_FAILED}: {what}{hint}")
+        } else {
+            format!("error: {what}")
+        }
     } else if r.timed_out {
         format!(
             "timeout sau {}s\n{}",

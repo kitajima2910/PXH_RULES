@@ -80,7 +80,7 @@ pub struct Run {
     /// Commit lúc tạo plan, để biết đã có mã nguồn nào được sửa chưa. Run cũ không có.
     #[serde(default)]
     pub start_commit: Option<String>,
-    /// Task sửa lỗi đã xong bước Implement mà chưa có mã nguồn nào thay đổi.
+    /// Task Build/Debug đã xong bước Implement mà chưa có mã nguồn nào thay đổi.
     #[serde(skip)]
     pub nothing_fixed: bool,
     pub tasks: Vec<Task>,
@@ -111,13 +111,36 @@ pub struct Metrics {
 
 /// Đầu lý do khi check pass mà chưa sửa gì; cũng dùng để nhận ra lần thứ hai.
 const NOT_REPRODUCED: &str = "CHƯA TÁI HIỆN ĐƯỢC LỖI";
+/// Như trên, cho task thêm hoặc đổi tính năng.
+const NOTHING_BUILT: &str = "CHƯA CÓ MÃ NGUỒN NÀO THAY ĐỔI";
 
 fn not_reproduced(a: &Option<Action>) -> bool {
     match a {
         Some(Action::Retry { focus: s } | Action::AskHuman { reason: s }) => {
-            s.starts_with(NOT_REPRODUCED)
+            s.starts_with(NOT_REPRODUCED) || s.starts_with(NOTHING_BUILT)
         }
         _ => false,
+    }
+}
+
+/// Check pass mà chưa có mã nguồn nào đổi: lần đầu làm tiếp, lần sau (`again`) hỏi người dùng.
+fn unchanged_action(debug: bool, again: bool, task_id: &str) -> Action {
+    let close = format!(
+        "`pxh engine rm-check {task_id} <số>` rồi `pxh engine complete {task_id} --note \"...\"`"
+    );
+    match (debug, again) {
+        (true, true) => Action::AskHuman { reason: format!(
+            "{NOT_REPRODUCED}: check vẫn pass trong khi chưa có mã nguồn nào thay đổi. Lỗi có thể đã được sửa từ trước, chỉ xảy ra ở môi trường khác, hoặc mô tả chưa đúng triệu chứng. Hỏi người dùng cách tái hiện (dữ liệu vào, kết quả thực tế, phiên bản). Nếu người dùng xác nhận không cần sửa: {close}"
+        )},
+        (true, false) => Action::Retry { focus: format!(
+            "{NOT_REPRODUCED}: check pass nhưng chưa có mã nguồn nào thay đổi, nên nó không chứng minh đã sửa được gì. Viết test FAIL đúng triệu chứng được báo (thử cả các biến thể của dữ liệu vào), rồi mới sửa code. Đừng báo là đã sửa xong"
+        )},
+        (false, true) => Action::AskHuman { reason: format!(
+            "{NOTHING_BUILT}: check vẫn pass trong khi so với lúc tạo plan chưa có gì được viết thêm. Có thể tính năng đã có sẵn, hoặc file cần sửa không được Git theo dõi. Hỏi người dùng. Nếu người dùng xác nhận không cần sửa code: {close}"
+        )},
+        (false, false) => Action::Retry { focus: format!(
+            "{NOTHING_BUILT}: check pass nhưng yêu cầu chưa được làm, check chỉ cho biết code cũ vẫn chạy. Viết test cho phần mới (phải FAIL khi chưa có code), rồi viết code. Nếu đã viết thì kiểm tra file có thật sự được ghi. Đừng báo là đã làm xong"
+        )},
     }
 }
 
@@ -261,10 +284,11 @@ impl Run {
         self.nothing_fixed = patched && self.no_code_changed(project_root);
     }
 
-    /// Task sửa lỗi mà so với lúc tạo plan chưa có mã nguồn nào đổi. Lỗi nằm ngay trong test hoặc tài
-    /// liệu thì sửa ở đó là đủ, nên khi prompt nói về chúng thì thay đổi đó được tính.
+    /// Task Build/Debug mà so với lúc tạo plan chưa có mã nguồn nào đổi. Việc nằm ngay trong test, tài
+    /// liệu hoặc phiên bản thư viện thì khi prompt nói về chúng, thay đổi ở đó được tính.
     fn no_code_changed(&self, project_root: &Path) -> bool {
-        let (true, Some(start)) = (self.intent == "Debug", &self.start_commit) else {
+        let writes = matches!(self.intent.as_str(), "Build" | "Debug");
+        let (true, Some(start)) = (writes, &self.start_commit) else {
             return false;
         };
         let Some(changed) = changed_since(project_root, start, is_test_path) else {
@@ -284,8 +308,30 @@ impl Run {
                 "chính tả",
                 ".md",
                 ".rst",
+                "hướng dẫn",
+                "guide",
+                "quy tắc",
+                "rule",
+                "skill",
+                "blog",
+                "bài viết",
             ]);
-        !(changed.code || tests || docs)
+        let locks = changed.locks
+            && about(&[
+                "lock",
+                "depend",
+                "phụ thuộc",
+                "thư viện",
+                "package",
+                "phiên bản",
+                "version",
+                "nâng",
+                "upgrade",
+                "bump",
+                "cve",
+                "lỗ hổng",
+            ]);
+        !(changed.code || tests || docs || locks)
     }
 
     /// Task fail thì kết quả của mọi task phụ thuộc (trực tiếp/gián tiếp) không còn giá trị.
@@ -394,6 +440,7 @@ impl Run {
         });
         let debug = self.intent == "Debug" && !fixed;
         let unfixed = all_pass && self.no_code_changed(project_root);
+        let fixing = self.intent == "Debug";
         let crlf_hint = self.crlf_hint.clone();
         let mut escalated = false;
         let mut msg;
@@ -417,15 +464,7 @@ impl Run {
                 t.test_first = true;
                 t.attempts_at_tier = 0;
                 t.last_signature = None;
-                let action = if unreproduced_before {
-                    Action::AskHuman { reason: format!(
-                        "{NOT_REPRODUCED}: check vẫn pass trong khi chưa có mã nguồn nào thay đổi. Lỗi có thể đã được sửa từ trước, chỉ xảy ra ở môi trường khác, hoặc mô tả chưa đúng triệu chứng. Hỏi người dùng cách tái hiện (dữ liệu vào, kết quả thực tế, phiên bản). Nếu người dùng xác nhận không cần sửa: `pxh engine rm-check {task_id} <số>` rồi `pxh engine complete {task_id} --note \"...\"`"
-                    )}
-                } else {
-                    Action::Retry { focus: format!(
-                        "{NOT_REPRODUCED}: check pass nhưng chưa có mã nguồn nào thay đổi, nên nó không chứng minh đã sửa được gì. Viết test FAIL đúng triệu chứng được báo (thử cả các biến thể của dữ liệu vào), rồi mới sửa code. Đừng báo là đã sửa xong"
-                    )}
-                };
+                let action = unchanged_action(fixing, unreproduced_before, task_id);
                 msg = format!("{task_id}: CHƯA ĐẠT -> {}", describe(&action));
                 t.next_action = Some(action);
             } else if all_pass {
@@ -572,7 +611,7 @@ impl Run {
         self.event(msg.clone());
         self.refresh_staleness(project_root);
         if self.nothing_fixed {
-            return Ok(format!("{msg}\n{NOTHING_FIXED}"));
+            return Ok(format!("{msg}\n{}", self.nothing_changed()));
         }
         if is_strategy && self.strategy_is_empty(project_root) {
             return Ok(format!(
@@ -580,6 +619,14 @@ impl Run {
             ));
         }
         Ok(msg)
+    }
+
+    fn nothing_changed(&self) -> &'static str {
+        if self.intent == "Debug" {
+            NOTHING_FIXED
+        } else {
+            NOTHING_ADDED
+        }
     }
 
     /// Chưa có gì để kiểm chứng bước Implement: không check, không file test nào thay đổi.
@@ -606,6 +653,7 @@ impl Run {
     }
 }
 
+const NOTHING_ADDED: &str = "CẢNH BÁO: chưa có mã nguồn nào thay đổi so với lúc tạo plan. KHÔNG được báo là đã làm xong; chỉ được báo là chưa làm hoặc không cần sửa code.";
 const NOTHING_FIXED: &str = "CẢNH BÁO: đây là task sửa lỗi nhưng chưa có mã nguồn nào thay đổi so với lúc tạo plan. KHÔNG được báo là đã sửa xong; chỉ được báo là chưa tái hiện được lỗi hoặc không cần sửa.";
 
 /// Các bước mà check phải chạy test thật.
@@ -774,7 +822,7 @@ pub fn render_status(run: &Run) -> String {
         l.push("Lý do Not Verified: mới chỉ kiểm tra tài liệu, sự có mặt/nội dung của file hoặc lịch sử Git; chưa có lệnh test nào chạy trên code.".into());
     }
     if run.nothing_fixed {
-        l.push(NOTHING_FIXED.into());
+        l.push(run.nothing_changed().into());
     }
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));

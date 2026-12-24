@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::exec::focus_lines;
+use crate::engine::exec::{focus_lines, missing_build_tool};
 use crate::engine::verify::{Evidence, LAUNCH_FAILED, NEEDS_CONSENT};
 
 pub const TIERS: [&str; 3] = ["economy", "standard", "premium"];
@@ -110,7 +110,12 @@ pub fn decide(
         FailureKind::LaunchFailed => {
             let cause = excerpt.lines().next().unwrap_or(LAUNCH_FAILED);
             let cause = cause.trim_end_matches([',', '.']);
-            return Action::AskHuman { reason: format!("{cause}. Đây là lỗi môi trường, không phải lỗi code: đừng sửa code hay đổi model. Người dùng chọn: cài phần còn thiếu (vd. `npm install`), hoặc cho phép thay check bằng lệnh chạy được trên máy này (`pxh engine rm-check <task> <số>`, `pxh engine add-check <task> cmd ...`)") }
+            let install = if missing_build_tool(excerpt).is_some() {
+                "bộ công cụ biên dịch C/C++: MinGW-w64 đầy đủ nếu Rust dùng toolchain `-gnu` hoặc với Go, Visual Studio Build Tools nếu dùng `-msvc`, `build-essential` trên Linux"
+            } else {
+                "vd. `npm install`"
+            };
+            return Action::AskHuman { reason: format!("{cause}. Đây là lỗi môi trường, không phải lỗi code: đừng sửa code hay đổi model. Người dùng chọn: cài phần còn thiếu ({install}), hoặc cho phép thay check bằng lệnh chạy được trên máy này (`pxh engine rm-check <task> <số>`, `pxh engine add-check <task> cmd ...`)") }
         }
         FailureKind::NeedsConsent => {
             return Action::AskHuman {
@@ -267,6 +272,15 @@ mod tests {
             panic!("phải hỏi người dùng");
         };
         assert!(reason.contains("'TZ'") && reason.contains("rm-check"));
+    }
+
+    #[test]
+    fn missing_compiler_asks_to_install_it() {
+        let l = "error: linker `link.exe` not found";
+        let e = ev(&format!("{LAUNCH_FAILED}: {l}\n   Compiling a\n{l}"));
+        let a = decide(classify_failure(&e), "economy", 1, "", None, &e.excerpt);
+        assert!(matches!(a, Action::AskHuman { reason }
+            if reason.contains("Build Tools") && !reason.contains("npm install")));
     }
 
     #[test]

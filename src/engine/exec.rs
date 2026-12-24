@@ -144,6 +144,23 @@ fn jvm_environment_error(l: &str) -> bool {
         || l.contains("java.net.UnknownHostException")
 }
 
+/// Máy thiếu linker, `dlltool` hoặc trình biên dịch C nên chưa build được: trả về dòng báo lỗi, bỏ phần
+/// đường dẫn dài phía sau.
+pub fn missing_build_tool(output: &str) -> Option<&str> {
+    // Code cũng sai thì phải sửa code trước.
+    if output.lines().any(|l| l.trim().starts_with("error[")) {
+        return None;
+    }
+    output.lines().map(str::trim).find_map(|l| {
+        let hit = l.starts_with("error: error calling dlltool ")
+            || l.starts_with("error: dlltool could not create import library")
+            || l.starts_with("error: linker `") && l.ends_with("` not found")
+            || l.starts_with("error occurred") && l.to_lowercase().contains("failed to find tool")
+            || l.starts_with("cgo: C compiler ") && l.contains(" not found");
+        hit.then(|| l.split(" with ").next().unwrap_or(l))
+    })
+}
+
 /// Lệnh test không khởi chạy được trên máy này (thiếu công cụ, cú pháp của shell khác, npm script
 /// không tồn tại): trả về dòng báo lỗi. None nếu đã có test chạy và fail.
 pub fn launch_failure(output: &str) -> Option<&str> {
@@ -153,6 +170,11 @@ pub fn launch_failure(output: &str) -> Option<&str> {
         .find(|l| jvm_environment_error(l));
     if jvm.is_some() && failing_tests(output).is_empty() {
         return jvm;
+    }
+    if let Some(l) = missing_build_tool(output)
+        .filter(|_| crate::engine::baseline::failing_names(output).is_empty())
+    {
+        return Some(l);
     }
     if output.lines().any(is_test_failure) {
         return None;
@@ -867,6 +889,31 @@ mod tests {
             if r.spawn_error.is_none() {
                 assert!(r.timed_out && r.duration_ms < 10_000, "{r:?}");
             }
+        }
+    }
+
+    #[test]
+    fn missing_build_tools_are_not_code_errors() {
+        for (l, want) in [
+            ("error: error calling dlltool 'dlltool.exe': program not found", ""),
+            ("error: dlltool could not create import library with C:\\x\\dlltool.exe -d k.def", "error: dlltool could not create import library"),
+            ("error: linker `link.exe` not found", ""),
+            ("  error occurred in cc-rs: failed to find tool \"gcc.exe\": program not found", "error occurred in cc-rs: failed to find tool \"gcc.exe\": program not found"),
+            ("cgo: C compiler \"gcc\" not found: exec: \"gcc\": executable file not found in %PATH%", ""),
+        ] {
+            let want = if want.is_empty() { l } else { want };
+            let out = format!("   Compiling a v0.1.0\n{l}\nerror: could not compile `a`");
+            assert_eq!(launch_failure(&out), Some(want));
+            // Code cũng sai, hoặc test đã chạy và fail: vẫn là lỗi code.
+            assert_eq!(launch_failure(&format!("error[E0308]: mismatched types\n{out}")), None);
+            assert_eq!(launch_failure(&format!("test t ... FAILED\n{out}")), None);
+        }
+        for l in [
+            "error: linking with `x86_64-w64-mingw32-gcc` failed: exit code: 1",
+            "error: linker flag `x` not found in table",
+            "error: expected `;`, found `}`",
+        ] {
+            assert_eq!(launch_failure(l), None, "{l}");
         }
     }
 

@@ -535,6 +535,7 @@ struct Scan {
     soft: Vec<String>,
     defined: BTreeSet<String>,
     mentions: Vec<String>,
+    similar: Vec<String>,
 }
 
 struct Sources {
@@ -601,7 +602,56 @@ fn imports(source: &str, rel: &str) -> bool {
         })
 }
 
-fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt: &str) -> Sources {
+/// Prompt nêu tên hàm/lớp chưa có ở đâu trong mã nguồn (tính năng mới): tìm các định nghĩa có tên gần
+/// giống để làm mẫu.
+fn find_similar(symbols: &mut Symbols, scans: &mut [Scan]) {
+    if symbols.strong.is_empty() {
+        return;
+    }
+    let mut missing = symbols.strong.clone();
+    let mut code = Vec::new();
+    for s in scans.iter() {
+        let lc_rel = s.rel.to_lowercase();
+        let ext = lc_rel.rsplit('.').next().unwrap_or("");
+        if is_test_path(&lc_rel) || DATA_EXT.contains(&ext) || is_doc(&lc_rel) {
+            continue;
+        }
+        let content = fs::read_to_string(&s.path).unwrap_or_default();
+        missing.retain(|n| !content.contains(n.as_str()));
+        if missing.is_empty() {
+            return;
+        }
+        code.push(content);
+    }
+    for new in &missing {
+        symbols
+            .similar
+            .extend(symbols::nearest_names(new, &code, MAX_DEFINING_FILES));
+    }
+    symbols.similar = &symbols.similar - &symbols.strong;
+    if symbols.similar.is_empty() {
+        return;
+    }
+    let near = Symbols {
+        strong: symbols.similar.clone(),
+        ..Default::default()
+    };
+    for s in scans.iter_mut() {
+        let lc_rel = s.rel.to_lowercase();
+        if !is_test_path(&lc_rel) && !is_doc(&lc_rel) {
+            let content = fs::read_to_string(&s.path).unwrap_or_default();
+            s.similar = near.defined_in(&content).into_iter().collect();
+        }
+    }
+}
+
+fn score_sources(
+    project_root: &Path,
+    terms: &[String],
+    soft: &[String],
+    prompt: &str,
+    adding: bool,
+) -> Sources {
     let prompt_lc = prompt.to_lowercase();
     let mut symbols = Symbols::from_prompt(prompt);
     let Listing { files, mut large } = list_files(project_root, &prompt_lc);
@@ -650,12 +700,16 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
                 .filter(|n| content.contains(n.as_str()))
                 .cloned()
                 .collect(),
+            similar: vec![],
             rel,
             path,
             bytes: len as usize,
         });
     }
 
+    if adding {
+        find_similar(&mut symbols, &mut scans);
+    }
     let total = scans.len();
     // Số file chứa từng term: term càng hiếm càng có giá trị định vị.
     let spread: Vec<usize> = (0..terms.len())
@@ -728,6 +782,12 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
             let names: Vec<&str> = f.defined.iter().map(String::as_str).collect();
             defines = Some(format!("định nghĩa `{}`", names.join("`, `")));
         }
+        if !f.similar.is_empty() {
+            score += 8;
+            let names = f.similar.join("`, `");
+            let near = format!("định nghĩa `{names}` có tên gần với tên cần thêm");
+            defines = Some(defines.map_or(near.clone(), |d| format!("{d}, {near}")));
+        }
         // Tên module đứng riêng trong prompt (vd. "setutils: ...").
         let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
         let module = stem.len() >= 4 && symbols.words.contains(stem);
@@ -741,13 +801,13 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         let direct = named || f.defined.iter().any(|d| symbols.strong.contains(d));
         // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
         let need = if distinct >= 4 { 2 } else { 1 };
-        let relevant =
-            direct || module || ident_hit || !f.defined.is_empty() || matched.len() >= need;
+        let relevant = direct || module || ident_hit || defines.is_some() || matched.len() >= need;
         matched.extend(defines);
         // Prompt nêu đúng tên hàm/lớp có trong project: file không hề nhắc tới tên đó chỉ là nhiễu.
         let off_topic = !defined_anywhere.is_empty()
             && !named
             && !module
+            && f.similar.is_empty()
             && !f.mentions.iter().any(|m| defined_anywhere.contains(m));
         if score > 0 && relevant && !off_topic {
             cands.push(Candidate {
@@ -887,7 +947,7 @@ pub fn compile(
         common,
         symbols,
         large,
-    } = score_sources(project_root, &terms, &soft, prompt);
+    } = score_sources(project_root, &terms, &soft, prompt, class.intent != "Debug");
     full += est_tokens(total_bytes);
     let mut picked = 0;
     let strong_lc: BTreeSet<String> = symbols.strong.iter().map(|n| n.to_lowercase()).collect();
@@ -1085,7 +1145,7 @@ mod tests {
             "we should add more docs and add examples later\n",
         )
         .unwrap();
-        let Sources { cands: c, .. } = score_sources(&root, &[], &["add".to_string()], "");
+        let Sources { cands: c, .. } = score_sources(&root, &[], &["add".to_string()], "", false);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].rel, "math.rs");
         let _ = fs::remove_dir_all(&root);
@@ -1117,7 +1177,7 @@ mod tests {
         let prompt = "thêm hàm parse_duration trong durations.py đổi chuỗi ra giây";
         let terms = extract_terms(prompt);
         assert!(terms.len() >= 4);
-        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], prompt);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], prompt, false);
         assert!(
             c.iter().any(|x| x.rel == "durations.py"),
             "{:?}",
@@ -1214,7 +1274,7 @@ mod tests {
         .unwrap();
         let p = "verify escalate ack_task";
         let (terms, soft) = (extract_terms(p), extract_soft_terms(p));
-        let Sources { cands: c, .. } = score_sources(&root, &terms, &soft, p);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &soft, p, false);
         assert_eq!(
             c[0].rel,
             "engine.rs",
@@ -1238,7 +1298,7 @@ mod tests {
         let p = "sửa lỗi: hàm inclusive_range thiếu phần tử cuối, phải ra đủ";
         let terms = extract_terms(p);
         assert!(terms.len() >= 4);
-        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p, false);
         assert!(c.iter().any(|x| x.rel == "rangeutil.py"));
         assert!(!c.iter().any(|x| x.rel == "noise.py"));
         let _ = fs::remove_dir_all(&root);
@@ -1267,7 +1327,7 @@ mod tests {
         )
         .unwrap();
         let terms = extract_terms(p);
-        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p);
+        let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p, false);
         assert!(
             !c.iter().any(|x| x.rel == "PROMPT.txt"),
             "{:?}",
@@ -1298,6 +1358,39 @@ mod tests {
         c.push_str("  getSourceWithGlobals(key) {\n    let source;\n    return source;\n  }\n}\n");
         fs::write(root.join("lib/command.js"), c).unwrap();
         root
+    }
+
+    #[test]
+    fn new_name_brings_in_its_closest_relatives() {
+        let root = std::env::temp_dir().join(format!("pxh-similar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        for i in 0..12 {
+            fs::write(
+                root.join(format!("noise{i}.rs")),
+                "// iterator helper\npub fn other(iterator: u8) {}\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("coalesce.rs"),
+            "pub fn dedup_by<I>(iter: I) -> I {\n    iter\n}\n",
+        )
+        .unwrap();
+        let first = |prompt: &str| {
+            let ctx = compile_for(&root, prompt);
+            let i = ctx.items.into_iter().find(|i| i.kind == "source");
+            i.map(|i| format!("{} {}", i.name, i.reason))
+                .unwrap_or_default()
+        };
+        let new = first("Thêm hàm dedup_by_key cho iterator");
+        assert!(
+            new.starts_with("coalesce.rs") && new.contains("`dedup_by` có tên gần"),
+            "{new}"
+        );
+        // Tên đã có trong project, hoặc task sửa lỗi: không đoán.
+        assert!(!first("Thêm tham số cho hàm dedup_by").contains("tên gần"));
+        assert!(!first("Sửa lỗi hàm dedup_by_key trong iterator").contains("tên gần"));
     }
 
     fn compile_for(root: &Path, prompt: &str) -> CompiledContext {

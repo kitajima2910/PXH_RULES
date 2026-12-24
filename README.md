@@ -32,17 +32,17 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.1.34`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.1.35`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.1.34-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.1.35-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH:
   [Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\pxh", "User")
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.1.34` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.1.35` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ### Nâng cấp từ phiên bản cũ
 

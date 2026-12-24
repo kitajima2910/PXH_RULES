@@ -119,6 +119,36 @@ fn join(prompt: &[String]) -> Result<String> {
     Ok(p)
 }
 
+/// Tách `cargo test "a b"` thành các đối số, giữ nguyên phần trong ngoặc và dấu `\` của Windows. Lệnh
+/// không chạy qua shell nên toán tử shell bị từ chối thay vì thành đối số vô nghĩa.
+fn split_command(line: &str) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => out.extend(word.take()),
+            None if matches!(c, '|' | '&' | ';' | '<' | '>') => {
+                return Err(PxhError::Validation(format!(
+                    "`{line}` có toán tử shell `{c}`, nhưng check chạy đúng một chương trình, không qua shell. Gắn mỗi lệnh thành một check riêng; đối số thật sự chứa `{c}` thì đặt trong ngoặc"
+                )))
+            }
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err(PxhError::Validation(format!("`{line}` thiếu ngoặc đóng")));
+    }
+    out.extend(word);
+    Ok(out)
+}
+
 fn parse_check(spec: &[String]) -> Result<Check> {
     let bad = || {
         PxhError::Validation(
@@ -134,6 +164,19 @@ fn parse_check(spec: &[String]) -> Result<Check> {
             path: spec[1].clone(),
             needle: spec[2..].join(" "),
         }),
+        // Tên chương trình không bao giờ có khoảng trắng: cả lệnh đã được bọc trong ngoặc kép.
+        Some("cmd") if spec.len() >= 2 && spec[1].contains(char::is_whitespace) => {
+            let mut words = split_command(&spec[1])?;
+            if words.is_empty() {
+                return Err(bad());
+            }
+            let program = words.remove(0);
+            words.extend_from_slice(&spec[2..]);
+            Ok(Check::Command {
+                program,
+                args: words,
+            })
+        }
         Some("cmd") if spec.len() >= 2 => Ok(Check::Command {
             program: spec[1].clone(),
             args: spec[2..].to_vec(),
@@ -654,5 +697,24 @@ mod tests {
             Check::Command { .. }
         ));
         assert!(parse_check(&s(&["bogus"])).is_err());
+        let args = |v: &[&str]| match parse_check(&s(v)).unwrap() {
+            Check::Command { program, args } => format!("{program}|{}", args.join("|")),
+            _ => panic!("phải là command"),
+        };
+        assert_eq!(args(&["cmd", "cargo test"]), "cargo|test");
+        assert_eq!(
+            args(&["cmd", "npm test -- -t 'a & b' tests\\x.js", "--ci"]),
+            "npm|test|--|-t|a & b|tests\\x.js|--ci"
+        );
+        // Đã tách sẵn thì giữ nguyên từng đối số.
+        assert_eq!(args(&["cmd", "go", "test", "a & b"]), "go|test|a & b");
+        for bad in [
+            "cd x && cargo test",
+            "cargo test | tail",
+            "cargo 'test",
+            "  ",
+        ] {
+            assert!(parse_check(&s(&["cmd", bad])).is_err(), "{bad}");
+        }
     }
 }

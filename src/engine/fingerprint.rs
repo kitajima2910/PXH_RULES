@@ -38,7 +38,7 @@ impl Default for Fnv {
 }
 
 /// File do công cụ sinh ra hoặc state của chính engine: không phải mã nguồn.
-fn is_generated(rel: &str) -> bool {
+pub(crate) fn is_generated(rel: &str) -> bool {
     rel.starts_with(".pxh/runs/")
         || rel.ends_with(".log")
         || rel

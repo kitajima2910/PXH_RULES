@@ -6,6 +6,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
+use crate::engine::fingerprint::is_generated;
+
 /// Đường dẫn (phân cách bằng `/`, tính từ `root`) mà lệnh git in ra. None khi không phải git repo.
 fn git_paths(root: &Path, args: &[&str]) -> Option<Vec<String>> {
     let out = Command::new("git")
@@ -143,8 +145,25 @@ pub fn changed_files(root: &Path) -> Option<Vec<String>> {
     for args in [&diff[..], &[&diff[..], &["--cached"]].concat()] {
         files.extend(git_paths(root, args).unwrap_or_default());
     }
-    files.retain(|f| !f.starts_with(".pxh/"));
+    files.retain(|f| !f.starts_with(".pxh/") && !is_generated(f));
     Some(files)
+}
+
+/// File khóa phiên bản thư viện: công cụ build tự sinh ra khi chạy test, không phải do người sửa.
+fn is_lockfile(lc: &str) -> bool {
+    matches!(
+        lc.rsplit('/').next().unwrap_or(lc),
+        "cargo.lock"
+            | "package-lock.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "bun.lock"
+            | "bun.lockb"
+            | "poetry.lock"
+            | "uv.lock"
+            | "composer.lock"
+            | "go.sum"
+    )
 }
 
 fn is_text_doc(lc: &str) -> bool {
@@ -164,6 +183,7 @@ pub struct ChangedKinds {
     pub code: bool,
     pub tests: bool,
     pub docs: bool,
+    pub locks: bool,
 }
 
 /// None khi không biết được: không phải git repo, hoặc commit `start` không còn.
@@ -183,6 +203,8 @@ pub fn changed_since(
             kinds.tests = true;
         } else if is_text_doc(&f) {
             kinds.docs = true;
+        } else if is_lockfile(&f) {
+            kinds.locks = true;
         } else {
             kinds.code = true;
         }
@@ -194,7 +216,10 @@ pub fn changed_since(
 pub fn only_tests_changed(root: &Path, is_test: impl Fn(&str) -> bool) -> bool {
     let files = changed_files(root).unwrap_or_default();
     let lc: Vec<String> = files.iter().map(|f| f.to_lowercase()).collect();
-    lc.iter().any(|f| is_test(f)) && lc.iter().all(|f| is_test(f) || is_text_doc(f))
+    lc.iter().any(|f| is_test(f))
+        && lc
+            .iter()
+            .all(|f| is_test(f) || is_text_doc(f) || is_lockfile(f))
 }
 
 /// Có file test nào mới hoặc đang được sửa so với commit gần nhất. None khi không phải git repo.

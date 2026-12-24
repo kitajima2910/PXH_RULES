@@ -1307,6 +1307,32 @@ fn test_bug_fix_without_a_code_change_is_not_done() {
     let green = pxh(&["verify", "t4-implement"]);
     assert!(green.contains("t4-implement: PASS"), "{green}");
 
+    // Thêm tính năng: test cũ pass, công cụ tự sinh lockfile, nhưng chưa có dòng code nào.
+    begin("thêm hàm sub vào a.js");
+    write("package-lock.json", "{}\n");
+    let none = pxh(&["verify", "t4-implement"]);
+    assert!(
+        none.contains("CHƯA CÓ MÃ NGUỒN NÀO THAY ĐỔI") && !none.contains("ASK HUMAN"),
+        "{none}"
+    );
+    let again = pxh(&["verify", "t4-implement"]);
+    assert!(again.contains("ASK HUMAN"), "{again}");
+    pxh(&["rm-check", "t4-implement", "1"]);
+    let done = pxh(&["complete", "t4-implement", "--note", "x"]);
+    assert!(done.contains("KHÔNG được báo là đã làm xong"), "{done}");
+    assert!(pxh(&["status"]).contains("Verdict: Not Verified"));
+    begin("thêm hàm sub vào a.js");
+    write("b.js", "module.exports = 3;\n");
+    let built = pxh(&["verify", "t4-implement"]);
+    assert!(built.contains("t4-implement: PASS"), "{built}");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "feat"]);
+    // Nâng phiên bản thư viện: chỉ lockfile đổi cũng là đã làm.
+    begin("thêm x.js: nâng phiên bản thư viện x");
+    write("package-lock.json", "{ }\n");
+    let bump = pxh(&["verify", "t4-implement"]);
+    assert!(bump.contains("t4-implement: PASS"), "{bump}");
+
     // Lỗi nằm ngay trong test: sửa test là đủ.
     begin("sửa lỗi test a.test.js bị sai");
     write("a.test.js", &format!("// ok\n{}", case("2")));

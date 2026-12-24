@@ -339,6 +339,88 @@ pub struct Symbols {
     /// Từ thường được nêu như tên hàm (`hàm split`, `` `split` ``, `sqlparse.split`): thành `strong` khi
     /// project có định nghĩa hàm đó, xem `confirm`.
     pub likely: BTreeSet<String>,
+    /// Hàm/lớp có sẵn mang tên gần với một tên chưa có trong project (`dedup_by` khi cần thêm
+    /// `dedup_by_key`): thường là mẫu để làm theo.
+    pub similar: BTreeSet<String>,
+}
+
+/// `dedup_by_key`, `dedupByKey` -> `[dedup, by, key]`.
+fn name_parts(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut prev_lower = false;
+    let mut fresh = true;
+    for c in name.chars() {
+        if c == '_' {
+            fresh = true;
+            continue;
+        }
+        if fresh || prev_lower && c.is_uppercase() {
+            out.push(String::new());
+        }
+        fresh = false;
+        prev_lower = !c.is_uppercase();
+        if let Some(w) = out.last_mut() {
+            w.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+/// Càng nhiều từ chung ở đầu hoặc cuối hai tên thì càng cao, cùng số từ thì phần đầu thắng; 0 khi chỉ
+/// giống tình cờ (`is_empty` và `is_ready`).
+fn name_affinity(new: &[String], old: &[String]) -> usize {
+    let head = new.iter().zip(old).take_while(|(a, b)| a == b).count();
+    let tail = new
+        .iter()
+        .rev()
+        .zip(old.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let base = head == old.len() && old.iter().map(String::len).sum::<usize>() >= 4;
+    let n = head.max(tail);
+    if (n >= 2 || base) && n * 2 >= new.len() {
+        2 * n + usize::from(head >= tail)
+    } else {
+        0
+    }
+}
+
+/// Các định nghĩa trong `files` có tên gần với `new` nhất. Rỗng nếu chúng nằm ở quá nhiều file.
+pub fn nearest_names(new: &str, files: &[String], max_files: usize) -> BTreeSet<String> {
+    let want = name_parts(new);
+    let (Some(first), Some(last)) = (want.first(), want.last()) else {
+        return BTreeSet::new();
+    };
+    let mut best = 0;
+    let mut names = BTreeSet::new();
+    let mut defining = BTreeSet::new();
+    for (k, content) in files.iter().enumerate() {
+        let lines: Vec<&str> = content.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            let lc = l.to_lowercase();
+            if !lc.contains(first.as_str()) && !lc.contains(last.as_str()) {
+                continue;
+            }
+            let Some(d) = definition_at(&lines, i) else {
+                continue;
+            };
+            let n = name_affinity(&want, &name_parts(d.name));
+            if n == 0 || n < best {
+                continue;
+            }
+            if n > best {
+                best = n;
+                names.clear();
+                defining.clear();
+            }
+            names.insert(d.name.to_string());
+            defining.insert(k);
+        }
+    }
+    if defining.len() > max_files {
+        names.clear();
+    }
+    names
 }
 
 impl Symbols {
@@ -456,6 +538,11 @@ impl Symbols {
                 out.push(i);
             }
         }
+        out.extend((0..lines.len()).filter(|i| {
+            self.similar.iter().any(|n| lines[*i].contains(n.as_str()))
+                && definition_at(lines, *i)
+                    .is_some_and(|d| !d.is_type && self.similar.contains(d.name))
+        }));
         let mut seen = BTreeSet::new();
         out.retain(|i| seen.insert(*i));
         out
@@ -509,6 +596,27 @@ mod tests {
         assert!(s.likely_in("def split(sql):\n    pass\n").contains("split"));
         s.confirm("split");
         assert!(s.strong.contains("split") && !s.words.contains("split"));
+    }
+
+    #[test]
+    fn nearest_names_share_whole_words() {
+        let near = |new: &str, code: &str| {
+            let v = nearest_names(new, &[code.to_string()], 4);
+            v.into_iter().collect::<Vec<_>>().join(",")
+        };
+        let code =
+            "fn dedup(a) {\nfn dedup_by(a) {\nfn dedup_by_with_count(a) {\nfn max_by_key(a) {\n";
+        assert_eq!(near("dedup_by_key", code), "dedup_by,dedup_by_with_count");
+        assert_eq!(near("sum_by_key", code), "max_by_key");
+        assert_eq!(
+            near("getUserByEmail", "  getUserById(id) {\n  getOrder(id) {\n"),
+            "getUserById"
+        );
+        assert_eq!(near("send_async", "def send(x):\n"), "send");
+        // Chỉ chung một từ phổ biến.
+        assert_eq!(near("is_ready", "fn is_empty(a) {\nfn is(a) {\n"), "");
+        let many = vec!["fn dedup_by(a) {".to_string(); 5];
+        assert!(nearest_names("dedup_by_key", &many, 4).is_empty());
     }
 
     fn name(l: &str) -> Option<&str> {

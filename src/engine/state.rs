@@ -12,7 +12,7 @@ use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task}
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
-use crate::engine::repo::{only_tests_changed, tests_changed};
+use crate::engine::repo::{changed_since, only_tests_changed, tests_changed};
 use crate::engine::verify::NO_DOCS;
 use crate::engine::verify::{
     now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence,
@@ -77,6 +77,12 @@ pub struct Run {
     /// Khả năng test hỏng sẵn do dữ liệu test bị đổi sang CRLF.
     #[serde(default)]
     pub crlf_hint: Option<String>,
+    /// Commit lúc tạo plan, để biết đã có mã nguồn nào được sửa chưa. Run cũ không có.
+    #[serde(default)]
+    pub start_commit: Option<String>,
+    /// Task sửa lỗi đã xong bước Implement mà chưa có mã nguồn nào thay đổi.
+    #[serde(skip)]
+    pub nothing_fixed: bool,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -101,6 +107,22 @@ pub struct Metrics {
     pub context_reduction: f32,
     pub est_context_tokens: usize,
     pub verdict: &'static str,
+}
+
+/// Đầu lý do khi check pass mà chưa sửa gì; cũng dùng để nhận ra lần thứ hai.
+const NOT_REPRODUCED: &str = "CHƯA TÁI HIỆN ĐƯỢC LỖI";
+
+fn not_reproduced(a: &Option<Action>) -> bool {
+    match a {
+        Some(Action::Retry { focus: s } | Action::AskHuman { reason: s }) => {
+            s.starts_with(NOT_REPRODUCED)
+        }
+        _ => false,
+    }
+}
+
+fn is_fix_step(title: &str) -> bool {
+    title.contains("Implement") || title == "Minimal Patch"
 }
 
 pub fn runs_dir(project_root: &Path) -> PathBuf {
@@ -144,7 +166,7 @@ impl Run {
             .tasks
             .iter()
             .any(|t| t.is_fresh_verified() && t.checks.iter().any(Check::runs_code));
-        let verdict = if !code_verified {
+        let verdict = if !code_verified || self.nothing_fixed {
             "Not Verified"
         } else if all_done && attested == 0 && stale == 0 {
             "Verified"
@@ -232,6 +254,38 @@ impl Run {
                 && t.fingerprint.as_deref()
                     != Some(fingerprint::for_checks(project_root, &t.checks, &mut tree).as_str());
         }
+        let patched = self
+            .tasks
+            .iter()
+            .any(|t| is_fix_step(&t.title) && t.status == Status::Done);
+        self.nothing_fixed = patched && self.no_code_changed(project_root);
+    }
+
+    /// Task sửa lỗi mà so với lúc tạo plan chưa có mã nguồn nào đổi. Lỗi nằm ngay trong test hoặc tài
+    /// liệu thì sửa ở đó là đủ, nên khi prompt nói về chúng thì thay đổi đó được tính.
+    fn no_code_changed(&self, project_root: &Path) -> bool {
+        let (true, Some(start)) = (self.intent == "Debug", &self.start_commit) else {
+            return false;
+        };
+        let Some(changed) = changed_since(project_root, start, is_test_path) else {
+            return false;
+        };
+        let prompt = self.prompt.to_lowercase();
+        let about = |words: &[&str]| words.iter().any(|w| prompt.contains(w));
+        let tests = changed.tests && about(&["test", "spec", "flaky"]);
+        let docs = changed.docs
+            && about(&[
+                "tài liệu",
+                "readme",
+                "doc",
+                "changelog",
+                "link",
+                "typo",
+                "chính tả",
+                ".md",
+                ".rst",
+            ]);
+        !(changed.code || tests || docs)
     }
 
     /// Task fail thì kết quả của mọi task phụ thuộc (trực tiếp/gián tiếp) không còn giá trị.
@@ -333,12 +387,13 @@ impl Run {
         self.refresh_staleness(project_root);
         let fixed = self.tasks.iter().any(|t| {
             t.id != task_id
-                && (t.title.contains("Implement") || t.title == "Minimal Patch")
+                && is_fix_step(&t.title)
                 && t.verified
                 && !t.stale
                 && t.checks.iter().any(|c| matches!(c, Check::Command { .. }))
         });
         let debug = self.intent == "Debug" && !fixed;
+        let unfixed = all_pass && self.no_code_changed(project_root);
         let crlf_hint = self.crlf_hint.clone();
         let mut escalated = false;
         let mut msg;
@@ -354,7 +409,26 @@ impl Run {
                 let d = t.evidence.len() - 40;
                 t.evidence.drain(0..d);
             }
-            if all_pass {
+            let unreproduced_before = not_reproduced(&t.next_action);
+            if unfixed && is_fix_step(&t.title) {
+                t.status = Status::Failed;
+                t.verified = false;
+                // Không phải một lần sửa hỏng.
+                t.test_first = true;
+                t.attempts_at_tier = 0;
+                t.last_signature = None;
+                let action = if unreproduced_before {
+                    Action::AskHuman { reason: format!(
+                        "{NOT_REPRODUCED}: check vẫn pass trong khi chưa có mã nguồn nào thay đổi. Lỗi có thể đã được sửa từ trước, chỉ xảy ra ở môi trường khác, hoặc mô tả chưa đúng triệu chứng. Hỏi người dùng cách tái hiện (dữ liệu vào, kết quả thực tế, phiên bản). Nếu người dùng xác nhận không cần sửa: `pxh engine rm-check {task_id} <số>` rồi `pxh engine complete {task_id} --note \"...\"`"
+                    )}
+                } else {
+                    Action::Retry { focus: format!(
+                        "{NOT_REPRODUCED}: check pass nhưng chưa có mã nguồn nào thay đổi, nên nó không chứng minh đã sửa được gì. Viết test FAIL đúng triệu chứng được báo (thử cả các biến thể của dữ liệu vào), rồi mới sửa code. Đừng báo là đã sửa xong"
+                    )}
+                };
+                msg = format!("{task_id}: CHƯA ĐẠT -> {}", describe(&action));
+                t.next_action = Some(action);
+            } else if all_pass {
                 // Đã pass: ngân sách retry và chữ ký lỗi cũ không áp cho lỗi mới về sau.
                 t.attempts_at_tier = 0;
                 t.last_signature = None;
@@ -398,7 +472,9 @@ impl Run {
                 t.last_signature = Some(sig);
                 // Viết test trước rồi chạy là đúng quy trình: lần FAIL đó không phải do sửa hỏng.
                 if let Action::Retry { focus } = &mut action {
-                    if t.attempts == 1 && only_tests_changed(project_root, is_test_path) {
+                    if (t.attempts == 1 || unreproduced_before)
+                        && only_tests_changed(project_root, is_test_path)
+                    {
                         t.test_first = true;
                         t.attempts_at_tier = 0;
                         t.last_signature = None;
@@ -439,7 +515,7 @@ impl Run {
         if escalated {
             self.escalations += 1;
         }
-        if !all_pass {
+        if !all_pass || self.task_mut(task_id)?.status == Status::Failed {
             self.invalidate_dependents(task_id);
         }
         self.refresh_staleness(project_root);
@@ -494,6 +570,10 @@ impl Run {
             }
         );
         self.event(msg.clone());
+        self.refresh_staleness(project_root);
+        if self.nothing_fixed {
+            return Ok(format!("{msg}\n{NOTHING_FIXED}"));
+        }
         if is_strategy && self.strategy_is_empty(project_root) {
             return Ok(format!(
                 "{msg}\nCẢNH BÁO: chưa có file test nào được thêm/sửa và chưa có check nào được gắn cho bước Implement. Nếu bạn vừa viết test, hãy kiểm tra file đã thật sự được ghi; nếu chưa, viết test tái hiện lỗi trước khi sửa code."
@@ -526,9 +606,11 @@ impl Run {
     }
 }
 
+const NOTHING_FIXED: &str = "CẢNH BÁO: đây là task sửa lỗi nhưng chưa có mã nguồn nào thay đổi so với lúc tạo plan. KHÔNG được báo là đã sửa xong; chỉ được báo là chưa tái hiện được lỗi hoặc không cần sửa.";
+
 /// Các bước mà check phải chạy test thật.
 fn needs_running_tests(title: &str) -> bool {
-    title.contains("Implement") || title == "Minimal Patch" || title.contains("Verify")
+    is_fix_step(title) || title.contains("Verify")
 }
 
 fn describe(a: &Action) -> String {
@@ -691,6 +773,9 @@ pub fn render_status(run: &Run) -> String {
     if m.verdict == "Not Verified" && m.tasks_verified > 0 {
         l.push("Lý do Not Verified: mới chỉ kiểm tra tài liệu, sự có mặt/nội dung của file hoặc lịch sử Git; chưa có lệnh test nào chạy trên code.".into());
     }
+    if run.nothing_fixed {
+        l.push(NOTHING_FIXED.into());
+    }
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));
     }
@@ -781,6 +866,8 @@ mod tests {
             doc_baseline: vec![],
             test_baseline: None,
             crlf_hint: None,
+            start_commit: None,
+            nothing_fixed: false,
             no_test_runner: false,
             tasks: decompose(&c, root),
             escalations: 0,

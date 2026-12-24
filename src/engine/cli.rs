@@ -198,6 +198,10 @@ pub fn instruction_for(t: &Task) -> Vec<String> {
             return l;
         }
         Some(Action::Retry { focus }) => {
+            if focus.starts_with("CHƯA TÁI HIỆN") {
+                l.push(focus.clone());
+                return l;
+            }
             l.push(format!(
                 "Lần verify trước FAIL. Chỉ sửa đúng lỗi này rồi chạy lại `pxh engine verify {id}`:"
             ));
@@ -415,6 +419,8 @@ pub fn handle_engine(
                 doc_baseline: crate::services::engineering::audit_project_docs(project_root).issues,
                 test_baseline: None,
                 crlf_hint: None,
+                start_commit: crate::engine::repo::head(project_root),
+                nothing_fixed: false,
                 no_test_runner: !class.read_only
                     && crate::services::engineering::detect_test_runner(project_root).is_none(),
                 tasks,

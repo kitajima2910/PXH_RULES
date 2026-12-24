@@ -169,7 +169,7 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
     let base_tier = tier_for_complexity(class.complexity);
     let has_runner = detect_test_runner(project_root).is_some();
 
-    let changelog = (class.intent == "Build")
+    let changelog = matches!(class.intent, "Build" | "Debug")
         .then(|| find_changelog(project_root))
         .flatten();
 
@@ -350,7 +350,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn feature_report_mentions_the_changelog() {
+    fn report_mentions_the_changelog() {
         let root = std::env::temp_dir().join(format!("pxh-changelog-{}", std::process::id()));
         std::fs::create_dir_all(root.join("docs")).unwrap();
         std::fs::write(root.join("docs/versions.rst"), "x").unwrap();
@@ -362,7 +362,8 @@ mod tests {
                 })
         };
         assert!(told("thêm tham số strict cho chunked"));
-        assert!(!told("sửa lỗi chunked"));
+        assert!(told("sửa lỗi chunked"));
+        assert!(!told("review chunked"));
         std::fs::remove_dir_all(&root).unwrap();
     }
     use crate::engine::intent::classify;

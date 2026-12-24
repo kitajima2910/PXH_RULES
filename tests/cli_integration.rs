@@ -1236,6 +1236,85 @@ fn test_silent_failure_is_explained() {
 }
 
 #[test]
+fn test_bug_fix_without_a_code_change_is_not_done() {
+    let proj = TempDir::new("pxh-not-reproduced");
+    let home = TempDir::new("pxh-not-reproduced-home");
+    let root = &proj.0;
+    let run = |program: &str, args: &[&str]| {
+        let o = std::process::Command::new(program)
+            .args(args)
+            .current_dir(root)
+            .env("USERPROFILE", &home.0)
+            .env("HOME", &home.0)
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let git = |args: &[&str]| {
+        let id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        run("git", &[&id, args].concat())
+    };
+    let pxh = |args: &[&str]| run(env!("CARGO_BIN_EXE_pxh"), &[&["engine"], args].concat());
+    let write = |f: &str, s: &str| fs::write(root.join(f), s).unwrap();
+    let case = |want: &str| {
+        format!("const t=require('node:test');t('x',()=>{{require('assert').equal(require('./a.js'),{want})}});\n")
+    };
+    let begin = |prompt: &str| {
+        pxh(&["plan", "--no-baseline", prompt]);
+        for t in ["t1-understand", "t2-plan", "t3-test-strategy"] {
+            pxh(&["complete", t, "--note", "x"]);
+        }
+        pxh(&["add-check", "t4-implement", "cmd", "node", "--test"]);
+    };
+    write("a.js", "module.exports = 1;\n");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "x"]);
+
+    // Test pass ngay từ đầu: chưa tái hiện được lỗi, dù chạy lại bao nhiêu lần.
+    begin("sửa lỗi a.js trả về sai giá trị");
+    write("a.test.js", &case("1"));
+    let first = pxh(&["verify", "t4-implement"]);
+    assert!(
+        first.contains("CHƯA TÁI HIỆN") && !first.contains("ASK HUMAN"),
+        "{first}"
+    );
+    let second = pxh(&["verify", "t4-implement"]);
+    assert!(
+        second.contains("CHƯA TÁI HIỆN") && second.contains("ASK HUMAN"),
+        "{second}"
+    );
+    // Tự khai là xong thì vẫn bị nêu rõ và không bao giờ là verified.
+    pxh(&["rm-check", "t4-implement", "1"]);
+    let done = pxh(&["complete", "t4-implement", "--note", "x"]);
+    assert!(done.contains("KHÔNG được báo là đã sửa xong"), "{done}");
+    pxh(&["verify", "t5-verify"]);
+    let status = pxh(&["status"]);
+    assert!(status.contains("Verdict: Not Verified"), "{status}");
+
+    // Đúng triệu chứng: test fail, sửa code, commit giữa chừng, rồi pass.
+    begin("sửa lỗi a.js trả về sai giá trị");
+    write("a.test.js", &case("2"));
+    let red = pxh(&["verify", "t4-implement"]);
+    assert!(red.contains("không tính là một lần sửa hỏng"), "{red}");
+    write("a.js", "module.exports = 2;\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "fix"]);
+    let green = pxh(&["verify", "t4-implement"]);
+    assert!(green.contains("t4-implement: PASS"), "{green}");
+
+    // Lỗi nằm ngay trong test: sửa test là đủ.
+    begin("sửa lỗi test a.test.js bị sai");
+    write("a.test.js", &format!("// ok\n{}", case("2")));
+    let test_fix = pxh(&["verify", "t4-implement"]);
+    assert!(test_fix.contains("t4-implement: PASS"), "{test_fix}");
+}
+
+#[test]
 fn test_missing_node_modules_is_not_a_test_failure() {
     use pxh::services::engineering::run_detected_tests;
 

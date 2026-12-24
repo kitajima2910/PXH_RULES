@@ -218,11 +218,58 @@ pub fn resolve_program(program: &str) -> PathBuf {
 
 /// Như `resolve_program`, nhưng `mvnw`/`gradlew` là script nằm trong chính project.
 pub fn resolve_in(root: &Path, program: &str) -> PathBuf {
+    if let Some(p) = venv_tool(root, program) {
+        return p;
+    }
     if !jvm::is_wrapper(program) {
         return resolve_program(program);
     }
     let p = root.join(jvm::wrapper_file(program));
     std::path::absolute(&p).unwrap_or(p)
+}
+
+const VENV_BIN: &str = if cfg!(windows) { "Scripts" } else { "bin" };
+
+/// `pytest`/`python` trong môi trường ảo ở gốc project (`.venv`, `venv`): ở đó mới có thư viện của
+/// project. Người dùng đã tự kích hoạt môi trường nào thì dùng môi trường đó.
+pub fn venv_tool(root: &Path, program: &str) -> Option<PathBuf> {
+    if !matches!(program, "pytest" | "python" | "python3")
+        || std::env::var_os("VIRTUAL_ENV").is_some()
+    {
+        return None;
+    }
+    let file = match program {
+        "python3" if cfg!(windows) => "python.exe".to_string(),
+        p if cfg!(windows) => format!("{p}.exe"),
+        p => p.to_string(),
+    };
+    [".venv", "venv"]
+        .iter()
+        .map(|d| root.join(d))
+        .filter(|d| d.join("pyvenv.cfg").is_file())
+        .map(|d| d.join(VENV_BIN).join(&file))
+        .find(|p| p.is_file())
+        .map(|p| std::path::absolute(&p).unwrap_or(p))
+}
+
+/// Lệnh chạy `program` của project. Công cụ trong môi trường ảo được chạy như khi đã kích hoạt nó, để
+/// tiến trình con mà test gọi (`python ...`) cũng dùng đúng môi trường.
+pub fn project_command(root: &Path, program: &str) -> Command {
+    let path = resolve_in(root, program);
+    let mut c = Command::new(&path);
+    if venv_tool(root, program).is_some() {
+        if let Some(bin) = path.parent() {
+            let old = std::env::var_os("PATH").unwrap_or_default();
+            let dirs = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&old));
+            if let Ok(joined) = std::env::join_paths(dirs) {
+                c.env("PATH", joined);
+            }
+            if let Some(env) = bin.parent() {
+                c.env("VIRTUAL_ENV", env);
+            }
+        }
+    }
+    c
 }
 
 /// Trên Windows `kill` chỉ dừng `npm`/`cmd`, còn tiến trình test bên trong vẫn chạy và giữ pipe mở.
@@ -244,7 +291,7 @@ pub fn run_with_timeout(
     timeout: Duration,
 ) -> ExecResult {
     let start = Instant::now();
-    let mut command = Command::new(resolve_in(cwd, program));
+    let mut command = project_command(cwd, program);
     if program == "php" {
         // Pest cắt tên test theo bề rộng terminal; hai test khác nhau có thể thành trùng tên.
         command.env("COLUMNS", "300");
@@ -838,6 +885,28 @@ mod tests {
         }
         assert_eq!(launch_failure("AssertionError: user not found"), None);
         assert_eq!(launch_failure("lookup: user not found"), None);
+    }
+
+    #[test]
+    fn project_virtualenv_is_preferred() {
+        // Đang ở trong một môi trường ảo thì dùng chính nó.
+        if std::env::var_os("VIRTUAL_ENV").is_some() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("pxh-venv-{}", std::process::id()));
+        let bin = root.join(".venv").join(VENV_BIN);
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = |n: &str| bin.join(format!("{n}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(exe("pytest"), "").unwrap();
+        // Thư mục trùng tên nhưng không phải môi trường ảo.
+        assert!(venv_tool(&root, "pytest").is_none());
+        std::fs::write(root.join(".venv/pyvenv.cfg"), "").unwrap();
+        assert!(venv_tool(&root, "pytest").is_some_and(|p| p.is_absolute() && p.is_file()));
+        assert!(venv_tool(&root, "python").is_none());
+        assert!(venv_tool(&root, "cargo").is_none());
+        let c = project_command(&root, "pytest");
+        assert!(c.get_envs().any(|(k, v)| k == "VIRTUAL_ENV" && v.is_some()));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

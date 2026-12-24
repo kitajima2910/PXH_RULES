@@ -147,12 +147,54 @@ pub fn changed_files(root: &Path) -> Option<Vec<String>> {
     Some(files)
 }
 
+fn is_text_doc(lc: &str) -> bool {
+    [".md", ".rst", ".adoc"].iter().any(|e| lc.ends_with(e))
+}
+
+/// Commit hiện tại. None khi không phải git repo hoặc chưa có commit nào.
+pub fn head(root: &Path) -> Option<String> {
+    git_paths(root, &["rev-parse", "HEAD"])?
+        .first()
+        .map(|s| s.trim().to_string())
+}
+
+/// Các loại file đã đổi so với commit `start`, gồm cả phần đã commit.
+#[derive(Debug, Default, PartialEq)]
+pub struct ChangedKinds {
+    pub code: bool,
+    pub tests: bool,
+    pub docs: bool,
+}
+
+/// None khi không biết được: không phải git repo, hoặc commit `start` không còn.
+pub fn changed_since(
+    root: &Path,
+    start: &str,
+    is_test: impl Fn(&str) -> bool,
+) -> Option<ChangedKinds> {
+    let mut files = changed_files(root)?;
+    files.extend(git_paths(
+        root,
+        &["diff", "--name-only", "--relative", "-z", start, "HEAD"],
+    )?);
+    let mut kinds = ChangedKinds::default();
+    for f in files.iter().map(|f| f.to_lowercase()) {
+        if is_test(&f) {
+            kinds.tests = true;
+        } else if is_text_doc(&f) {
+            kinds.docs = true;
+        } else {
+            kinds.code = true;
+        }
+    }
+    Some(kinds)
+}
+
 /// Mới chỉ có file test (và tài liệu) thay đổi: test đã viết nhưng code chưa sửa.
 pub fn only_tests_changed(root: &Path, is_test: impl Fn(&str) -> bool) -> bool {
     let files = changed_files(root).unwrap_or_default();
     let lc: Vec<String> = files.iter().map(|f| f.to_lowercase()).collect();
-    let is_doc = |f: &str| f.ends_with(".md");
-    lc.iter().any(|f| is_test(f)) && lc.iter().all(|f| is_test(f) || is_doc(f))
+    lc.iter().any(|f| is_test(f)) && lc.iter().all(|f| is_test(f) || is_text_doc(f))
 }
 
 /// Có file test nào mới hoặc đang được sửa so với commit gần nhất. None khi không phải git repo.

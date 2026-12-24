@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::assets::DOC_TEMPLATES;
-use crate::engine::exec::{launch_failure, strip_ansi};
+use crate::engine::exec::{launch_failure, project_command, strip_ansi, venv_tool};
 use crate::engine::jvm::{is_wrapper, no_background, wrapper_file};
 use crate::engine::pao;
 use crate::engine::repo::Stamps;
@@ -395,18 +395,30 @@ fn pytest_configured(root: &Path) -> bool {
 /// cầu pytest, kể cả khi pytest chưa cài: thà báo thiếu công cụ còn hơn báo pass giả.
 fn detect_python(root: &Path) -> Option<TestRunnerInfo> {
     let files = python_test_files(root);
-    let pytest_only = files.iter().find(|f| has_pytest_style_tests(&root.join(f)));
+    let installed = |tool: &str| venv_tool(root, tool).is_some() || has_binary(tool);
+    // Nêu tên file test thật (`test_*.py`) trước file chỉ tình cờ bắt đầu bằng "test" (`testapp.py`).
+    let is_named_test = |f: &&String| {
+        let base = f.rsplit('/').next().unwrap_or(f).to_lowercase();
+        base.starts_with("test_") || base.ends_with("_test.py")
+    };
+    let (named, other): (Vec<&String>, Vec<&String>) = files.iter().partition(is_named_test);
+    let pytest_only = named
+        .into_iter()
+        .chain(other)
+        .find(|f| has_pytest_style_tests(&root.join(f)));
     // Tương thích ngược: có pyproject.toml thì ưu tiên pytest nếu đã cài hoặc chưa thấy file test nào.
     let prefer =
-        || root.join("pyproject.toml").exists() && (files.is_empty() || has_binary("pytest"));
+        || root.join("pyproject.toml").exists() && (files.is_empty() || installed("pytest"));
     if pytest_only.is_some() || pytest_configured(root) || prefer() {
+        let available = installed("pytest");
         return Some(TestRunnerInfo {
             name: "pytest".to_string(),
             command: "pytest".to_string(),
             args: Vec::new(),
             extra_runs: vec![],
-            available: has_binary("pytest"),
-            note: pytest_only.map(|f| {
+            available,
+            // Chỉ cần giải thích khi thiếu pytest: vì sao không chạy tạm bằng unittest.
+            note: pytest_only.filter(|_| !available).map(|f| {
                 format!("{f} có test kiểu pytest, unittest sẽ bỏ qua nên không được dùng thay thế")
             }),
             ask: None,
@@ -416,14 +428,14 @@ fn detect_python(root: &Path) -> Option<TestRunnerInfo> {
     let args = runs.next()?;
     let command = ["python", "python3"]
         .into_iter()
-        .find(|c| has_binary(c))
+        .find(|c| installed(c))
         .unwrap_or("python");
     Some(TestRunnerInfo {
         name: "python unittest".to_string(),
         command: command.to_string(),
         args,
         extra_runs: runs.collect(),
-        available: has_binary(command),
+        available: installed(command),
         note: None,
         ask: None,
     })
@@ -516,14 +528,11 @@ Reason: {}",
     let mut not_launched = None;
     let mut text = Vec::new();
     for args in runner.runs() {
-        let output = Command::new(crate::engine::exec::resolve_in(
-            project_root,
-            &runner.command,
-        ))
-        .args(args)
-        .args(no_background(&runner.command))
-        .current_dir(project_root)
-        .output()?;
+        let output = project_command(project_root, &runner.command)
+            .args(args)
+            .args(no_background(&runner.command))
+            .current_dir(project_root)
+            .output()?;
         ok &= output.status.success();
         let stdout = strip_ansi(&String::from_utf8_lossy(&output.stdout));
         let stdout = pao::expand(&stdout).unwrap_or(stdout);

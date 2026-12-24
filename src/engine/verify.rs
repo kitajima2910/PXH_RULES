@@ -466,6 +466,11 @@ fn exec_evidence(
     } else {
         line_hashes(&r.output)
     };
+    let symlink = (!r.success && symlink_denied(&r.output)).then(|| SYMLINK_DENIED.to_string());
+    let notes: Vec<String> = [symlink, stamps.and_then(|s| s.warning(root))]
+        .into_iter()
+        .flatten()
+        .collect();
     Evidence {
         check: check.label(),
         passed: r.success && !no_tests,
@@ -475,13 +480,42 @@ fn exec_evidence(
         at: now_secs(),
         failures,
         lines,
-        note: stamps.and_then(|s| s.warning(root)),
+        note: (!notes.is_empty()).then(|| notes.join(". ")),
     }
+}
+
+const SYMLINK_DENIED: &str = "có test hỏng vì Windows không cho tạo symlink, không phải do code: bật Developer Mode trong Settings hoặc chạy terminal bằng quyền Administrator rồi chạy lại";
+
+/// Windows từ chối tạo symlink khi không có quyền: Node báo `EPERM ... symlink`, công cụ khác báo mã 1314.
+fn symlink_denied(output: &str) -> bool {
+    output.lines().any(|l| {
+        l.contains("EPERM") && l.contains("symlink")
+            || l.contains("WinError 1314")
+            || l.contains("os error 1314")
+            || l.contains("A required privilege is not held by the client")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denied_symlinks_are_recognized() {
+        for l in [
+            "Error: EPERM: operation not permitted, symlink 'C:\\a' -> 'C:\\b'",
+            "OSError: [WinError 1314] A required privilege is not held by the client: 'a' -> 'b'",
+            "Os { code: 1314, message: \"A required privilege is not held by the client.\" }",
+        ] {
+            assert!(symlink_denied(&format!("FAIL x\n{l}\n")), "{l}");
+        }
+        for l in [
+            "Error: EPERM: operation not permitted, unlink 'C:\\a'",
+            "expected symlink to exist",
+        ] {
+            assert!(!symlink_denied(l), "{l}");
+        }
+    }
 
     #[test]
     fn rejects_path_traversal_and_absolute() {

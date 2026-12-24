@@ -85,10 +85,13 @@ pub fn crlf_test_data(root: &Path, is_test: impl Fn(&str) -> bool) -> Vec<String
         .filter_map(|l| l.split_once('\t'))
         .filter(|(eol, path)| {
             let mut eol = eol.split_whitespace();
-            let ext = path.rsplit('/').next().and_then(|n| n.rsplit_once('.'));
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let ext = name.rsplit_once('.');
             eol.next() == Some("i/lf")
                 && eol.next() == Some("w/crlf")
                 && is_test(&path.to_lowercase())
+                // `tsconfig.spec.json` là cấu hình, không phải dữ liệu.
+                && !name.starts_with("tsconfig")
                 && !ext.is_some_and(|(_, e)| CODE.contains(&e.to_lowercase().as_str()))
         })
         .map(|(_, path)| path.to_string())

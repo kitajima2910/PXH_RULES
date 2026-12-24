@@ -124,8 +124,35 @@ pub fn is_preexisting(now: &Evidence, before: &Evidence) -> bool {
     }
 }
 
-/// Gợi ý khi test đã hỏng từ trước và dữ liệu test bị đổi xuống dòng thành CRLF. Chỉ là khả năng.
-pub fn crlf_hint(files: &[String]) -> Option<String> {
+/// Phần project chứa thư mục test của `path`: `adapters/bun/test/a.txt` -> `adapters/bun/`. Dữ liệu nằm
+/// cạnh code (`src/jwk/keys.test.json`) thì là chính thư mục đó.
+fn tested_part(path: &str) -> &str {
+    let mut at = 0;
+    for dir in path.split_inclusive('/') {
+        if matches!(
+            dir.to_lowercase().as_str(),
+            "test/" | "tests/" | "__tests__/" | "spec/" | "specs/"
+        ) {
+            return &path[..at];
+        }
+        at += dir.len();
+    }
+    path.rfind('/').map_or("", |i| &path[..=i])
+}
+
+/// Gợi ý khi test đã hỏng từ trước và dữ liệu test bị đổi xuống dòng thành CRLF. Chỉ là khả năng, nên
+/// bỏ qua khi tên các test hỏng cho biết chúng nằm ở phần khác của project.
+pub fn crlf_hint(files: &[String], failures: &[String]) -> Option<String> {
+    let failing: Vec<String> = failures
+        .iter()
+        .flat_map(|f| f.split_whitespace())
+        .map(|w| w.replace('\\', "/"))
+        .filter(|w| w.contains('/') && w.contains('.'))
+        .collect();
+    let files: Vec<&String> = files
+        .iter()
+        .filter(|f| failing.is_empty() || failing.iter().any(|t| t.starts_with(tested_part(f))))
+        .collect();
     let first = files.first()?;
     Some(format!(
         "Có thể do môi trường: {} file dữ liệu test (vd. `{first}`) đang là CRLF trong khi Git lưu LF. Nếu test hỏng đọc các file này thì đừng sửa code; hỏi người dùng có cho lấy lại file bằng LF không (`git config core.autocrlf false`, `git config core.eol lf`, rồi xóa và `git checkout` lại đúng các file đó nếu chưa ai sửa nội dung của chúng)",
@@ -239,6 +266,25 @@ mod tests {
 
     fn retry() -> Action {
         Action::Retry { focus: "f".into() }
+    }
+
+    #[test]
+    fn crlf_hint_only_for_the_same_part_of_the_project() {
+        let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let data = v(&["adapters/bun/test/.static/plain.txt"]);
+        let hint = |failures: &[&str]| crlf_hint(&data, &v(failures)).is_some();
+        assert!(!hint(&["|main| build/jsx-types.test.ts > types > jsx"]));
+        assert!(hint(&["adapters/bun/test/index.test.ts > static"]));
+        assert!(hint(&["adapters\\bun\\src\\static.test.ts > static"]));
+        // Tên test không nêu file: vẫn là một khả năng.
+        assert!(hint(&["TestStatic"]) && hint(&[]));
+        // Thư mục test ở gốc dùng chung cho cả project.
+        let shared = v(&["tests/data/a.txt"]);
+        assert!(crlf_hint(&shared, &v(&["src/a.test.ts > x"])).is_some());
+        assert!(crlf_hint(&[], &[]).is_none());
+        let beside = v(&["src/jwk/keys.test.json"]);
+        assert!(crlf_hint(&beside, &v(&["src/jwk/index.test.ts > x"])).is_some());
+        assert!(crlf_hint(&beside, &v(&["build/a.test.ts > x"])).is_none());
     }
 
     #[test]

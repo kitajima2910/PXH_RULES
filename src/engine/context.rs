@@ -771,20 +771,22 @@ fn score_sources(project_root: &Path, terms: &[String], soft: &[String], prompt:
         let lc_rel = c.rel.to_lowercase();
         !is_doc(&lc_rel) && !is_test_path(&lc_rel) && !lc_rel.ends_with(".d.ts")
     };
-    // Chỉ đưa lên trên tài liệu và test; mã nguồn khớp prompt hơn vẫn đứng trước.
-    let below = cands
-        .iter()
-        .filter(|c| !c.direct && !is_code(c))
-        .map(|c| c.score)
-        .max()
-        .unwrap_or(0);
-    for c in cands.iter_mut().skip(1) {
-        if c.score <= below && is_code(c) && imports(&leading, &c.rel) {
-            c.score = below + 1;
-            c.matched.push("được file xếp đầu import".to_string());
+    // Chỉ vượt tài liệu và test đứng ngay trên, dừng ở mã nguồn khác: file gom (`index.ts`) import hàng
+    // loạt file không được đẩy file khớp prompt hơn ra khỏi context.
+    for i in 1..cands.len() {
+        if !is_code(&cands[i]) || !imports(&leading, &cands[i].rel) {
+            continue;
+        }
+        let mut at = i;
+        while at > 1 && !cands[at - 1].direct && !is_code(&cands[at - 1]) {
+            cands.swap(at - 1, at);
+            at -= 1;
+        }
+        if at < i {
+            let why = "được file xếp đầu import".to_string();
+            cands[at].matched.push(why);
         }
     }
-    rank(&mut cands);
     Sources {
         cands,
         total_bytes,
@@ -1496,6 +1498,44 @@ mod tests {
         for other in ["lib/finder.d.ts", "GUIDE.md"] {
             assert!(at(other).is_none_or(|i| i > leaf), "{other}");
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imports_of_a_barrel_do_not_push_out_better_matches() {
+        let root = js_project("barrel");
+        let put = |p: &str, s: &str| fs::write(root.join(p), s).unwrap();
+        let mut barrel = String::from("export function locate(url) {}\n// zoom lens\n");
+        for i in 0..12 {
+            barrel.push_str(&format!("export * from './part{i}.js';\n"));
+            put(
+                &format!("lib/part{i}.js"),
+                &format!("// locate zoom lens\nexport const part{i} = 1;\n"),
+            );
+        }
+        for i in 0..30 {
+            put(
+                &format!("lib/other{i}.js"),
+                &format!("export const other{i} = {i};\n"),
+            );
+        }
+        put("lib/index.js", &barrel);
+        put(
+            "lib/camera.js",
+            "// locate zoom lens shutter\nexport const camera = 1;\n",
+        );
+        put(
+            "GUIDE.md",
+            &"locate zoom lens shutter focus angle\n".repeat(12),
+        );
+        let ctx = compile_for(&root, "locate() ném lỗi khi zoom lens shutter focus angle");
+        let sources: Vec<&str> = ctx
+            .items
+            .iter()
+            .filter(|i| i.kind == "source")
+            .map(|i| i.name.as_str())
+            .collect();
+        assert!(sources.contains(&"lib/camera.js"), "{sources:?}");
         let _ = fs::remove_dir_all(&root);
     }
 

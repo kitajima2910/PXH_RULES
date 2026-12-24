@@ -442,7 +442,7 @@ pub fn handle_engine(
                         project_root,
                         crate::engine::context::is_test_path,
                     );
-                    run.crlf_hint = crate::engine::baseline::crlf_hint(&files);
+                    run.crlf_hint = crate::engine::baseline::crlf_hint(&files, &before.failures);
                 }
                 run.test_baseline = Some(before);
                 save(project_root, &mut run)?;

@@ -505,11 +505,25 @@ const DOMAINS: &[(&str, &[&str])] = &[
             "prisma",
             "cơ sở dữ liệu",
             "csdl",
+            "co so du lieu",
         ],
     ),
     (
         "security",
-        &["security", "auth", "bảo mật", "secret", "credential"],
+        &[
+            "security",
+            "auth",
+            "bảo mật",
+            // Model nhỏ hay viết lại đề bài không dấu.
+            "bao mat",
+            "lỗ hổng",
+            "lo hong",
+            "vulnerability",
+            "xss",
+            "csrf",
+            "secret",
+            "credential",
+        ],
     ),
     ("android", &["android", "gradle", "compose"]),
     ("game_3d", &["game", "three.js", "threejs", "3d", "blender"]),
@@ -588,7 +602,7 @@ fn list_items(lower: &str) -> usize {
         .count()
 }
 
-/// Một lỗi đơn lẻ, đủ để đi quy trình 3 bước. Không dùng `complexity`: nó tăng theo độ dài, dấu phẩy
+/// Một lỗi đơn lẻ, đủ để đi quy trình ngắn. Không dùng `complexity`: nó tăng theo độ dài, dấu phẩy
 /// và chữ "và", nên lỗi càng được mô tả rõ càng bị coi là lớn.
 fn is_single_bug(lower: &str, tokens: &[String]) -> bool {
     list_items(lower) < 2 && tokens.len() <= 200
@@ -679,14 +693,19 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
     let complexity = complexity(&lower, &tokens, domains.len());
 
     let is_specialized = project_type == "android" || project_type == "game" || !domains.is_empty();
-    let level = if is_specialized {
+    // Lỗi đơn lẻ ở lĩnh vực khó hoàn tác hoặc không kiểm được bằng test thường vẫn đi đủ bước.
+    let risky = matches!(project_type, "android" | "game")
+        || domains
+            .iter()
+            .any(|d| matches!(*d, "security" | "database" | "android" | "game_3d"));
+    let level = if intent == "Debug" && !risky && is_single_bug(&lower, &tokens) {
+        "fix"
+    } else if is_specialized {
         "specialized"
     } else if intent == "Ask" {
         "quick"
     } else if intent == "Plan" || (intent == "Build" && (lower.len() > 80 || complexity >= 5)) {
         "full"
-    } else if intent == "Debug" && is_single_bug(&lower, &tokens) {
-        "fix"
     } else {
         "standard"
     };
@@ -770,6 +789,9 @@ mod tests {
         // Lĩnh vực rủi ro và lỗi nhiều phần vẫn đi đủ bước.
         for p in [
             "sửa lỗi bảo mật khi đăng nhập",
+            "Sua loi bao mat: nonce khong duoc escape HTML",
+            "sua loi xss trong o binh luan",
+            "sua loi ket noi co so du lieu",
             "sửa các lỗi sau:\n- mở file bị crash\n- lưu file mất dấu",
         ] {
             assert_ne!(classify(p, "tools").level, "fix", "{p}");

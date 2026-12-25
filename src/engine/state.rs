@@ -15,7 +15,7 @@ use crate::engine::recovery::{
 use crate::engine::repo::{changed_since, only_tests_changed, tests_changed};
 use crate::engine::verify::NO_DOCS;
 use crate::engine::verify::{
-    now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence,
+    now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence, NEEDS_CONSENT,
 };
 use crate::error::{PxhError, Result};
 
@@ -83,6 +83,12 @@ pub struct Run {
     /// Task Build/Debug đã xong bước Implement mà chưa có mã nguồn nào thay đổi.
     #[serde(skip)]
     pub nothing_fixed: bool,
+    /// Quy trình ngắn: đã sửa code mà không thấy file test nào thay đổi.
+    #[serde(skip)]
+    pub no_new_test: bool,
+    /// Vì sao cả bộ test không chứng minh được gì ở run này (chậm, đã hỏng sẵn...). None = dùng được.
+    #[serde(default)]
+    pub suite_gap: Option<String>,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -216,7 +222,12 @@ impl Run {
             .any(|t| t.is_fresh_verified() && t.checks.iter().any(Check::runs_code));
         let verdict = if !code_verified || self.nothing_fixed {
             "Not Verified"
-        } else if all_done && attested == 0 && stale == 0 {
+        } else if all_done
+            && attested == 0
+            && stale == 0
+            && self.suite_gap.is_none()
+            && !self.no_new_test
+        {
             "Verified"
         } else {
             "Partially Verified"
@@ -307,6 +318,61 @@ impl Run {
             .iter()
             .any(|t| is_fix_step(&t.title) && t.status == Status::Done);
         self.nothing_fixed = patched && self.no_code_changed(project_root);
+        self.no_new_test = patched
+            && self.is_short()
+            && self
+                .start_commit
+                .as_ref()
+                .and_then(|c| changed_since(project_root, c, is_test_path))
+                .is_some_and(|c| c.code && !c.tests)
+            && tests_changed(project_root, is_test_path) == Some(false);
+    }
+
+    /// Quy trình một bước cho một lỗi đơn lẻ (run cũ ở mức `fix` có 3 bước).
+    pub fn is_short(&self) -> bool {
+        self.level == "fix" && self.tasks.len() == 1
+    }
+
+    /// Quy trình ngắn: lần chạy cả bộ test trước khi sửa cho biết nó có dùng được để kiểm chứng không.
+    /// Quá chậm, cần xin phép hoặc không khởi chạy được thì thôi, chỉ chạy test riêng của lỗi.
+    pub fn set_suite_gap(&mut self, before: &Evidence) {
+        if before.passed {
+            return;
+        }
+        let first = before.excerpt.lines().next().unwrap_or_default();
+        self.suite_gap = match classify_failure(before) {
+            FailureKind::Failed if baseline::is_real_failure(before) => {
+                Some("bộ test đã có lỗi từ trước khi sửa".into())
+            }
+            // Chưa có test nào: test mới viết sẽ chạy được trong bộ test.
+            FailureKind::Failed => None,
+            kind => {
+                self.tasks[0].checks.clear();
+                Some(match kind {
+                    FailureKind::Timeout => "cả bộ test chạy quá 20 giây nên không chạy".into(),
+                    // Bỏ phần hướng dẫn thay check: ở quy trình ngắn check đã được bỏ sẵn.
+                    FailureKind::NeedsConsent => format!(
+                        "không chạy cả bộ test vì cần người dùng cho phép: {}",
+                        first
+                            .trim_start_matches(NEEDS_CONSENT)
+                            .trim_start_matches(": ")
+                            .split(". Hỏi người dùng")
+                            .next()
+                            .unwrap_or_default()
+                    ),
+                    _ => format!("không chạy cả bộ test: {first}"),
+                })
+            }
+        };
+    }
+
+    /// Những gì kết quả hiện tại chưa chứng minh, để nêu cùng verdict.
+    pub fn gaps(&self) -> Vec<String> {
+        let mut l: Vec<String> = self.suite_gap.iter().cloned().collect();
+        if self.no_new_test {
+            l.push("không thấy test nào được thêm hoặc sửa".into());
+        }
+        l
     }
 
     /// Task Build/Debug mà so với lúc tạo plan chưa có mã nguồn nào đổi. Việc nằm ngay trong test, tài
@@ -443,17 +509,44 @@ impl Run {
         let checks = self.task_mut(task_id)?.checks.clone();
         if checks.is_empty() {
             return Err(PxhError::Validation(format!(
-                "task {task_id} chưa có check deterministic: dùng `pxh engine add-check` hoặc `pxh engine complete` (sẽ chỉ được tính là attested, không phải verified)"
+                "task {task_id} chưa có check deterministic: dùng `pxh engine verify {task_id} cmd <lệnh test>`, `pxh engine add-check` hoặc `pxh engine complete` (sẽ chỉ được tính là attested, không phải verified)"
             )));
         }
         let results: Vec<_> = checks
             .iter()
             .map(|c| run_check_since(project_root, c, &self.doc_baseline))
             .collect();
-        let all_pass = results.iter().all(|e| e.passed);
-        let failing = results.iter().find(|e| !e.passed).cloned();
-
         let before = self.test_baseline.clone();
+        // Quy trình ngắn: test riêng cho lỗi này đã pass, cả bộ chỉ còn những lỗi có từ trước.
+        let old_only = self.is_short()
+            && results
+                .iter()
+                .zip(&checks)
+                .any(|(e, c)| e.passed && matches!(c, Check::Command { .. }) && c.runs_code())
+            && results.iter().zip(&checks).all(|(e, c)| {
+                e.passed
+                    || *c == Check::TestRunner
+                        && before
+                            .as_ref()
+                            .is_some_and(|b| baseline::is_preexisting(e, b))
+            });
+        let all_pass = old_only || results.iter().all(|e| e.passed);
+        let failing = results.iter().find(|e| !e.passed).cloned();
+        // Cả bộ đã pass thì không còn gì phải ghi chú.
+        if results
+            .iter()
+            .zip(&checks)
+            .any(|(e, c)| e.passed && *c == Check::TestRunner)
+        {
+            self.suite_gap = None;
+        }
+        if let (true, Some(f)) = (old_only, &failing) {
+            self.suite_gap = Some(format!(
+                "bộ test còn lỗi có từ trước khi sửa ({})",
+                crate::engine::exec::headline(&f.excerpt)
+            ));
+        }
+
         // Implement đã đạt check riêng: lỗi được giao đã sửa xong, lỗi có sẵn còn lại là việc khác.
         self.refresh_staleness(project_root);
         let fixed = self.tasks.iter().any(|t| {
@@ -469,6 +562,7 @@ impl Run {
         let crlf_hint = self.crlf_hint.clone();
         let asked = self.tasks.iter().any(|t| t.variants_asked.is_some());
         // Chỉ hỏi khi đã sửa mã nguồn: sửa tài liệu hay sửa chính file test thì không có biến thể.
+        let short = self.is_short();
         let code_changed = self
             .start_commit
             .as_ref()
@@ -502,6 +596,7 @@ impl Run {
                 msg = format!("{task_id}: CHƯA ĐẠT -> {}", describe(&action));
                 t.next_action = Some(action);
             } else if tree.is_some()
+                && !short
                 && if is_fix_step(&t.title) {
                     code_changed != Some(false)
                         && (t.variants_asked.is_none() || t.variants_asked == tree)
@@ -571,6 +666,16 @@ impl Run {
                         t.last_signature = None;
                         focus.push_str("\nLưu ý: mới chỉ có file test thay đổi nên lần FAIL này không tính là một lần sửa hỏng. Nếu test fail đúng lý do mong đợi thì giờ sửa code.");
                     }
+                }
+                if let (true, true, Action::Retry { focus }) = (
+                    short,
+                    known
+                        && before
+                            .as_ref()
+                            .is_some_and(|b| baseline::is_preexisting(&f, b)),
+                    &mut action,
+                ) {
+                    focus.push_str(&format!("\nNếu chúng không liên quan tới lỗi được giao: `pxh engine verify {task_id} cmd <lệnh chạy riêng file test của lỗi này>`"));
                 }
                 let environment = matches!(
                     kind,
@@ -880,6 +985,9 @@ pub fn render_status(run: &Run) -> String {
     if run.nothing_fixed {
         l.push(run.nothing_changed().into());
     }
+    if m.tasks_done > 0 {
+        l.extend(run.gaps().iter().map(|g| format!("Chưa chứng minh: {g}")));
+    }
     for n in &run.capability_notes {
         l.push(format!("Capability: {n}"));
     }
@@ -970,6 +1078,8 @@ mod tests {
             crlf_hint: None,
             start_commit: None,
             nothing_fixed: false,
+            no_new_test: false,
+            suite_gap: None,
             no_test_runner: false,
             tasks: decompose(&c, root),
             escalations: 0,
@@ -986,6 +1096,33 @@ mod tests {
         assert_eq!(loaded.id, run.id);
         assert_eq!(loaded.tasks.len(), run.tasks.len());
         assert!(load(&root, Some("../evil")).is_err());
+    }
+
+    #[test]
+    fn a_slow_suite_is_not_part_of_a_short_run() {
+        let root = tmp("slow");
+        fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let mut run = make_run(&root);
+        let c = classify("sửa lỗi hàm split trả về sai", "tools");
+        run.level = c.level.into();
+        run.tasks = decompose(&c, &root);
+        assert_eq!(run.tasks[0].checks, vec![Check::TestRunner]);
+        let evidence = |excerpt: &str, passed| Evidence {
+            check: Check::TestRunner.label(),
+            passed,
+            exit_code: None,
+            duration_ms: 1,
+            excerpt: excerpt.into(),
+            at: 0,
+            failures: vec![],
+            lines: vec![],
+            note: None,
+        };
+        run.set_suite_gap(&evidence("ok", true));
+        assert!(run.suite_gap.is_none() && run.tasks[0].checks.len() == 1);
+        run.set_suite_gap(&evidence("timeout sau 20s", false));
+        assert!(run.tasks[0].checks.is_empty());
+        assert!(run.suite_gap.unwrap().contains("quá 20 giây"));
     }
 
     #[test]

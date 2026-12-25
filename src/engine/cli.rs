@@ -20,6 +20,8 @@ use crate::services::tools::probe_capabilities;
 
 /// Ngắn hơn giới hạn 2 phút thường gặp của tool chạy lệnh trong agent.
 const BASELINE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Quy trình ngắn không chờ bộ test chậm: quá mức này thì chỉ chạy test riêng của lỗi.
+const FIX_BASELINE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Subcommand, Debug)]
 pub enum EngineAction {
@@ -71,9 +73,13 @@ pub enum EngineAction {
         #[arg(long)]
         run: Option<String>,
     },
-    /// Chạy check của task, ghi evidence và áp dụng retry/escalation policy
+    /// Chạy check của task, ghi evidence và áp dụng retry/escalation policy. Có thể gắn check ngay
+    /// trong lệnh này: `verify <task> cmd <program> [args...]` (`--run ID` đặt TRƯỚC `cmd`)
     Verify {
         task: String,
+        /// Check cần gắn thêm trước khi chạy, cùng cú pháp với `add-check`
+        #[arg(trailing_var_arg = true)]
+        spec: Vec<String>,
         #[arg(long)]
         run: Option<String>,
     },
@@ -300,13 +306,30 @@ fn stale_ids(r: &Run) -> Vec<&str> {
         .collect()
 }
 
-/// Chạy verify một task. `bool` = false khi check FAIL (CLI phải thoát mã khác 0).
 pub fn verify_command(
     project_root: &Path,
     task: &str,
     run: Option<&str>,
 ) -> Result<(String, bool)> {
+    verify_with(project_root, task, &[], run)
+}
+
+/// Chạy verify một task, gắn thêm check `spec` nếu có. `bool` = false khi check FAIL (CLI phải thoát
+/// mã khác 0).
+pub fn verify_with(
+    project_root: &Path,
+    task: &str,
+    spec: &[String],
+    run: Option<&str>,
+) -> Result<(String, bool)> {
     let mut r = load(project_root, run)?;
+    if !spec.is_empty() {
+        let check = parse_check(spec)?;
+        // Chạy lại đúng lệnh cũ sau khi sửa tiếp thì không gắn trùng.
+        if !r.task_mut(task)?.checks.contains(&check) {
+            r.add_check(task, check)?;
+        }
+    }
     let out = r.verify_task(project_root, task);
     // Checkpoint kể cả khi fail để giữ evidence.
     save(project_root, &mut r)?;
@@ -324,11 +347,15 @@ pub fn verify_command(
     } else {
         String::new()
     };
-    let text = format!(
-        "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%){after}",
-        m.verdict,
-        m.verification_coverage * 100.0
-    );
+    let text = if r.is_short() {
+        format!("{msg}{next}{after}")
+    } else {
+        format!(
+            "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%){after}",
+            m.verdict,
+            m.verification_coverage * 100.0
+        )
+    };
     Ok((text, failed.is_none()))
 }
 
@@ -419,6 +446,9 @@ fn render_report(rows: &[serde_json::Value]) -> String {
 
 /// Task kế tiếp cần làm. `with_context` = in kèm danh sách context (chỉ cần một lần mỗi phiên).
 fn render_next(r: &Run, with_context: bool) -> String {
+    if r.is_short() {
+        return render_short(r, with_context);
+    }
     let ready = crate::engine::plan::runnable(&r.tasks);
     let stale = stale_ids(r);
     if ready.is_empty() && !stale.is_empty() {
@@ -490,6 +520,93 @@ fn render_next(r: &Run, with_context: bool) -> String {
     l.join("\n")
 }
 
+fn render_short_header(r: &Run) -> String {
+    let mut l = vec![format!(
+        "Run {} | {} / {} | {}",
+        r.id,
+        r.intent,
+        r.level,
+        r.prompt.chars().take(80).collect::<String>()
+    )];
+    // Lý do không dùng được cả bộ test đã nằm trong lệnh verify được gợi ý.
+    let useful = !r.tasks[0].checks.is_empty();
+    if let Some(b) = r.test_baseline.as_ref().filter(|_| useful) {
+        l.push(crate::engine::baseline::describe(b, false));
+    }
+    l.extend(r.crlf_hint.clone());
+    l.extend(
+        r.capability_notes
+            .iter()
+            .map(|n| format!("Capability: {n}")),
+    );
+    l.join("\n")
+}
+
+/// Quy trình một bước: mọi thứ cần biết nằm trong một lần in, không cần `resume` hay `status`.
+fn render_short(r: &Run, with_context: bool) -> String {
+    let t = &r.tasks[0];
+    let id = &t.id;
+    if t.status == Status::Done && !t.stale {
+        let gaps = r.gaps();
+        let gaps = if gaps.is_empty() {
+            String::new()
+        } else {
+            format!(" (chưa chứng minh: {})", gaps.join("; "))
+        };
+        return format!(
+            "XONG. Verdict: {}{gaps}. Báo đúng verdict này kèm nguyên nhân, chỗ đã sửa, test đã thêm. Không cần chạy thêm lệnh `pxh` nào.",
+            r.metrics().verdict
+        );
+    }
+    if t.stale {
+        return format!(
+            "Mã nguồn đã đổi sau khi verify, kết quả HẾT HẠN. Chạy lại: `pxh engine verify {id}`"
+        );
+    }
+    let mut l = Vec::new();
+    if with_context {
+        let source: Vec<&str> = r
+            .context
+            .items
+            .iter()
+            .filter_map(|i| i.strip_prefix("source:"))
+            .collect();
+        l.push(if r.context.no_source_match || source.is_empty() {
+            "CHƯA TÌM ĐƯỢC FILE MÃ NGUỒN nào khớp mô tả: tự tìm bằng grep theo tên hàm hoặc thông báo lỗi.".to_string()
+        } else {
+            format!(
+                "Đọc trước (đã chọn sẵn, `file:từ-đến` = các dòng đó; là phỏng đoán, thiếu thì tìm theo tên hàm): {}",
+                source.join(", ")
+            )
+        });
+        if !r.context.large_files.is_empty() {
+            l.push(large_note(&r.context.large_files));
+        }
+    }
+    if t.next_action.is_some() {
+        l.extend(instruction_for(t));
+        return l.join("\n");
+    }
+    l.push("Làm trong MỘT lượt:".into());
+    l.extend(t.acceptance.iter().map(|a| format!("- {a}")));
+    // `npm test` bị chặn vì có bước ghi file thì đừng gợi ý chính nó.
+    let npm = match &r.suite_gap {
+        Some(g) if g.contains("npm") => "",
+        _ => ", `cmd npm test -- src/x.test.ts`",
+    };
+    let own = format!("`pxh engine verify {id} cmd <lệnh chạy riêng file test đó>` (vd. `cmd python -m pytest tests/test_x.py`, `cmd node --test test/x.test.js`{npm}; không dùng được `npx` và toán tử shell)");
+    l.push(match (&r.suite_gap, t.checks.is_empty()) {
+        (None, false) => {
+            format!("Sửa xong mới chạy, một lần: `pxh engine verify {id}` (chạy cả bộ test)")
+        }
+        (why, _) => format!(
+            "Sửa xong mới chạy, một lần: {own}. Lý do cần lệnh riêng: {}. Không có cách nào chạy test thì `pxh engine complete {id} --note \"<đã thử tay gì>\"`",
+            why.as_deref().unwrap_or("chưa có check nào")
+        ),
+    });
+    l.join("\n")
+}
+
 /// Quy trình ngắn: in luôn bước kế tiếp để không phải gọi thêm `resume`.
 fn then_next(r: &Run) -> String {
     if r.level == "fix" {
@@ -551,6 +668,8 @@ pub fn handle_engine(
                 crlf_hint: None,
                 start_commit: crate::engine::repo::head(project_root),
                 nothing_fixed: false,
+                no_new_test: false,
+                suite_gap: None,
                 no_test_runner: !class.read_only
                     && crate::services::engineering::detect_test_runner(project_root).is_none(),
                 tasks,
@@ -572,7 +691,12 @@ pub fn handle_engine(
                 .iter()
                 .any(|t| t.checks.contains(&Check::TestRunner));
             if !no_baseline && !run.read_only && has_test_check {
-                let before = run_tests(project_root, BASELINE_TIMEOUT, true);
+                let limit = if run.is_short() {
+                    FIX_BASELINE_TIMEOUT
+                } else {
+                    BASELINE_TIMEOUT
+                };
+                let before = run_tests(project_root, limit, true);
                 if crate::engine::baseline::is_real_failure(&before) {
                     let files = crate::engine::repo::crlf_test_data(
                         project_root,
@@ -580,6 +704,9 @@ pub fn handle_engine(
                         &before.failures,
                     );
                     run.crlf_hint = crate::engine::baseline::crlf_hint(&files, &before.failures);
+                }
+                if run.is_short() {
+                    run.set_suite_gap(&before);
                 }
                 run.test_baseline = Some(before);
                 save(project_root, &mut run)?;
@@ -589,6 +716,17 @@ pub fn handle_engine(
             } else {
                 format!("CẢNH BÁO: {UNRECOGNIZED_WARNING}\n\n")
             };
+            if run.is_short() {
+                if run.no_test_runner {
+                    run.suite_gap = Some("Không nhận ra test runner của project".into());
+                    save(project_root, &mut run)?;
+                }
+                return Ok(format!(
+                    "{}\n{}",
+                    render_short_header(&run),
+                    render_short(&run, true)
+                ));
+            }
             Ok(format!(
                 "{warning}{}\n\n{}\n\nCheckpoint: {}\nTiếp theo: `pxh engine resume` | gắn check: `pxh engine add-check <task> ...` | `pxh engine verify <task>`{}",
                 render_context(&ctx),
@@ -615,8 +753,8 @@ pub fn handle_engine(
             save(project_root, &mut r)?;
             Ok(format!("Đã gắn check vào {task}."))
         }
-        EngineAction::Verify { task, run } => {
-            verify_command(project_root, &task, run.as_deref()).map(|(text, _)| text)
+        EngineAction::Verify { task, spec, run } => {
+            verify_with(project_root, &task, &spec, run.as_deref()).map(|(text, _)| text)
         }
         EngineAction::Complete { task, note, run } => {
             let mut r = load(project_root, run.as_deref())?;

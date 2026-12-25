@@ -8,8 +8,8 @@
     },
     "fix": {
       "label": "Fix",
-      "description": "Một lỗi đơn lẻ, không thuộc lĩnh vực chuyên biệt.",
-      "steps": ["Test Strategy", "Minimal Patch", "Verify"]
+      "description": "Một lỗi đơn lẻ, không thuộc bảo mật, database, Android hoặc game.",
+      "steps": ["Minimal Patch"]
     },
     "standard": {
       "label": "Standard",

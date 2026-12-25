@@ -151,6 +151,11 @@ fn acceptance_for(step: &str) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
+const FIX_AC: [&str; 2] = [
+    "Tìm đúng nguyên nhân rồi sửa ở đó; hàm khác có cùng cách xử lý thì cũng xem. Chỉ sửa trong SCOPE, không thêm dependency hay tính năng",
+    "Thêm test fail khi chưa sửa và pass khi đã sửa, gồm cả trường hợp ngoài ví dụ: giá trị khác cùng nhóm, rỗng hoặc lặp lại, lồng nhau, trường hợp gần giống phải giữ nguyên",
+];
+
 const NO_RUNNER_AC: &str = "Không nhận ra test runner: gắn lệnh test bằng `engine add-check`, hoặc ghi rõ là CHƯA kiểm chứng bằng test";
 
 fn slug(step: &str) -> String {
@@ -254,15 +259,18 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
                 }
             }
         }
-        let mut acc = if step == "Verify" && !has_runner {
+        let mut acc = if class.level == "fix" {
+            // Một bước duy nhất: tự nó phải được kiểm chứng.
+            if has_runner {
+                checks = vec![Check::TestRunner];
+            }
+            FIX_AC.iter().map(|s| s.to_string()).collect()
+        } else if step == "Verify" && !has_runner {
             vec![NO_RUNNER_AC.to_string()]
         } else {
             acceptance_for(&step)
         };
         if step == "Test Strategy" && class.intent == "Debug" {
-            if class.level == "fix" {
-                acc.insert(0, "Đã tìm ra đúng chỗ gây lỗi trong mã nguồn".into());
-            }
             acc.push(
                 "Test FAIL đúng triệu chứng được báo, và có cả trường hợp NGOÀI ví dụ trong mô tả"
                     .into(),
@@ -276,7 +284,7 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
         tasks.push(mk(id.clone(), title, executor, &tier, deps, acc, checks));
 
         // Doc Sync deterministic ngay sau Verify khi có thay đổi ghi.
-        if step == "Verify" && !class.read_only && !matches!(class.level, "quick" | "fix") {
+        if step == "Verify" && !class.read_only && class.level != "quick" {
             let ds_id = format!("t{}-doc-sync", tasks.len() + 1);
             ids.insert("Doc Sync".into(), ds_id.clone());
             tasks.push(mk(
@@ -366,7 +374,7 @@ mod tests {
                 .iter()
                 .any(|t| {
                     // Quy trình ngắn không có Report: nhắc ở bước cuối.
-                    matches!(t.title.as_str(), "Report" | "Verify")
+                    matches!(t.title.as_str(), "Report" | "Minimal Patch")
                         && t.acceptance.join("").contains("`docs/versions.rst`")
                 })
         };
@@ -452,7 +460,7 @@ mod tests {
         let c = classify("sửa lỗi hàm split trả về sai", "tools");
         let tasks = decompose(&c, &tmp_empty());
         let titles: Vec<_> = tasks.iter().map(|t| t.title.as_str()).collect();
-        assert_eq!(titles, ["Test Strategy", "Minimal Patch", "Verify"]);
+        assert_eq!(titles, ["Minimal Patch"]);
         assert!(tasks.iter().all(|t| t.tier == "economy"));
         assert!(validate_dag(&tasks).is_ok());
     }

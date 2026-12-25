@@ -264,14 +264,14 @@ fn run_fixture(f: &Fixture, root: &Path, python: bool) -> Result<FixtureResult> 
         .any(|t| crate::engine::plan::is_write_step(&t.title));
     let mut plan_ok = has_impl == !class.read_only;
     if f.fix.is_some() && python {
+        // Quy trình ngắn không có bước Verify riêng: chính bước sửa phải chạy test.
         let det = tasks.iter().any(|t| {
-            t.title == "Verify"
-                && t.executor == "deterministic"
-                && t.checks == vec![Check::TestRunner]
+            t.checks == vec![Check::TestRunner]
+                && (t.title == "Verify" && t.executor == "deterministic" || class.level == "fix")
         });
         plan_ok &= det;
         if !det {
-            notes.push("Verify không deterministic".into());
+            notes.push("Không bước nào tự chạy test".into());
         }
     }
 

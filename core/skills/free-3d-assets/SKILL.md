@@ -20,7 +20,8 @@ Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên
 | Người thật, mặt cử động (chớp mắt, cười, nói), nhẹ | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT | FBX `*_facial.fbx` + thư mục `Textures` trên GitHub |
 | Người thật tùy chỉnh dáng, tóc, quần áo, hơn 200 hoạt ảnh | [Ara 3D Gen](https://ara3dgen.com/characters/) | Mã nguồn MIT, dữ liệu nhân vật CC0 | Người dùng bấm tải GLB; `npx ara3d` là chương trình ngoài, phải hỏi trước khi chạy |
 | Đồ vật, đá, gốc cây tả thực (**không lấy cây to**: một cây tới 17 triệu tam giác, 905 MB) | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải bằng `poly-haven.mjs`, xem mục 3 |
-| Cây | Grab3D `tier: lightweight` | CC0 | Như trên |
+| Cây tả thực, bụi, rừng | Skill `game-trees` (EZ-Tree) | MIT | Tự sinh ra GLB nhẹ |
+| Cây hoạt hình | Grab3D `tier: lightweight` | CC0 | AI tự tải qua API |
 | Vật liệu PBR | [ambientCG](https://ambientcg.com/), Poly Haven | CC0 | Tải bản 1K hoặc 2K |
 
 **Tuyệt đối không dùng model low-poly cho game**, dù miễn phí và nhẹ. Xét bằng mắt ở góc máy chơi: viền gãy khúc, lộ từng mặt phẳng, mảng màu phẳng không texture là low-poly, kể cả khi có 6.000 tam giác. Ghép khối cầu, bầu dục, nón đã làm mịn thành người hay cây cũng không đạt. Tên, tag hoặc `style` ghi low-poly thì loại ngay. Chỉ kết luận "không có model đạt" sau khi đã thử ít nhất 3 từ khóa ở 2 nguồn; khi đó báo người dùng kèm từ khóa đã thử.
@@ -98,7 +99,7 @@ if (!get) {
   const files = [[arg + '.gltf', { url, size }], ...Object.entries(include)];
   const mb = files.reduce((sum, [, f]) => sum + f.size, 0) / 1048576, tris = all[arg].polycount;
   if (tris > MAX_TRIS || mb > MAX_MB) {
-    console.error(`KHÔNG TẢI ${arg}: ${tris} tam giác, ${mb.toFixed(1)} MB. Chọn model khác; cần cây thì tìm ở Grab3D.`);
+    console.error(`KHÔNG TẢI ${arg}: ${tris} tam giác, ${mb.toFixed(1)} MB. Chọn model khác; cần cây thì dùng skill game-trees hoặc Grab3D.`);
     process.exit(1);
   }
   const root = path.resolve('.asset-cache/ph', arg);

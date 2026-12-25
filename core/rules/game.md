@@ -8,8 +8,10 @@
   - Vẫn được và nên giảm lưới để chạy nhanh, miễn là viền còn cong mịn, có normal mượt, texture hoặc normal map giữ chi tiết. LOD ở xa được dùng khi nhìn không ra.
   - **Khối cơ bản đã bo tròn vẫn là không đạt**: nhân vật ghép từ khối cầu, bầu dục, con nhộng; cây là nón mịn chồng lên nhau; nhà là khối hộp bo cạnh. Nhân vật phải là một thân liền có tay, mặt, quần áo nhận ra được.
   - Chỉ được nói "không có model phù hợp" sau khi đã thật sự tìm theo `free-3d-assets` với ít nhất 3 từ khóa ở 2 nguồn, và liệt kê từ khóa đã thử.
+  - Cây tả thực: làm theo skill `game-trees`; cây hoạt hình: lấy ở Grab3D.
   - Khối xám chỉ để thử luật chơi, phải thay hết trước khi nghiệm thu hình ảnh.
   - Không tìm được model đạt thì báo người dùng, không lấy low-poly thay tạm. Project đang có sẵn low-poly: liệt kê ra và hỏi trước khi thay. Chỉ người dùng mới được bỏ quy tắc này.
+- **Không báo đạt bằng `renderer.info` mặc định của Three.js**: nó không tính bóng đổ, có hậu kỳ thì chỉ còn lượt vẽ cuối. Lệnh đo có sẵn trong project mà đọc số này thì sửa lại theo `frame-budget.js` trước khi tin.
 - **Xem dung lượng trước khi tải model**; file trên 30 MB thì không tải, chọn model khác.
 - **Game chạy trên điện thoại: model và texture tải lần đầu tối đa 8 MB, khung nặng nhất tối đa 300 nghìn tam giác tính cả bóng đổ**, trừ khi người dùng đặt mức khác. Đo bằng `asset-size.mjs` trong `free-3d-assets` và `frame-budget.js` trong `h5-performance` trước khi báo xong; vượt thì xử lý file nặng nhất trước (đồ vật: thu nhỏ texture; nhân vật: giảm lưới), không đổi sang low-poly.
 - Tuân thủ quy trình `Analyze → Implement → Render → Inspect → Critique → Improve` và bắt buộc kiểm chứng hình ảnh thực tế (không tuyên bố đạt nếu chưa render và kiểm tra).

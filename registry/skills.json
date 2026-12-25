@@ -67,6 +67,18 @@
       "trusted": true
     },
     {
+      "id": "game-trees",
+      "name": "Game Trees",
+      "version": "1.0.0",
+      "description": "Cây và bụi tả thực mà nhẹ cho Three.js: sinh GLB 1.000-4.000 tam giác có vỏ và lá thật, rải rừng dưới 300 nghìn tam giác.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "free-3d-assets",
       "name": "Free 3D Assets",
       "version": "1.0.0",

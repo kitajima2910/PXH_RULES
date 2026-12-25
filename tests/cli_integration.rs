@@ -262,6 +262,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "threejs-visual-qa",
         "h5-performance",
         "free-3d-assets",
+        "game-trees",
         "web-game-gameplay",
         "stylized-vfx",
     ];
@@ -330,6 +331,8 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
             "tối đa 8 MB",
             "300 nghìn tam giác",
             "trên 30 MB thì không tải",
+            "không dùng số `renderer.info` mặc định",
+            "Chỉ ghi file bên trong project",
         ] {
             assert!(!rules_file || text.contains(part), "{path}: {part}");
         }
@@ -339,6 +342,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "blender-pipeline",
         "threejs-visual-qa",
         "free-3d-assets",
+        "game-trees",
         "web-game-gameplay",
     ] {
         let skill = game_proj.0.join(".claude/skills").join(id).join("SKILL.md");
@@ -370,6 +374,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         .exists());
     let claude = fs::read_to_string(tools_proj.0.join("CLAUDE.md")).unwrap();
     assert!(!claude.contains("low-poly") && !claude.contains("8 MB"));
+    assert!(claude.contains("Chỉ ghi file bên trong project"));
 }
 
 #[test]

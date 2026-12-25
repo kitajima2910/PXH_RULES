@@ -79,7 +79,7 @@ const HMC_DESCRIPTION: &str = "Sửa lỗi, làm tính năng, lập kế hoạch
 
 /// `core/rules/game.md` không được chép vào project, nên các quy tắc này phải nằm ngay trong file hướng dẫn
 /// mà agent luôn nạp.
-const GAME_RULES: &str = "\n7. **TUYỆT ĐỐI KHÔNG dùng low-poly để làm game**: không tải, không tự dựng, không đề xuất. Low-poly là hình nhìn thấy ở góc máy chơi (viền gãy khúc, lộ từng mặt phẳng, khối cơ bản ghép lại **kể cả khi đã bo tròn**, mảng màu phẳng không chi tiết), không phải số tam giác: vẫn giảm lưới để chạy nhanh miễn là hình còn mịn. Phải tìm model theo skill `free-3d-assets` (ít nhất 3 từ khóa, 2 nguồn) trước khi nói là không có; không có thì báo người dùng, không lấy low-poly thay tạm.\n8. Game chạy trên điện thoại: model và texture tải lần đầu tối đa 8 MB, khung nặng nhất tối đa 300 nghìn tam giác tính cả bóng đổ (trừ khi người dùng đặt mức khác). Đo theo skill `free-3d-assets` và `h5-performance` trước khi báo xong; vượt thì giảm tiếp, chưa được báo xong. Xem dung lượng trước khi tải model: trên 30 MB thì không tải.";
+const GAME_RULES: &str = "\n8. **TUYỆT ĐỐI KHÔNG dùng low-poly để làm game**: không tải, không tự dựng, không đề xuất. Low-poly là hình nhìn thấy ở góc máy chơi (viền gãy khúc, lộ từng mặt phẳng, khối cơ bản ghép lại **kể cả khi đã bo tròn**, mảng màu phẳng không chi tiết), không phải số tam giác: vẫn giảm lưới để chạy nhanh miễn là hình còn mịn. Phải tìm model theo skill `free-3d-assets` (ít nhất 3 từ khóa, 2 nguồn) trước khi nói là không có; không có thì báo người dùng, không lấy low-poly thay tạm. Cây tả thực thì làm theo skill `game-trees`.\n9. Game chạy trên điện thoại: model và texture tải lần đầu tối đa 8 MB, khung nặng nhất tối đa 300 nghìn tam giác tính cả bóng đổ (trừ khi người dùng đặt mức khác). Đo theo skill `free-3d-assets` và `h5-performance` trước khi báo xong; **không dùng số `renderer.info` mặc định để báo đạt, vì nó không tính bóng đổ** (kể cả khi lệnh đo có sẵn của project in ra số đó): phải cộng bằng `frame-budget.js`; vượt thì giảm tiếp, chưa được báo xong. Xem dung lượng trước khi tải model: trên 30 MB thì không tải.";
 
 fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     let game_rule = if project_type == "game" {
@@ -94,7 +94,8 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
         3. Engineering Workflow: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.\n\
         4. Không tự ý sửa code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.\n\
         5. Luôn kiểm tra capability thực tế, phân loại kết quả (`Verified`/`Partially Verified`/`Not Verified`) và yêu cầu Human Approval trước khi merge/release/deploy.\n\
-        6. Project Type hiện tại: `{project_type}`.{game_rule}"
+        6. Project Type hiện tại: `{project_type}`.\n\
+        7. Chỉ ghi file bên trong project hoặc thư mục tạm riêng của phiên. Không ghi, tải hay để script vào thư mục người dùng, gốc ổ đĩa hay thư mục cha của project, trừ khi người dùng yêu cầu.{game_rule}"
     );
 
     let hmc_command_body = format!("\

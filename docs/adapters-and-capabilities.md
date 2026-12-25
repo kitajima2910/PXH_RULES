@@ -22,6 +22,7 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `threejs-visual-qa`
 - `h5-performance`
 - `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, cổng giấy phép, cách giảm lưới)
+- `game-trees` (cây, bụi tả thực mà nhẹ: sinh GLB có vỏ và lá thật, rải thành rừng)
 - `web-game-gameplay` (bước cố định, luật tách khỏi hình, bot tự chơi để kiểm thử, camera, cảm ứng, tự chỉnh đồ họa, cổng từng mốc)
 - `stylized-vfx` (hiệu ứng nhiều lớp cho Three.js, kèm mẫu chạy được)
 

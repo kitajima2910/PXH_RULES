@@ -18,4 +18,5 @@ Trước khi thực hiện bất kỳ task nào:
 4. Không tự ý sửa code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.
 5. Luôn kiểm tra capability thực tế, phân loại kết quả (`Verified`/`Partially Verified`/`Not Verified`) và yêu cầu Human Approval trước khi merge/release/deploy.
 6. Project Type hiện tại: `tools`.
+7. Chỉ ghi file bên trong project hoặc thư mục tạm riêng của phiên. Không ghi, tải hay để script vào thư mục người dùng, gốc ổ đĩa hay thư mục cha của project, trừ khi người dùng yêu cầu.
 <!-- PXH-HMC:END -->

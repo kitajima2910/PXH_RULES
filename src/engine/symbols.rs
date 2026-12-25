@@ -48,6 +48,10 @@ const MODIFIERS: &[&str] = &[
     "data",
     "open",
     "override",
+    "internal",
+    "sealed",
+    "partial",
+    "readonly",
 ];
 
 /// Đuôi file: `utils.py`, `package.json` không phải `module.hàm`.
@@ -149,7 +153,9 @@ const NOT_A_METHOD: &[&str] = &[
     "synchronized",
     "using",
     "lock",
+    "fixed",
     "elif",
+    "elseif",
     "unless",
     "until",
     "when",
@@ -177,8 +183,20 @@ pub fn definition_at<'a>(lines: &[&'a str], i: usize) -> Option<Def<'a>> {
                     && !tail.contains(['=', ';'])
                     && !tail.starts_with(['.', ',', ')', '&', '|', '?'])
             };
+            // `{` ở dòng riêng ngay dưới chữ ký (C#, C++, PHP).
+            let brace_at = |k: usize| {
+                lines
+                    .get(k)
+                    .is_some_and(|l| l.trim() == "{" && indent(l) == indent(line))
+            };
             let ok = if let Some(close) = matching_paren(&t[open..]) {
-                signature_ends(t[open + close + 1..].trim_start())
+                let tail = t[open + close + 1..].trim_start();
+                signature_ends(tail) || brace_at(i + 1) && signature_ends(&format!("{tail}{{"))
+            } else if t.ends_with(',') {
+                // Tham số xuống dòng, dấu `)` nằm cuối dòng tham số cuối.
+                (i + 2..lines.len().min(i + 20))
+                    .find(|k| indent(lines[*k]) <= indent(line))
+                    .is_some_and(|k| brace_at(k) && lines[k - 1].trim_end().ends_with(')'))
             } else {
                 // `name(` rồi mỗi tham số một dòng, kết thúc bằng `) {` cùng mức thụt lề.
                 t.ends_with('(')
@@ -195,6 +213,16 @@ pub fn definition_at<'a>(lines: &[&'a str], i: usize) -> Option<Def<'a>> {
                 is_type: false,
             })
         })
+}
+
+/// `name` được nhắc trong file. Tên hai ký tự nằm trong vô số từ khác nên phải đứng riêng, trước `(`.
+pub fn mentions(content: &str, name: &str) -> bool {
+    if name.chars().count() > 2 {
+        return content.contains(name);
+    }
+    content.match_indices(name).any(|(i, _)| {
+        !content[..i].ends_with(is_ident) && content[i + name.len()..].starts_with('(')
+    })
 }
 
 /// Vị trí dấu `)` đóng cho `(` ở đầu chuỗi.
@@ -277,6 +305,8 @@ fn assigned_function(line: &str) -> Option<Def<'_>> {
 /// Dòng cuối (0-based) của khối bắt đầu tại `start`, dựa vào thụt lề.
 pub fn block_end(lines: &[&str], start: usize) -> usize {
     let base = indent(lines[start]);
+    let first = lines[start].trim_end();
+    let mut opened = first.ends_with(['{', ':', ';', '}']);
     let mut end = start;
     for (i, l) in lines.iter().enumerate().skip(start + 1) {
         let t = l.trim_start();
@@ -284,6 +314,12 @@ pub fn block_end(lines: &[&str], start: usize) -> usize {
             continue;
         }
         if indent(l) <= base {
+            // Dấu mở khối nằm ở dòng riêng.
+            if !opened && indent(l) == base && t.trim_end() == "{" {
+                opened = true;
+                end = i;
+                continue;
+            }
             // Đóng ngoặc của chữ ký nhiều dòng hoặc của thân khối vẫn thuộc khối.
             if t.starts_with([')', ']', '}']) {
                 end = i;
@@ -304,20 +340,24 @@ pub fn enclosing(lines: &[&str], i: usize) -> Option<usize> {
     if definition_at(lines, i).is_some() {
         return Some(i);
     }
-    let mut limit = if lines[i].trim().is_empty() {
+    let mut limit = if lines[i].trim().is_empty() || lines[i].trim() == "{" {
         usize::MAX
     } else {
         indent(lines[i])
     };
     for j in (0..i).rev() {
-        // Dòng đóng ngoặc của chữ ký nhiều dòng thụt bằng dòng `def` nhưng không phải định nghĩa.
-        if lines[j].trim().is_empty() || lines[j].trim_start().starts_with([')', ']']) {
+        // Dòng đóng ngoặc của chữ ký nhiều dòng, hay dòng chỉ có `{`, thụt bằng dòng `def` nhưng không
+        // phải định nghĩa.
+        if lines[j].trim().is_empty()
+            || lines[j].trim() == "{"
+            || lines[j].trim_start().starts_with([')', ']'])
+        {
             continue;
         }
         let ind = indent(lines[j]);
         if ind < limit {
-            if definition_at(lines, j).is_some() {
-                return (block_end(lines, j) >= i).then_some(j);
+            if definition_at(lines, j).is_some() && block_end(lines, j) >= i {
+                return Some(j);
             }
             limit = ind;
         }
@@ -464,7 +504,9 @@ impl Symbols {
     }
 
     fn add(&mut self, name: &str, called: bool) {
-        if name.chars().count() < 3 || name.starts_with(|c: char| c.is_ascii_digit()) {
+        // Tên hai ký tự chỉ có nghĩa khi viết như lời gọi: `tr('')`.
+        let shortest = if called { 2 } else { 3 };
+        if name.chars().count() < shortest || name.starts_with(|c: char| c.is_ascii_digit()) {
             return;
         }
         let chars: Vec<char> = name.chars().collect();
@@ -692,6 +734,54 @@ mod tests {
         let rs = "fn a() {\n    x();\n}\n\nfn b() {\n}";
         let l: Vec<&str> = rs.lines().collect();
         assert_eq!(block_end(&l, 0), 2);
+    }
+
+    #[test]
+    fn brace_on_its_own_line_opens_the_block() {
+        let php = "class Cart\n{\n    public function tr(string $a): string\n    {\n        if ($a) {\n            x();\n        }\n\n        return $a;\n    }\n\n    public function td()\n    {\n        y();\n    }\n}\n\nfunction z()\n{\n}";
+        let l: Vec<&str> = php.lines().collect();
+        assert_eq!(block_end(&l, 0), 15);
+        assert_eq!(block_end(&l, 2), 9);
+        assert_eq!(enclosing(&l, 5), Some(2));
+        assert_eq!(enclosing(&l, 3), Some(2));
+        assert_eq!(enclosing(&l, 13), Some(11));
+        let cs = "public sealed class Player : MonoBehaviour\n{\n    void TakeDamage(int n)\n    {\n        foreach (var x in y)\n        {\n            hp -= n;\n        }\n    }\n\n    protected override Task<int> Run(string a,\n        int b)\n    {\n        go();\n    }\n\n    int hp;\n}";
+        let l: Vec<&str> = cs.lines().collect();
+        let at = |i: usize| definition_at(&l, i).map(|d| d.name);
+        assert_eq!(at(0), Some("Player"));
+        assert_eq!(at(2), Some("TakeDamage"));
+        assert_eq!(at(4), None);
+        assert_eq!(at(10), Some("Run"));
+        assert_eq!(block_end(&l, 2), 8);
+        assert_eq!(block_end(&l, 10), 14);
+        assert_eq!(enclosing(&l, 6), Some(2));
+        assert_eq!(enclosing(&l, 13), Some(10));
+        // `{` của một phần tử mảng: hàm bao quanh vẫn là `make`, không phải `near`.
+        let js = [
+            "function make() {",
+            "  function near() {",
+            "    a();",
+            "  }",
+            "  return [",
+            "  {",
+            "    b: 1,",
+            "  },",
+            "  ];",
+            "}",
+        ];
+        assert_eq!(enclosing(&js, 6), Some(0));
+        // Lời gọi, hoặc khối đứng riêng sau một câu lệnh.
+        let call = ["  foo(a);", "  {", "    b();", "  }"];
+        assert_eq!(definition_at(&call, 0), None);
+        assert_eq!(block_end(&call, 0), 0);
+        assert_eq!(definition_at(&["elseif (x)", "{"], 0), None);
+    }
+
+    #[test]
+    fn two_letter_functions_count_when_called() {
+        let s = Symbols::from_prompt("gọi tr('') hoặc td('') để xóa, vd (a)");
+        assert_eq!(s.strong.iter().collect::<Vec<_>>(), ["td", "tr"]);
+        assert!(!s.words.contains("vd") && !s.strong.contains("a"));
     }
 
     #[test]

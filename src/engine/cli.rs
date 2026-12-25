@@ -490,6 +490,7 @@ pub fn handle_engine(
                     let files = crate::engine::repo::crlf_test_data(
                         project_root,
                         crate::engine::context::is_test_path,
+                        &before.failures,
                     );
                     run.crlf_hint = crate::engine::baseline::crlf_hint(&files, &before.failures);
                 }

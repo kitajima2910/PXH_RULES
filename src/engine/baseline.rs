@@ -155,7 +155,7 @@ pub fn crlf_hint(files: &[String], failures: &[String]) -> Option<String> {
         .collect();
     let first = files.first()?;
     Some(format!(
-        "Có thể do môi trường: {} file dữ liệu test (vd. `{first}`) đang là CRLF trong khi Git lưu LF. Nếu test hỏng đọc các file này thì đừng sửa code; hỏi người dùng có cho lấy lại file bằng LF không (`git config core.autocrlf false`, `git config core.eol lf`, rồi xóa và `git checkout` lại đúng các file đó nếu chưa ai sửa nội dung của chúng)",
+        "Có thể do môi trường: {} file test (vd. `{first}`) đang là CRLF trong khi Git lưu LF. Nếu test hỏng đọc hoặc nằm trong các file này thì đừng sửa code; hỏi người dùng có cho lấy lại file bằng LF không (`git config core.autocrlf false`, `git config core.eol lf`, rồi xóa và `git checkout` lại đúng các file đó nếu chưa ai sửa nội dung của chúng)",
         files.len()
     ))
 }

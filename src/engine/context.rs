@@ -617,7 +617,7 @@ fn find_similar(symbols: &mut Symbols, scans: &mut [Scan]) {
             continue;
         }
         let content = fs::read_to_string(&s.path).unwrap_or_default();
-        missing.retain(|n| !content.contains(n.as_str()));
+        missing.retain(|n| !symbols::mentions(&content, n));
         if missing.is_empty() {
             return;
         }
@@ -697,7 +697,7 @@ fn score_sources(
                 .strong
                 .iter()
                 .chain(&symbols.types)
-                .filter(|n| content.contains(n.as_str()))
+                .filter(|n| symbols::mentions(&content, n))
                 .cloned()
                 .collect(),
             similar: vec![],
@@ -802,6 +802,9 @@ fn score_sources(
         // Yêu cầu khớp ≥2 term khi prompt có nhiều term để giảm nhiễu.
         let need = if distinct >= 4 { 2 } else { 1 };
         let relevant = direct || module || ident_hit || defines.is_some() || matched.len() >= need;
+        if module && !matched.iter().any(|m| m == stem) {
+            matched.push(format!("tên file trùng từ `{stem}` trong prompt"));
+        }
         matched.extend(defines);
         // Prompt nêu đúng tên hàm/lớp có trong project: file không hề nhắc tới tên đó chỉ là nhiễu.
         let off_topic = !defined_anywhere.is_empty()
@@ -1502,6 +1505,42 @@ mod tests {
         let ctx = compile_for(&root, "Sửa lỗi Row::select()");
         let item = ctx.items.iter().find(|i| i.name == "src/Row.php").unwrap();
         assert!(item.est_tokens > MAX_FULL_FILE_TOKENS && item.ranges.is_empty());
+    }
+
+    #[test]
+    fn two_letter_function_is_located_and_reasons_are_never_empty() {
+        let root = TempDir::new("short");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let filler: String = (0..150)
+            .map(|i| format!("    public function helper{i}(int $a): int\n    {{\n        return $a + {i};\n    }}\n\n"))
+            .collect();
+        let tr = "    public function tr(string $name): self\n    {\n        $clone = clone $this;\n        return $clone;\n    }\n";
+        fs::write(
+            root.join("src/Table.php"),
+            format!("<?php\nclass Table\n{{\n{filler}{tr}}}\n"),
+        )
+        .unwrap();
+        fs::write(root.join("src/Offset.php"), "<?php\nclass Limit {}\n").unwrap();
+        fs::write(root.join("src/Other.php"), "<?php\nsubstr($x, 1);\n").unwrap();
+        let ctx = compile_for(&root, "cho phép gọi tr('') để xóa data-offset đã đặt");
+        let sources: Vec<_> = ctx.items.iter().filter(|i| i.kind == "source").collect();
+        assert_eq!(sources[0].name, "src/Table.php");
+        let at = 3 + 150 * 5 + 1;
+        assert!(
+            sources[0]
+                .ranges
+                .iter()
+                .any(|r| r[0] <= at && at + 4 <= r[1]),
+            "{:?}",
+            sources[0].ranges
+        );
+        assert!(sources
+            .iter()
+            .all(|i| !i.reason.trim_end().ends_with("khớp:")));
+        assert!(!sources.iter().any(|i| i.name == "src/Other.php"));
+        let ctx = compile_for(&root, "xóa data-offset đã đặt");
+        let offset = ctx.items.iter().find(|i| i.name == "src/Offset.php");
+        assert!(offset.is_some_and(|i| i.reason.contains("`offset`")));
     }
 
     #[test]

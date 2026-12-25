@@ -74,12 +74,16 @@ fn stamp(root: &Path, file: &str) -> Option<(u64, SystemTime)> {
 }
 
 /// File dữ liệu test được Git lưu bằng LF nhưng đang là CRLF trên đĩa (`core.autocrlf` trên Windows):
-/// test so từng byte hoặc từng dòng có thể hỏng dù code đúng. File code đổi xuống dòng thì vô hại.
-pub fn crlf_test_data(root: &Path, is_test: impl Fn(&str) -> bool) -> Vec<String> {
+/// test so từng byte hoặc từng dòng có thể hỏng dù code đúng. File code đổi xuống dòng thì vô hại, trừ
+/// test PHP trong `failures` có chuỗi nhiều dòng: PHP giữ nguyên CRLF trong chuỗi.
+pub fn crlf_test_data(
+    root: &Path,
+    is_test: impl Fn(&str) -> bool,
+    failures: &[String],
+) -> Vec<String> {
     const CODE: &[&str] = &[
         "rs", "js", "jsx", "mjs", "cjs", "ts", "tsx", "py", "go", "java", "kt", "kts", "scala",
-        "groovy", "gradle", "c", "h", "cpp", "hpp", "cs", "rb", "php", "swift", "vue", "svelte",
-        "md",
+        "groovy", "gradle", "c", "h", "cpp", "hpp", "cs", "rb", "swift", "vue", "svelte", "md",
     ];
     git_paths(root, &["ls-files", "-z", "--eol"])
         .unwrap_or_default()
@@ -94,10 +98,50 @@ pub fn crlf_test_data(root: &Path, is_test: impl Fn(&str) -> bool) -> Vec<String
                 && is_test(&path.to_lowercase())
                 // `tsconfig.spec.json` là cấu hình, không phải dữ liệu.
                 && !name.starts_with("tsconfig")
-                && !ext.is_some_and(|(_, e)| CODE.contains(&e.to_lowercase().as_str()))
+                && ext.is_none_or(|(stem, e)| match e.to_lowercase().as_str() {
+                    "php" => {
+                        failures.iter().any(|f| names_class(f, stem))
+                            && fs::read_to_string(root.join(path))
+                                .is_ok_and(|s| php_multiline_string(&s))
+                    }
+                    e => !CODE.contains(&e),
+                })
         })
         .map(|(_, path)| path.to_string())
         .collect()
+}
+
+/// `App\CartTest::testTotal` nêu lớp `CartTest`, không nêu `Cart`.
+fn names_class(failure: &str, class: &str) -> bool {
+    failure
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == class)
+}
+
+/// Mã PHP có chuỗi trải qua nhiều dòng (nháy đơn, nháy kép, heredoc).
+fn php_multiline_string(code: &str) -> bool {
+    let mut quote = None;
+    let mut rest = code;
+    while let Some(c) = rest.chars().next() {
+        let mut skip = c.len_utf8();
+        match quote {
+            Some(_) if c == '\n' => return true,
+            Some(_) if c == '\\' => {
+                skip += rest[1..].chars().next().map_or(0, char::len_utf8);
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if rest.starts_with("<<<") => return true,
+            None if rest.starts_with("//") || c == '#' => {
+                skip = rest.find('\n').unwrap_or(rest.len())
+            }
+            None if rest.starts_with("/*") => skip = rest.find("*/").map_or(rest.len(), |i| i + 2),
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None => {}
+        }
+        rest = &rest[skip..];
+    }
+    false
 }
 
 /// File và thư mục bị `.gitignore` loại. File đã được Git theo dõi không bao giờ nằm trong đây.
@@ -242,5 +286,24 @@ mod tests {
         assert!(i.contains("es") && i.contains("es/lib/a.js") && i.contains("index.js"));
         assert!(!i.contains("src/index.js") && !i.contains("est/a.js"));
         assert!(!Ignored::default().contains("es"));
+    }
+
+    #[test]
+    fn php_strings_that_keep_line_endings() {
+        for code in [
+            "<?php\n$a = <<<EOF\nx\nEOF;",
+            "<?php // it's\n$a = 'x\ny';",
+            "<?php $a = \"\\\"é\n\";",
+        ] {
+            assert!(php_multiline_string(code), "{code}");
+        }
+        for code in [
+            "<?php\n// don't\n# it's\n/* a 'b\n c */\n$a = 'x\\'y';\n$b = \"\\n\";\n",
+            "<?php\n#[Test]\nfunction a() { return ''; }",
+        ] {
+            assert!(!php_multiline_string(code), "{code}");
+        }
+        assert!(names_class("League\\Csv\\CartTest::testX", "CartTest"));
+        assert!(!names_class("CartTest::testX", "Cart"));
     }
 }

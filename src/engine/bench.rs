@@ -261,7 +261,7 @@ fn run_fixture(f: &Fixture, root: &Path, python: bool) -> Result<FixtureResult> 
     let tasks = decompose(&class, &dir);
     let has_impl = tasks
         .iter()
-        .any(|t| t.title.contains("Implement") || t.title == "Minimal Patch");
+        .any(|t| crate::engine::plan::is_write_step(&t.title));
     let mut plan_ok = has_impl == !class.read_only;
     if f.fix.is_some() && python {
         let det = tasks.iter().any(|t| {

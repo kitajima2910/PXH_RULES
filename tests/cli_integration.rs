@@ -1265,10 +1265,18 @@ fn test_bug_fix_without_a_code_change_is_not_done() {
     };
     let begin = |prompt: &str| {
         pxh(&["plan", "--no-baseline", prompt]);
-        for t in ["t1-understand", "t2-plan", "t3-test-strategy"] {
+        let (before, step): (&[&str], _) = if prompt.starts_with("sửa lỗi") {
+            (&["t1-test-strategy"], "t2-minimal-patch")
+        } else {
+            (
+                &["t1-understand", "t2-plan", "t3-test-strategy"],
+                "t4-implement",
+            )
+        };
+        for t in before {
             pxh(&["complete", t, "--note", "x"]);
         }
-        pxh(&["add-check", "t4-implement", "cmd", "node", "--test"]);
+        pxh(&["add-check", step, "cmd", "node", "--test"]);
     };
     write("a.js", "module.exports = 1;\n");
     git(&["init", "-q"]);
@@ -1278,34 +1286,37 @@ fn test_bug_fix_without_a_code_change_is_not_done() {
     // Test pass ngay từ đầu: chưa tái hiện được lỗi, dù chạy lại bao nhiêu lần.
     begin("sửa lỗi a.js trả về sai giá trị");
     write("a.test.js", &case("1"));
-    let first = pxh(&["verify", "t4-implement"]);
+    let first = pxh(&["verify", "t2-minimal-patch"]);
     assert!(
         first.contains("CHƯA TÁI HIỆN") && !first.contains("ASK HUMAN"),
         "{first}"
     );
-    let second = pxh(&["verify", "t4-implement"]);
+    let second = pxh(&["verify", "t2-minimal-patch"]);
     assert!(
         second.contains("CHƯA TÁI HIỆN") && second.contains("ASK HUMAN"),
         "{second}"
     );
     // Tự khai là xong thì vẫn bị nêu rõ và không bao giờ là verified.
-    pxh(&["rm-check", "t4-implement", "1"]);
-    let done = pxh(&["complete", "t4-implement", "--note", "x"]);
+    pxh(&["rm-check", "t2-minimal-patch", "1"]);
+    let done = pxh(&["complete", "t2-minimal-patch", "--note", "x"]);
     assert!(done.contains("KHÔNG được báo là đã sửa xong"), "{done}");
-    pxh(&["verify", "t5-verify"]);
+    pxh(&["verify", "t3-verify"]);
     let status = pxh(&["status"]);
     assert!(status.contains("Verdict: Not Verified"), "{status}");
 
     // Đúng triệu chứng: test fail, sửa code, commit giữa chừng, rồi pass.
     begin("sửa lỗi a.js trả về sai giá trị");
     write("a.test.js", &case("2"));
-    let red = pxh(&["verify", "t4-implement"]);
+    let red = pxh(&["verify", "t2-minimal-patch"]);
     assert!(red.contains("không tính là một lần sửa hỏng"), "{red}");
     write("a.js", "module.exports = 2;\n");
     git(&["add", "."]);
     git(&["commit", "-qm", "fix"]);
-    let green = pxh(&["verify", "t4-implement"]);
-    assert!(green.contains("t4-implement: PASS"), "{green}");
+    let ask = pxh(&["verify", "t2-minimal-patch"]);
+    assert!(ask.contains("CHƯA THỬ BIẾN THỂ"), "{ask}");
+    write("a.test.js", &format!("{}//\n", case("2")));
+    let green = pxh(&["verify", "t2-minimal-patch"]);
+    assert!(green.contains("t2-minimal-patch: PASS"), "{green}");
 
     // Thêm tính năng: test cũ pass, công cụ tự sinh lockfile, nhưng chưa có dòng code nào.
     begin("thêm hàm sub vào a.js");
@@ -1336,8 +1347,8 @@ fn test_bug_fix_without_a_code_change_is_not_done() {
     // Lỗi nằm ngay trong test: sửa test là đủ.
     begin("sửa lỗi test a.test.js bị sai");
     write("a.test.js", &format!("// ok\n{}", case("2")));
-    let test_fix = pxh(&["verify", "t4-implement"]);
-    assert!(test_fix.contains("t4-implement: PASS"), "{test_fix}");
+    let test_fix = pxh(&["verify", "t2-minimal-patch"]);
+    assert!(test_fix.contains("t2-minimal-patch: PASS"), "{test_fix}");
 }
 
 #[test]
@@ -1487,7 +1498,7 @@ fn test_gradle_is_android_only_with_android_evidence() {
     assert_eq!(ctx(), ("android".into(), "Android / Gradle".into()));
 
     let p = "sửa lỗi build gradle";
-    assert_eq!(classify(p, "app").level, "standard");
+    assert_eq!(classify(p, "app").level, "fix");
     assert_eq!(classify(p, "android").level, "specialized");
     assert_eq!(
         classify("sửa lỗi gradle android", "app").level,
@@ -1553,25 +1564,26 @@ fn test_old_failures_stop_for_the_user_once_the_fix_is_proven() {
         plan.contains("tests/data/a.csv") && plan.contains("CRLF"),
         "{plan}"
     );
-    for t in ["t1-understand", "t2-plan", "t3-test-strategy"] {
-        engine(EngineAction::Complete {
-            task: t.into(),
-            note: "x".into(),
-            run: None,
-        });
-    }
+    engine(EngineAction::Complete {
+        task: "t1-test-strategy".into(),
+        note: "x".into(),
+        run: None,
+    });
     fs::write(root.join("src/lib.rs"), source(2)).unwrap();
     engine(EngineAction::AddCheck {
-        task: "t4-implement".into(),
+        task: "t2-minimal-patch".into(),
         spec: ["cmd", "cargo", "test", "--lib", "to_fix"]
             .map(String::from)
             .to_vec(),
         run: None,
     });
-    assert!(verify_command(root, "t4-implement", None).unwrap().1);
+    let (out, ok) = verify_command(root, "t2-minimal-patch", None).unwrap();
+    assert!(!ok && out.contains("CHƯA THỬ BIẾN THỂ"), "{out}");
+    fs::write(root.join("tests/e.rs"), "// thêm biến thể\n").unwrap();
+    assert!(verify_command(root, "t2-minimal-patch", None).unwrap().1);
     // Lặp lại nhiều lần vẫn hỏi người dùng, không đòi nâng model.
     for _ in 0..2 {
-        let (out, ok) = verify_command(root, "t5-verify", None).unwrap();
+        let (out, ok) = verify_command(root, "t3-verify", None).unwrap();
         assert!(
             !ok && out.contains("ASK HUMAN") && out.contains("CRLF"),
             "{out}"
@@ -1580,8 +1592,8 @@ fn test_old_failures_stop_for_the_user_once_the_fix_is_proven() {
     }
     // Người dùng cho khôi phục dữ liệu: verify lại được ngay và cảnh báo cũ biến mất.
     fs::write(&data, "x\n").unwrap();
-    assert!(verify_command(root, "t4-implement", None).unwrap().1);
-    let (out, ok) = verify_command(root, "t5-verify", None).unwrap();
+    assert!(verify_command(root, "t2-minimal-patch", None).unwrap().1);
+    let (out, ok) = verify_command(root, "t3-verify", None).unwrap();
     assert!(ok, "{out}");
     let status = engine(EngineAction::Status {
         run: None,
@@ -1727,13 +1739,13 @@ fn test_cargo_baseline_sees_failures_in_every_test_file() {
         &proj.0,
         &global_tmp.0,
         EngineAction::AddCheck {
-            task: "t1-understand".into(),
+            task: "t1-test-strategy".into(),
             spec: vec!["tests".into()],
             run: None,
         },
     )
     .unwrap();
-    let (out, _) = verify_command(&proj.0, "t1-understand", None).unwrap();
+    let (out, _) = verify_command(&proj.0, "t1-test-strategy", None).unwrap();
     assert!(!out.contains("Mới hỏng"), "{out}");
     assert!(out.contains("đã hỏng từ trước khi sửa code"), "{out}");
 }
@@ -1774,9 +1786,7 @@ fn test_resume_admits_missing_source_and_empty_test_strategy_warns() {
     let out = resume();
     assert!(out.contains("CHƯA TÌM ĐƯỢC FILE MÃ NGUỒN"), "{out}");
     assert!(!out.contains("đã chọn sẵn"), "{out}");
-    complete("t1-understand");
-    complete("t2-plan");
-    let out = complete("t3-test-strategy");
+    let out = complete("t1-test-strategy");
     assert!(
         out.contains("DONE") && out.contains("chưa có file test nào"),
         "{out}"
@@ -1785,9 +1795,7 @@ fn test_resume_admits_missing_source_and_empty_test_strategy_warns() {
     plan("Sửa lỗi hàm parse trả về chuỗi rỗng và thêm test");
     assert!(resume().contains("đã chọn sẵn"));
     fs::write(proj.0.join("week.test.js"), "parse('')\n").unwrap();
-    complete("t1-understand");
-    complete("t2-plan");
-    let out = complete("t3-test-strategy");
+    let out = complete("t1-test-strategy");
     assert!(!out.contains("CẢNH BÁO"), "{out}");
 }
 
@@ -1840,4 +1848,143 @@ fn test_jvm_and_go_projects_have_a_test_runner() {
         "{out}"
     );
     assert!(!out.contains("Test runner phát hiện thực tế"), "{out}");
+}
+
+#[test]
+fn test_agent_files_start_with_the_engine_command() {
+    use pxh::services::adapters::sync_adapters;
+    let proj = TempDir::new("pxh-first-command");
+    let agents: Vec<String> = [
+        "claude-code",
+        "codex",
+        "gemini-cli",
+        "opencode",
+        "cursor",
+        "antigravity",
+        "windsurf",
+    ]
+    .map(String::from)
+    .to_vec();
+    for (agent, path) in sync_adapters(&proj.0, &agents, "tools").unwrap() {
+        let text = fs::read_to_string(proj.0.join(&path)).unwrap();
+        let first = text
+            .lines()
+            .find(|l| l.starts_with("1. "))
+            .unwrap_or_else(|| panic!("{agent} {path}: {text}"));
+        assert!(
+            first.contains("`pxh engine plan \"<mô tả>\"`"),
+            "{agent} {path}: {first}"
+        );
+        // Lệnh ghép hay bị chặn; bị chặn thì phải thử lại chứ không bỏ engine.
+        assert!(
+            text.contains("một mình") && text.contains("bị chặn"),
+            "{agent} {path}"
+        );
+    }
+}
+
+/// Lỗi nhỏ: 3 bước, và lần pass đầu tiên chưa đủ nếu chưa thử gì ngoài ví dụ được giao.
+#[test]
+fn test_small_bug_takes_three_steps_and_asks_for_variants() {
+    let proj = TempDir::new("pxh-small-bug");
+    let home = TempDir::new("pxh-small-bug-home");
+    let root = &proj.0;
+    let run = |program: &str, args: &[&str]| {
+        let o = std::process::Command::new(program)
+            .args(args)
+            .current_dir(root)
+            .env("USERPROFILE", &home.0)
+            .env("HOME", &home.0)
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let git = |args: &[&str]| {
+        let id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        run("git", &[&id, args].concat())
+    };
+    let pxh = |args: &[&str]| run(env!("CARGO_BIN_EXE_pxh"), &[&["engine"], args].concat());
+    let write = |f: &str, s: &str| fs::write(root.join(f), s).unwrap();
+    let test = |cases: &str| {
+        format!("const t=require('node:test'),a=require('assert'),f=require('./a.js');t('x',()=>{{{cases}}});\n")
+    };
+    write("package.json", "{\"scripts\":{\"test\":\"node --test\"}}\n");
+    write("a.js", "module.exports = s => s.replace('*', '');\n");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "x"]);
+
+    let begin = || {
+        let plan = pxh(&[
+            "plan",
+            "--no-baseline",
+            "sửa lỗi a.js không bỏ hết dấu * trong `*a*`",
+        ]);
+        assert!(plan.contains("Debug / fix"), "{plan}");
+        assert!(plan.contains("done 0/3"), "{plan}");
+        write("a.test.js", &test("a.equal(f('*a*'),'a')"));
+        let next = pxh(&["complete", "t1-test-strategy", "--note", "x"]);
+        // Không cần gọi thêm resume để biết bước kế tiếp.
+        assert!(next.contains(">> t2-minimal-patch"), "{next}");
+        write("a.js", "module.exports = s => s.replaceAll('*', '');\n");
+        pxh(&["add-check", "t2-minimal-patch", "cmd", "node", "--test"]);
+        let first = pxh(&["verify", "t2-minimal-patch"]);
+        assert!(first.contains("CHƯA THỬ BIẾN THỂ"), "{first}");
+        assert!(!first.contains("Lần verify trước FAIL"), "{first}");
+    };
+
+    begin();
+    // Chạy lại mà không thêm gì thì vẫn chưa được qua, nhưng không bị coi là sửa hỏng.
+    let again = pxh(&["verify", "t2-minimal-patch"]);
+    assert!(
+        again.contains("CHƯA THỬ BIẾN THỂ") && !again.contains("ESCALATE"),
+        "{again}"
+    );
+    // Biến thể lộ ra lỗi còn sót: là một lần FAIL bình thường.
+    write(
+        "a.test.js",
+        &test("a.equal(f('*a*'),'a');a.equal(f('_a_'),'a')"),
+    );
+    let red = pxh(&["verify", "t2-minimal-patch"]);
+    assert!(
+        red.contains("FAIL") && !red.contains("CHƯA THỬ BIẾN THỂ"),
+        "{red}"
+    );
+    write("a.js", "module.exports = s => s.replace(/[*_]/g, '');\n");
+    let green = pxh(&["verify", "t2-minimal-patch"]);
+    assert!(
+        green.contains("t2-minimal-patch: PASS") && green.contains(">> t3-verify"),
+        "{green}"
+    );
+    let done = pxh(&["verify", "t3-verify"]);
+    assert!(
+        done.contains("t3-verify: PASS") && done.contains("Không còn task sẵn sàng"),
+        "{done}"
+    );
+    assert!(pxh(&["status"]).contains("done 3/3"));
+
+    // Không viết thêm được test: tự khai thì qua, nhưng chỉ là attested.
+    git(&["add", "."]);
+    git(&["commit", "-qm", "fix"]);
+    write("a.js", "module.exports = s => s.replace('*', '');\n");
+    git(&["commit", "-qam", "bug"]);
+    begin();
+    let note = pxh(&["complete", "t2-minimal-patch", "--note", "đã thử tay __a__"]);
+    assert!(note.contains("DONE (attested"), "{note}");
+
+    // Bước sửa được khai xong mà không gắn check: Verify hỏi một lần rồi thôi.
+    git(&["add", "."]);
+    git(&["commit", "-qm", "fix2"]);
+    pxh(&["plan", "--no-baseline", "sửa lỗi a.js không bỏ dấu _"]);
+    pxh(&["complete", "t1-test-strategy", "--note", "x"]);
+    write("a.js", "module.exports = s => s.replace(/[*_]/g, '');\n");
+    pxh(&["complete", "t2-minimal-patch", "--note", "x"]);
+    let ask = pxh(&["verify", "t3-verify"]);
+    assert!(ask.contains("CHƯA THỬ BIẾN THỂ"), "{ask}");
+    let done = pxh(&["verify", "t3-verify"]);
+    assert!(done.contains("t3-verify: PASS"), "{done}");
 }

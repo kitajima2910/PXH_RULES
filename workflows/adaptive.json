@@ -6,6 +6,11 @@
       "description": "Câu hỏi, giải thích, thay đổi nhỏ và task đơn giản.",
       "steps": ["Understand", "Minimal Patch", "Verify", "Report"]
     },
+    "fix": {
+      "label": "Fix",
+      "description": "Một lỗi đơn lẻ, không thuộc lĩnh vực chuyên biệt.",
+      "steps": ["Test Strategy", "Minimal Patch", "Verify"]
+    },
     "standard": {
       "label": "Standard",
       "description": "Feature hoặc bug thông thường.",

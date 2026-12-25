@@ -575,13 +575,9 @@ fn score_table(
         .collect()
 }
 
-fn complexity(lower: &str, tokens: &[String], domain_count: usize) -> u8 {
-    let mut c = 1usize;
-    c += tokens.len() / 25; // độ dài
-    c += lower.matches(" và ").count()
-        + lower.matches(" and ").count()
-        + lower.matches(',').count() / 2;
-    c += lower
+/// Số dòng dạng gạch đầu dòng hoặc đánh số.
+fn list_items(lower: &str) -> usize {
+    lower
         .lines()
         .filter(|l| {
             let t = l.trim_start();
@@ -589,7 +585,22 @@ fn complexity(lower: &str, tokens: &[String], domain_count: usize) -> u8 {
                 || t.starts_with("* ")
                 || t.chars().next().is_some_and(|ch| ch.is_ascii_digit())
         })
-        .count();
+        .count()
+}
+
+/// Một lỗi đơn lẻ, đủ để đi quy trình 3 bước. Không dùng `complexity`: nó tăng theo độ dài, dấu phẩy
+/// và chữ "và", nên lỗi càng được mô tả rõ càng bị coi là lớn.
+fn is_single_bug(lower: &str, tokens: &[String]) -> bool {
+    list_items(lower) < 2 && tokens.len() <= 200
+}
+
+fn complexity(lower: &str, tokens: &[String], domain_count: usize) -> u8 {
+    let mut c = 1usize;
+    c += tokens.len() / 25; // độ dài
+    c += lower.matches(" và ").count()
+        + lower.matches(" and ").count()
+        + lower.matches(',').count() / 2;
+    c += list_items(lower);
     c += domain_count.saturating_sub(1) * 2;
     c.min(10) as u8
 }
@@ -674,6 +685,8 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         "quick"
     } else if intent == "Plan" || (intent == "Build" && (lower.len() > 80 || complexity >= 5)) {
         "full"
+    } else if intent == "Debug" && is_single_bug(&lower, &tokens) {
+        "fix"
     } else {
         "standard"
     };
@@ -743,6 +756,25 @@ mod tests {
         let c = classify("sửa lỗi crash khi mở file", "tools");
         assert_eq!(c.intent, "Debug");
         assert!(!c.read_only);
+    }
+
+    #[test]
+    fn only_small_ordinary_bugs_take_the_short_plan() {
+        for p in [
+            "sửa lỗi crash khi mở file",
+            // Mô tả kỹ một lỗi không làm nó thành việc lớn.
+            "Sửa lỗi: hàm cắt link làm mất dấu ngoặc cuối, ví dụ f(a(b)) còn f(a(b. Đúng phải: chỉ bỏ dấu ngoặc khi ngoặc đóng nhiều hơn ngoặc mở, dấu câu vẫn bị bỏ như cũ, và link dài vẫn phải xử lý nhanh, không chậm đi.",
+        ] {
+            assert_eq!(classify(p, "tools").level, "fix", "{p}");
+        }
+        // Lĩnh vực rủi ro và lỗi nhiều phần vẫn đi đủ bước.
+        for p in [
+            "sửa lỗi bảo mật khi đăng nhập",
+            "sửa các lỗi sau:\n- mở file bị crash\n- lưu file mất dấu",
+        ] {
+            assert_ne!(classify(p, "tools").level, "fix", "{p}");
+        }
+        assert_ne!(classify("thêm lệnh xuất csv", "tools").level, "fix");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
 use crate::engine::state::{
-    load, new_run_id, render_status, save, ContextSummary, Run, STATE_VERSION,
+    is_missing_step, load, new_run_id, render_status, save, ContextSummary, Run, STATE_VERSION,
 };
 use crate::engine::verify::{now_secs, run_tests, Check};
 use crate::error::{PxhError, Result};
@@ -241,7 +241,7 @@ pub fn instruction_for(t: &Task) -> Vec<String> {
             return l;
         }
         Some(Action::Retry { focus }) => {
-            if focus.starts_with("CHƯA TÁI HIỆN") {
+            if is_missing_step(focus) {
                 l.push(focus.clone());
                 return l;
             }
@@ -319,8 +319,13 @@ pub fn verify_command(
     let next = failed
         .map(|t| format!("\n{}", instruction_for(t).join("\n")))
         .unwrap_or_default();
+    let after = if failed.is_none() {
+        then_next(&r)
+    } else {
+        String::new()
+    };
     let text = format!(
-        "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%)",
+        "{msg}{next}\nVerdict hiện tại: {} (coverage {:.0}%){after}",
         m.verdict,
         m.verification_coverage * 100.0
     );
@@ -410,6 +415,88 @@ fn render_report(rows: &[serde_json::Value]) -> String {
     }
     l.push("Lưu ý: số liệu đo trên các run thực tế của máy này; để so sánh model hãy chạy cùng bộ task và dùng `--json`.".into());
     l.join("\n")
+}
+
+/// Task kế tiếp cần làm. `with_context` = in kèm danh sách context (chỉ cần một lần mỗi phiên).
+fn render_next(r: &Run, with_context: bool) -> String {
+    let ready = crate::engine::plan::runnable(&r.tasks);
+    let stale = stale_ids(r);
+    if ready.is_empty() && !stale.is_empty() {
+        let mut l = vec![format!(
+            "Mã nguồn đã đổi sau khi verify: {} kết quả HẾT HẠN. Chạy lại lần lượt, chưa được báo Verified:",
+            stale.len()
+        )];
+        l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
+        return l.join("\n");
+    }
+    if ready.is_empty() {
+        let m = r.metrics();
+        return format!(
+            "Không còn task sẵn sàng. Verdict hiện tại: {}\n{}",
+            m.verdict,
+            render_status(r)
+        ) + if r.level == "fix" {
+            "\nBáo cho người dùng đúng verdict này: đã sửa gì, đã thử biến thể nào, phần nào chưa kiểm chứng."
+        } else {
+            ""
+        };
+    }
+    let mut l = vec![format!(
+        "Resume run {} - {} task sẵn sàng. Làm LẦN LƯỢT từng task, không nhảy bước:",
+        r.id,
+        ready.len()
+    )];
+    if !stale.is_empty() && ready.iter().any(|t| t.title == "Report") {
+        l.push(
+            "TRƯỚC HẾT chạy lại các kết quả đã hết hạn (Report bị chặn cho tới khi xong):".into(),
+        );
+        l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
+    }
+    for t in ready {
+        l.push(format!(
+            "\n>> {} ({}, tier {}, đã thử {} lần)",
+            t.id, t.title, t.tier, t.attempts
+        ));
+        for a in &t.acceptance {
+            l.push(format!("   AC: {a}"));
+        }
+        for line in instruction_for(t) {
+            l.push(format!("   {line}"));
+        }
+    }
+    if !stale.is_empty() {
+        l.push(format!(
+            "\nLưu ý: kết quả verify của {} đã hết hạn vì mã nguồn đổi; phải verify lại trước khi báo cáo kết quả.",
+            stale.join(", ")
+        ));
+    }
+    if !with_context {
+        return l.join("\n");
+    }
+    if r.context.no_source_match {
+        l.push(format!(
+            "\nCHƯA TÌM ĐƯỢC FILE MÃ NGUỒN nào khớp mô tả. Tự tìm trước khi sửa: dịch mô tả sang từ tiếng Anh thường dùng trong code rồi chạy `pxh engine context \"<tên hàm/lớp/thông báo lỗi>\"`, hoặc tìm bằng grep. Quy tắc cần nạp: {}",
+            r.context.items.join(", ")
+        ));
+    } else {
+        l.push(format!(
+        "\nContext cần nạp (đã chọn sẵn, đừng đọc cả repo; `file:từ-đến` = đọc các dòng đó trước, số dòng tính lúc tạo plan. Đoạn trích là phỏng đoán: nếu chưa thấy hàm/lớp cần sửa thì tìm theo tên trong chính file đó rồi mới sang file khác): {}",
+        r.context.items.join(", ")
+        ));
+    }
+    if !r.context.large_files.is_empty() {
+        l.push(large_note(&r.context.large_files));
+    }
+    l.join("\n")
+}
+
+/// Quy trình ngắn: in luôn bước kế tiếp để không phải gọi thêm `resume`.
+fn then_next(r: &Run) -> String {
+    if r.level == "fix" {
+        format!("\n\n{}", render_next(r, false))
+    } else {
+        String::new()
+    }
 }
 
 pub fn handle_engine(
@@ -503,10 +590,11 @@ pub fn handle_engine(
                 format!("CẢNH BÁO: {UNRECOGNIZED_WARNING}\n\n")
             };
             Ok(format!(
-                "{warning}{}\n\n{}\n\nCheckpoint: {}\nTiếp theo: `pxh engine resume` | gắn check: `pxh engine add-check <task> ...` | `pxh engine verify <task>`",
+                "{warning}{}\n\n{}\n\nCheckpoint: {}\nTiếp theo: `pxh engine resume` | gắn check: `pxh engine add-check <task> ...` | `pxh engine verify <task>`{}",
                 render_context(&ctx),
                 render_status(&run),
-                path.display()
+                path.display(),
+                then_next(&run)
             ))
         }
         EngineAction::Status { run, json } => {
@@ -519,72 +607,7 @@ pub fn handle_engine(
                 Ok(render_status(&r))
             }
         }
-        EngineAction::Resume { run } => {
-            let r = load(project_root, run.as_deref())?;
-            let ready = crate::engine::plan::runnable(&r.tasks);
-            let stale = stale_ids(&r);
-            if ready.is_empty() && !stale.is_empty() {
-                let mut l = vec![format!(
-                    "Mã nguồn đã đổi sau khi verify: {} kết quả HẾT HẠN. Chạy lại lần lượt, chưa được báo Verified:",
-                    stale.len()
-                )];
-                l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
-                return Ok(l.join("\n"));
-            }
-            if ready.is_empty() {
-                let m = r.metrics();
-                return Ok(format!(
-                    "Không còn task sẵn sàng. Verdict hiện tại: {}\n{}",
-                    m.verdict,
-                    render_status(&r)
-                ));
-            }
-            let mut l = vec![format!(
-                "Resume run {} - {} task sẵn sàng. Làm LẦN LƯỢT từng task, không nhảy bước:",
-                r.id,
-                ready.len()
-            )];
-            if !stale.is_empty() && ready.iter().any(|t| t.title == "Report") {
-                l.push(
-                    "TRƯỚC HẾT chạy lại các kết quả đã hết hạn (Report bị chặn cho tới khi xong):"
-                        .into(),
-                );
-                l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
-            }
-            for t in ready {
-                l.push(format!(
-                    "\n>> {} ({}, tier {}, đã thử {} lần)",
-                    t.id, t.title, t.tier, t.attempts
-                ));
-                for a in &t.acceptance {
-                    l.push(format!("   AC: {a}"));
-                }
-                for line in instruction_for(t) {
-                    l.push(format!("   {line}"));
-                }
-            }
-            if !stale.is_empty() {
-                l.push(format!(
-                    "\nLưu ý: kết quả verify của {} đã hết hạn vì mã nguồn đổi; phải verify lại trước khi báo cáo kết quả.",
-                    stale.join(", ")
-                ));
-            }
-            if r.context.no_source_match {
-                l.push(format!(
-                    "\nCHƯA TÌM ĐƯỢC FILE MÃ NGUỒN nào khớp mô tả. Tự tìm trước khi sửa: dịch mô tả sang từ tiếng Anh thường dùng trong code rồi chạy `pxh engine context \"<tên hàm/lớp/thông báo lỗi>\"`, hoặc tìm bằng grep. Quy tắc cần nạp: {}",
-                    r.context.items.join(", ")
-                ));
-            } else {
-                l.push(format!(
-                "\nContext cần nạp (đã chọn sẵn, đừng đọc cả repo; `file:từ-đến` = đọc các dòng đó trước, số dòng tính lúc tạo plan. Đoạn trích là phỏng đoán: nếu chưa thấy hàm/lớp cần sửa thì tìm theo tên trong chính file đó rồi mới sang file khác): {}",
-                r.context.items.join(", ")
-                ));
-            }
-            if !r.context.large_files.is_empty() {
-                l.push(large_note(&r.context.large_files));
-            }
-            Ok(l.join("\n"))
-        }
+        EngineAction::Resume { run } => Ok(render_next(&load(project_root, run.as_deref())?, true)),
         EngineAction::AddCheck { task, spec, run } => {
             let mut r = load(project_root, run.as_deref())?;
             let check = parse_check(&spec)?;
@@ -599,7 +622,7 @@ pub fn handle_engine(
             let mut r = load(project_root, run.as_deref())?;
             let msg = r.complete_task(project_root, &task, &note)?;
             save(project_root, &mut r)?;
-            Ok(msg)
+            Ok(format!("{msg}{}", then_next(&r)))
         }
         EngineAction::Report { run, all, json } => {
             let runs: Vec<Run> = if all {

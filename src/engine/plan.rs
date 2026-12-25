@@ -51,6 +51,9 @@ pub struct Task {
     /// Dấu vân tay mã nguồn lúc verify pass (xem `engine::fingerprint`).
     #[serde(default)]
     pub fingerprint: Option<String>,
+    /// Dấu vân tay mã nguồn lúc engine đòi thử thêm biến thể của lỗi. None = chưa đòi.
+    #[serde(default)]
+    pub variants_asked: Option<String>,
     /// Tính lại mỗi lần load: đã verified nhưng mã nguồn liên quan đã đổi.
     #[serde(default, skip_deserializing)]
     pub stale: bool,
@@ -126,7 +129,7 @@ pub fn is_review_title(title: &str) -> bool {
     title == "Review" || title == REVIEW_SELF_LABEL || title == "Independent Review"
 }
 
-fn is_write_step(step: &str) -> bool {
+pub fn is_write_step(step: &str) -> bool {
     matches!(
         step,
         "Minimal Patch" | "Implement" | "Specialized Implement"
@@ -200,6 +203,7 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
         retries: 0,
         test_first: false,
         fingerprint: None,
+        variants_asked: None,
         stale: false,
     };
 
@@ -207,6 +211,7 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
         .into_iter()
         .filter(|s| !(class.read_only && is_write_step(s)))
         .collect();
+    let last = steps.last().cloned();
 
     for step in steps {
         let n = tasks.len() + 1;
@@ -249,28 +254,29 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
                 }
             }
         }
+        let mut acc = if step == "Verify" && !has_runner {
+            vec![NO_RUNNER_AC.to_string()]
+        } else {
+            acceptance_for(&step)
+        };
+        if step == "Test Strategy" && class.intent == "Debug" {
+            if class.level == "fix" {
+                acc.insert(0, "Đã tìm ra đúng chỗ gây lỗi trong mã nguồn".into());
+            }
+            acc.push(
+                "Test FAIL đúng triệu chứng được báo, và có cả trường hợp NGOÀI ví dụ trong mô tả"
+                    .into(),
+            );
+        }
+        if let Some(f) = changelog.as_ref().filter(|_| Some(&step) == last.as_ref()) {
+            acc.push(format!("Project có `{f}`: nếu thay đổi này đáng ghi vào đó mà chưa ghi thì nhắc người dùng kèm câu đề xuất, không tự sửa"));
+        }
         ids.insert(step.clone(), id.clone());
         let title = display_title(&step);
-        tasks.push(mk(
-            id.clone(),
-            title,
-            executor,
-            &tier,
-            deps,
-            if step == "Verify" && !has_runner {
-                vec![NO_RUNNER_AC.to_string()]
-            } else {
-                let mut acc = acceptance_for(&step);
-                if let Some(f) = changelog.as_ref().filter(|_| step == "Report") {
-                    acc.push(format!("Project có `{f}`: nếu thay đổi này đáng ghi vào đó mà chưa ghi thì nhắc người dùng kèm câu đề xuất, không tự sửa"));
-                }
-                acc
-            },
-            checks,
-        ));
+        tasks.push(mk(id.clone(), title, executor, &tier, deps, acc, checks));
 
         // Doc Sync deterministic ngay sau Verify khi có thay đổi ghi.
-        if step == "Verify" && !class.read_only && class.level != "quick" {
+        if step == "Verify" && !class.read_only && !matches!(class.level, "quick" | "fix") {
             let ds_id = format!("t{}-doc-sync", tasks.len() + 1);
             ids.insert("Doc Sync".into(), ds_id.clone());
             tasks.push(mk(
@@ -359,7 +365,9 @@ mod tests {
             decompose(&crate::engine::intent::classify(prompt, "tools"), &root)
                 .iter()
                 .any(|t| {
-                    t.title == "Report" && t.acceptance.join("").contains("`docs/versions.rst`")
+                    // Quy trình ngắn không có Report: nhắc ở bước cuối.
+                    matches!(t.title.as_str(), "Report" | "Verify")
+                        && t.acceptance.join("").contains("`docs/versions.rst`")
                 })
         };
         assert!(told("thêm tham số strict cho chunked"));
@@ -398,7 +406,7 @@ mod tests {
             .iter()
             .any(|a| a.contains("Không tuyên bố 'independent'")));
         // Workflow Standard giữ nguyên nhãn "Review".
-        let std = decompose(&classify("fix typo", "tools"), &tmp_empty());
+        let std = decompose(&classify("refactor the parser", "tools"), &tmp_empty());
         assert!(std.iter().any(|t| t.title == "Review"));
     }
 
@@ -443,7 +451,9 @@ mod tests {
     fn small_fix_starts_at_the_cheapest_tier() {
         let c = classify("sửa lỗi hàm split trả về sai", "tools");
         let tasks = decompose(&c, &tmp_empty());
-        let plan = tasks.iter().find(|t| t.title == "Plan").unwrap();
-        assert_eq!(plan.tier, "economy");
+        let titles: Vec<_> = tasks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["Test Strategy", "Minimal Patch", "Verify"]);
+        assert!(tasks.iter().all(|t| t.tier == "economy"));
+        assert!(validate_dag(&tasks).is_ok());
     }
 }

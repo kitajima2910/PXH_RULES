@@ -70,25 +70,28 @@ pub fn upsert_marker_block(existing: &str, inner_content: &str) -> String {
     format!("{existing}{sep}{block}\n")
 }
 
+/// Dòng đầu tiên của mọi file hướng dẫn. Model nhỏ hay ghép lệnh dò tìm, bị chặn rồi bỏ luôn engine.
+const ENGINE_FIRST: &str = "Khi được giao sửa lỗi hoặc làm tính năng, lệnh ĐẦU TIÊN là `pxh engine plan \"<mô tả>\"`, trước khi đọc hay sửa code. Chạy nó một mình: không ghép `&&`, `|`, `;` hay bọc trong `( )`, không dò `which pxh` trước; mô tả viết một dòng, bỏ dấu backtick và `$`. Nếu lệnh bị chặn hoặc lỗi cú pháp thì chạy lại đúng dạng đơn giản này, không bỏ qua engine; chỉ khi máy báo không tìm thấy `pxh` mới làm không có engine, và phải nói rõ với người dùng. Sau đó làm theo từng bước engine in ra.";
+
 fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     let rules_summary = format!(
         "# PXH-HMC Universal AI Engineering System\n\n\
-        1. Đọc `PXH_HMC.md` (Single Source of Truth) và `.pxh/config.json` nếu có.\n\
-        2. Ngôn ngữ làm việc: Tiếng Việt 100%.\n\
+        1. {ENGINE_FIRST}\n\
+        2. Đọc `PXH_HMC.md` (Single Source of Truth) và `.pxh/config.json` nếu có. Ngôn ngữ làm việc: Tiếng Việt 100%.\n\
         3. Engineering Workflow: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.\n\
         4. Không tự ý sửa code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.\n\
         5. Luôn kiểm tra capability thực tế, phân loại kết quả (`Verified`/`Partially Verified`/`Not Verified`) và yêu cầu Human Approval trước khi merge/release/deploy.\n\
         6. Project Type hiện tại: `{project_type}`."
     );
 
-    let hmc_command_body = "\
+    let hmc_command_body = format!("\
         # /pxh-hmc - Universal Orchestrator\n\n\
         Khi người dùng gọi `/pxh-hmc`:\n\
-        1. Chạy `pxh hmc` (hoặc kiểm tra thực tế project/capabilities/docs) để hiển thị Engineering Dashboard.\n\
-        2. Xác định Task Contract: TARGET, EXPECTED RESULT, SCOPE, ACCEPTANCE CRITERIA, VERIFICATION STRATEGY. QUY TRÌNH BẮT BUỘC cho intent Build/Debug (kể cả model nhỏ, làm đúng thứ tự, không bỏ bước): (a) chạy `pxh engine plan \"<mô tả>\"`; (b) lặp: chạy `pxh engine resume`, làm đúng MỘT task theo chỉ dẫn in ra, gắn check bằng `pxh engine add-check`, rồi `pxh engine verify <task>`; (c) khi in `Escalate` thì DỪNG, đổi sang model đủ tier rồi chạy `pxh engine ack <task>` (verify bị chặn nếu chưa ack); khi in `ASK HUMAN` thì hỏi người dùng, không tự thử tiếp; (d) khi hết task chạy `pxh engine status` và báo đúng verdict. Intent Ask/Analyze/Plan/Review: không sửa code, dùng `pxh engine context` để nạp context. Chỉ báo `Verified` khi có evidence thực thi; không tuyên bố independent review nếu chưa có reviewer chạy thật.\n\
-        3. Chọn Adaptive Workflow (`Quick` | `Standard` | `Full` | `Specialized`) và chỉ nạp rules/skills cần thiết. Khi task liên quan cấu trúc source, chất lượng code hoặc design pattern: tự khảo sát project thật và đề xuất giải pháp theo `workflows/architecture.md` (không áp MVC cố định; chờ duyệt trước khi sửa). Khi task liên quan front-end design: dùng skill `ui-ux-pro-max` (https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) theo `workflows/ui-ux.md`; nếu chưa cài thì đề xuất cài và chờ duyệt.\n\
+        1. {ENGINE_FIRST}\n\
+        2. QUY TRÌNH BẮT BUỘC cho intent Build/Debug (kể cả model nhỏ, làm đúng thứ tự, không bỏ bước): (a) `pxh engine plan`; (b) lặp: chạy `pxh engine resume` (bỏ qua nếu lệnh trước đã in sẵn bước kế tiếp `>>`), làm đúng MỘT task theo chỉ dẫn in ra, gắn check bằng `pxh engine add-check`, rồi `pxh engine verify <task>`; khi in `CHƯA THỬ BIẾN THỂ` thì thêm test cho các trường hợp ngoài ví dụ được giao rồi verify lại; (c) khi in `Escalate` thì DỪNG, đổi sang model đủ tier rồi chạy `pxh engine ack <task>` (verify bị chặn nếu chưa ack); khi in `ASK HUMAN` thì hỏi người dùng, không tự thử tiếp; (d) khi hết task chạy `pxh engine status` và báo đúng verdict. Intent Ask/Analyze/Plan/Review: không sửa code, dùng `pxh engine context` để nạp context. Chỉ báo `Verified` khi có evidence thực thi; không tuyên bố independent review nếu chưa có reviewer chạy thật.\n\
+        3. Task Contract: TARGET, EXPECTED RESULT, SCOPE, ACCEPTANCE CRITERIA, VERIFICATION STRATEGY. `pxh hmc` hiển thị Engineering Dashboard khi cần xem project/capabilities. Chọn Adaptive Workflow (`Quick` | `Fix` | `Standard` | `Full` | `Specialized`) và chỉ nạp rules/skills cần thiết. Khi task liên quan cấu trúc source, chất lượng code hoặc design pattern: tự khảo sát project thật và đề xuất giải pháp theo `workflows/architecture.md` (không áp MVC cố định; chờ duyệt trước khi sửa). Khi task liên quan front-end design: dùng skill `ui-ux-pro-max` (https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) theo `workflows/ui-ux.md`; nếu chưa cài thì đề xuất cài và chờ duyệt.\n\
         4. Trước khi commit, push hoặc CI/CD: thực thi Doc Sync Checkpoint (`workflows/doc-sync.md` - đối chiếu `README.md`, `LICENSE`, `*.md` với source code thực tế; không sửa source code khi sync doc; dừng nếu validate lỗi).\n\
-        5. Kiểm tra Quality Gates & Human Approval trước khi commit, push, merge, release, deploy hoặc thao tác phá hủy.";
+        5. Kiểm tra Quality Gates & Human Approval trước khi commit, push, merge, release, deploy hoặc thao tác phá hủy.");
 
     match target.format.as_deref() {
         Some("mdc") => format!(

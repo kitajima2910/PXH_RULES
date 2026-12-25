@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::baseline;
 use crate::engine::context::{is_test_path, CompiledContext};
 use crate::engine::fingerprint;
-use crate::engine::plan::{is_review_title, runnable, validate_dag, Status, Task};
+use crate::engine::plan::{is_review_title, is_write_step, runnable, validate_dag, Status, Task};
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
@@ -114,6 +114,31 @@ const NOT_REPRODUCED: &str = "CHƯA TÁI HIỆN ĐƯỢC LỖI";
 /// Như trên, cho task thêm hoặc đổi tính năng.
 const NOTHING_BUILT: &str = "CHƯA CÓ MÃ NGUỒN NÀO THAY ĐỔI";
 
+/// Check đã pass nhưng chưa thử gì ngoài các ví dụ được giao.
+const NO_VARIANTS: &str = "CHƯA THỬ BIẾN THỂ";
+
+/// Retry không phải do sửa hỏng mà do còn thiếu bước: chỉ dẫn nằm trọn trong `focus`.
+pub fn is_missing_step(focus: &str) -> bool {
+    [NOT_REPRODUCED, NOTHING_BUILT, NO_VARIANTS]
+        .iter()
+        .any(|p| focus.starts_with(p))
+}
+
+fn waits_for_variants(t: &Task) -> bool {
+    matches!(&t.next_action, Some(Action::Retry { focus }) if focus.starts_with(NO_VARIANTS))
+}
+
+fn variants_action(task_id: &str, fix_step: bool) -> Action {
+    let otherwise = if fix_step {
+        format!("thử bằng tay rồi `pxh engine complete {task_id} --note \"<đã thử gì, kết quả>\"` (chỉ tính là attested)")
+    } else {
+        "nêu rõ trong báo cáo là chưa thử biến thể nào".to_string()
+    };
+    Action::Retry { focus: format!(
+        "{NO_VARIANTS}: check đã pass nhưng mới chỉ chứng minh các ví dụ đang có; lỗi còn sót thường nằm ở trường hợp họ hàng. Đọc lại đoạn code vừa sửa rồi thêm vào test ÍT NHẤT 3 trường hợp không có trong mô tả, chọn loại dễ sai nhất:\n- các giá trị còn lại của cùng nhóm mà điều kiện vừa sửa nhắc tới (ký tự, kiểu dữ liệu, nhánh khác)\n- lặp lại, dài hoặc ngắn hơn 1, rỗng\n- có thứ khác đứng ngay trước hoặc ngay sau, lồng nhau\n- hàm khác dùng cùng cách xử lý\n- trường hợp gần giống nhưng phải GIỮ NGUYÊN\nKết quả mong đợi suy ra từ mô tả, không chép từ output hiện tại. Xong chạy lại `pxh engine verify {task_id}`. Không viết thêm test được thì {otherwise}"
+    )}
+}
+
 fn not_reproduced(a: &Option<Action>) -> bool {
     match a {
         Some(Action::Retry { focus: s } | Action::AskHuman { reason: s }) => {
@@ -145,7 +170,7 @@ fn unchanged_action(debug: bool, again: bool, task_id: &str) -> Action {
 }
 
 fn is_fix_step(title: &str) -> bool {
-    title.contains("Implement") || title == "Minimal Patch"
+    is_write_step(title)
 }
 
 pub fn runs_dir(project_root: &Path) -> PathBuf {
@@ -442,6 +467,15 @@ impl Run {
         let unfixed = all_pass && self.no_code_changed(project_root);
         let fixing = self.intent == "Debug";
         let crlf_hint = self.crlf_hint.clone();
+        let asked = self.tasks.iter().any(|t| t.variants_asked.is_some());
+        // Chỉ hỏi khi đã sửa mã nguồn: sửa tài liệu hay sửa chính file test thì không có biến thể.
+        let code_changed = self
+            .start_commit
+            .as_ref()
+            .and_then(|c| changed_since(project_root, c, is_test_path))
+            .map(|c| c.code);
+        let tree = (fixing && all_pass && checks.iter().any(Check::runs_code))
+            .then(|| fingerprint::tree(project_root));
         let mut escalated = false;
         let mut msg;
         {
@@ -467,6 +501,24 @@ impl Run {
                 let action = unchanged_action(fixing, unreproduced_before, task_id);
                 msg = format!("{task_id}: CHƯA ĐẠT -> {}", describe(&action));
                 t.next_action = Some(action);
+            } else if tree.is_some()
+                && if is_fix_step(&t.title) {
+                    code_changed != Some(false)
+                        && (t.variants_asked.is_none() || t.variants_asked == tree)
+                } else {
+                    // Bước sửa được tự khai là xong nên chưa hỏi: hỏi một lần ở đây.
+                    t.title == "Verify" && code_changed == Some(true) && !asked
+                }
+            {
+                t.variants_asked = tree;
+                t.status = Status::Failed;
+                t.verified = false;
+                // Không phải một lần sửa hỏng.
+                t.test_first = true;
+                t.attempts_at_tier = 0;
+                t.last_signature = None;
+                msg = format!("{task_id}: check PASS, CHƯA XONG");
+                t.next_action = Some(variants_action(task_id, is_fix_step(&t.title)));
             } else if all_pass {
                 // Đã pass: ngân sách retry và chữ ký lỗi cũ không áp cho lỗi mới về sau.
                 t.attempts_at_tier = 0;
@@ -592,10 +644,14 @@ impl Run {
         }
         let is_strategy = t.title == "Test Strategy";
         let review_ok = is_review_title(&t.title) && t.checks_passed();
-        if !t.checks.is_empty() && !t.verified && !review_ok {
+        let by_hand = is_fix_step(&t.title) && waits_for_variants(t);
+        if !t.checks.is_empty() && !t.verified && !review_ok && !by_hand {
             return Err(PxhError::Validation(format!(
                 "task {task_id} có check: chạy `pxh engine verify {task_id}` thay vì tự khai báo"
             )));
+        }
+        if by_hand {
+            t.next_action = None;
         }
         t.status = Status::Done;
         t.note = Some(note.trim().to_string());
@@ -634,7 +690,7 @@ impl Run {
         let checked = self
             .tasks
             .iter()
-            .any(|t| t.title.contains("Implement") && !t.checks.is_empty());
+            .any(|t| is_fix_step(&t.title) && !t.checks.is_empty());
         !checked && tests_changed(project_root, is_test_path) == Some(false)
     }
 

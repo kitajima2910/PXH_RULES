@@ -347,7 +347,7 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "ASSETS_LICENSE.md",
         "Không thấy giấy phép thì coi như không được dùng",
         "nvdiffrast",
-        "merge_vertices=True",
+        "bmesh.ops.remove_doubles",
         "origin.aiContent",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");

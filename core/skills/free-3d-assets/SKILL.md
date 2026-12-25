@@ -87,10 +87,10 @@ Poly Haven: `https://api.polyhaven.com/assets?type=models` liệt kê, `https://
 
 Nhân vật `high-detail` của Grab3D có 260.000–800.000 tam giác (bản có xương 300.000), không đưa thẳng vào game. Đồ vật `lightweight` thường 6.000–30.000, một hai cái thì được, đặt nhiều thì giảm. Model đã nằm trong mục tiêu thì để nguyên.
 
-**Phải hàn đỉnh trước khi giảm lưới** (`merge_vertices=True`). glTF tách đỉnh ở đường nối UV; giảm lưới mà không hàn thì mặt bị nứt. Chạy `blender -b --factory-startup -P reduce.py -- vao.glb ra.glb 20000` (không có `blender` trên PATH thì lấy đường dẫn đầy đủ từ `pxh tools`):
+**Phải hàn đỉnh trước khi giảm lưới** (`remove_doubles`). glTF tách đỉnh ở đường nối UV; giảm lưới mà không hàn thì mặt bị nứt. Chỉ dùng `merge_vertices=True` lúc import là chưa đủ: có model vẫn nứt. Chạy `blender -b --factory-startup -P reduce.py -- vao.glb ra.glb 20000` (không có `blender` trên PATH thì lấy đường dẫn đầy đủ từ `pxh tools`):
 
 ```python
-import bpy, sys
+import bpy, bmesh, sys
 src, dst, target = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src, merge_vertices=True)
@@ -101,6 +101,13 @@ total = sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons)
 for o in meshes:
     if total <= int(target):
         break
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    before = len(bm.verts)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0001 / max(o.matrix_world.to_scale()))
+    print("Hàn đỉnh:", before, "->", len(bm.verts), "| cạnh hở:", sum(e.is_boundary for e in bm.edges))
+    bm.to_mesh(o.data)
+    bm.free()
     bpy.context.view_layer.objects.active = o
     mod = o.modifiers.new("Reduce", "DECIMATE")
     mod.ratio = int(target) / total
@@ -109,7 +116,7 @@ for o in meshes:
 bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_image_format="WEBP")
 ```
 
-Đã đo với `kunoichi` của Grab3D: 300.000 → 20.000 tam giác, 14,8 → 2,0 MB, mặt còn đẹp, đủ xương và hoạt ảnh. Không hàn đỉnh thì mặt nứt ngay ở 40.000.
+Đã đo trên hai nhân vật Grab3D, đủ xương và hoạt ảnh: `kunoichi` 300.000 → 20.000 tam giác (14,8 → 2,0 MB) mặt còn đẹp; `woman` 242.000 → 25.000 không nứt nhưng lem nhẹ ở lông mày, 40.000 thì sạch. Mỗi model chịu giảm khác nhau: render cận mặt, xấu thì tăng số tam giác. Vết rách có sẵn trong model gốc thì đổi model khác.
 
 ## 5. Nghiệm thu
 

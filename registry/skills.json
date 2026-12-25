@@ -65,6 +65,18 @@
       "compatibility": { "agents": ["all"] },
       "dependencies": [],
       "trusted": true
+    },
+    {
+      "id": "free-3d-assets",
+      "name": "Free 3D Assets",
+      "version": "1.0.0",
+      "description": "Tìm, kiểm tra giấy phép, tải và tối ưu model 3D miễn phí được phép kinh doanh cho game và web 3D.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
     }
   ]
 }

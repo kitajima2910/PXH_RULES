@@ -16,11 +16,12 @@ Mọi file trên đều mở đầu bằng cùng một chỉ dẫn: khi được
 
 Các file dùng chung (như `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) được đồng bộ bằng block `<!-- PXH-HMC:START --> ... <!-- PXH-HMC:END -->` nên `pxh sync` không ghi đè nội dung riêng của người dùng.
 
-Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code`, `codex`, `opencode`, `cursor`, `antigravity`) tự động kế thừa 4 specialist skills dùng chung từ `core/skills/`:
+Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code`, `codex`, `opencode`, `cursor`, `antigravity`) tự động kế thừa 5 specialist skills dùng chung từ `core/skills/`:
 - `threejs-game-artist`
 - `blender-pipeline`
 - `threejs-visual-qa`
 - `h5-performance`
+- `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, cổng giấy phép, cách giảm lưới)
 
 ## Capability Evidence
 `pxh tools` / `pxh hmc` không tin riêng registry: mỗi capability kèm mức bằng chứng của provider đang active.

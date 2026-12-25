@@ -261,6 +261,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "blender-pipeline",
         "threejs-visual-qa",
         "h5-performance",
+        "free-3d-assets",
     ];
 
     // 1. Installed globally and discoverable via pxh skills
@@ -275,7 +276,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         assert!(skills_out.contains(id), "Missing {id} in skills output");
     }
 
-    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive all 4 skills
+    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive all 5 skills
     let all_agents: Vec<String> = [
         "claude-code",
         "codex",
@@ -321,6 +322,36 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         .0
         .join(".claude/skills/threejs-game-artist/SKILL.md")
         .exists());
+}
+
+#[test]
+fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
+    use pxh::assets::{SHARED_SPECIALIST_SKILLS, SKILLS_REGISTRY_JSON};
+    let registry: serde_json::Value = serde_json::from_str(SKILLS_REGISTRY_JSON).unwrap();
+    let skills = registry["skills"].as_array().unwrap();
+    for (id, content) in SHARED_SPECIALIST_SKILLS {
+        assert!(
+            skills.iter().any(|s| s["id"] == *id),
+            "{id} thiếu trong registry/skills.json"
+        );
+        assert!(content.contains(&format!("name: {id}")), "{id} sai tên");
+    }
+
+    let (_, assets) = SHARED_SPECIALIST_SKILLS
+        .iter()
+        .find(|(id, _)| *id == "free-3d-assets")
+        .unwrap();
+    // Bỏ một trong các chốt này là AI có thể đưa model không được phép bán,
+    // hoặc nhân vật bị nứt mặt, vào game.
+    for guard in [
+        "ASSETS_LICENSE.md",
+        "Không thấy giấy phép thì coi như không được dùng",
+        "nvdiffrast",
+        "merge_vertices=True",
+        "origin.aiContent",
+    ] {
+        assert!(assets.contains(guard), "Skill mất chốt: {guard}");
+    }
 }
 
 #[test]

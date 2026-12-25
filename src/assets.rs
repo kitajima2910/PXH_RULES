@@ -144,4 +144,8 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         "h5-performance",
         include_str!("../core/skills/h5-performance/SKILL.md"),
     ),
+    (
+        "free-3d-assets",
+        include_str!("../core/skills/free-3d-assets/SKILL.md"),
+    ),
 ];

@@ -1,0 +1,120 @@
+---
+name: free-3d-assets
+description: >-
+  Tìm, kiểm tra giấy phép, tải và tối ưu model 3D miễn phí được phép kinh doanh (nhân vật, đồ vật, cảnh, hoạt ảnh) cho game và web 3D. Dùng khi cần model đẹp mà không tự dựng.
+---
+
+# Free 3D Assets (được phép kinh doanh)
+
+Dùng model làm sẵn khi cần nhân vật, khuôn mặt, cây cối, đồ vật đẹp. Chỉ tự dựng bằng `blender-pipeline` khi không tìm được model hợp hoặc hình khối đơn giản.
+
+## 1. Chọn nguồn
+
+Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên đọc lại giấy phép của đúng model lúc tải.
+
+| Cần | Nguồn | Giấy phép | Cách lấy |
+|---|---|---|---|
+| Đồ vật, nhà, xe, đồ ăn phong cách hoạt hình | [Grab3D](https://grab3d.com/developers/) `tier: lightweight` | CC0 | AI tự tải qua API, xem mục 3 |
+| Nhân vật chi tiết, có xương, đi và chạy | Grab3D `tier: high-detail` | CC0, có nội dung do AI tạo | AI tự tải, **bắt buộc giảm lưới** (mục 4) |
+| Bộ low-poly đồng bộ, nhân vật cách điệu, thư viện hoạt ảnh | [Quaternius](https://quaternius.com/) | Đa số CC0; vài bộ mới là QAL (xem trang từng bộ) | Link Google Drive hoặc itch.io: nhờ người dùng tải |
+| Người thật, mặt cử động (chớp mắt, cười, nói), nhẹ | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT | FBX `*_facial.fbx` + thư mục `Textures` trên GitHub |
+| Người thật tùy chỉnh dáng, tóc, quần áo, hơn 200 hoạt ảnh | [Ara 3D Gen](https://ara3dgen.com/characters/) | Mã nguồn MIT, dữ liệu nhân vật CC0 | Người dùng bấm tải GLB; `npx ara3d` là chương trình ngoài, phải hỏi trước khi chạy |
+| Đồ vật, cây, đá tả thực | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải qua API, xem mục 3 |
+| Vật liệu PBR | [ambientCG](https://ambientcg.com/), Poly Haven | CC0 | Tải bản 1K hoặc 2K |
+
+Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Trộn low-poly với tả thực thì từng model đẹp vẫn ra cảnh xấu.
+
+**TRELLIS (Microsoft) không phải kho model.** Nó là AI tạo model từ ảnh, cần GPU NVIDIA từ 16 GB (TRELLIS.2: 24 GB) và Linux. Mã và model là MIT nhưng bước xuất GLB dùng `nvdiffrast`, giấy phép chỉ cho dùng phi thương mại. Không dùng cho sản phẩm kinh doanh nếu người dùng chưa tự xác nhận được giấy phép này.
+
+## 2. Cổng giấy phép: kiểm tra trước khi tải
+
+- **Dùng được:** CC0, MIT (giữ kèm file giấy phép), QAL (dùng trong game bán được, không phát tán file gốc thành bộ asset).
+- **Dùng được nếu ghi công:** CC BY. Phải ghi tên tác giả trong phần credit của sản phẩm.
+- **Hỏi người dùng:** CC BY-SA, GPL, "royalty free" không có văn bản, QAL khi repo game công khai file gốc.
+- **Không dùng:** có chữ NC, "personal use", "editorial", "research only"; model không ghi giấy phép; model rip từ game hoặc phim.
+- Giấy phép model **không** bao gồm quyền thương hiệu và hình ảnh cá nhân: tránh logo, nhân vật nổi tiếng, người thật nhận ra được.
+- Không thấy giấy phép thì coi như không được dùng. Không đoán, không dựa vào chữ "free".
+
+Mỗi model đưa vào project phải có một dòng trong `ASSETS_LICENSE.md` ở thư mục gốc:
+
+```markdown
+| File | Tên model | Tác giả / nguồn | Link | Giấy phép | Có nội dung AI | Ngày tải |
+```
+
+Cột "Có nội dung AI" lấy từ nguồn (Grab3D: trường `origin.aiContent`). Steam và một số cửa hàng bắt khai báo, nên báo cho người dùng khi có.
+
+## 3. Tìm và tải tự động
+
+Grab3D: danh mục khoảng 14 MB, tải một lần rồi lọc bằng script. **Không đọc cả file vào context.** Lưu thành `find-asset.mjs`, chạy `node find-asset.mjs "treasure chest" lightweight` (từ khóa tiếng Anh, số ít):
+
+```js
+import fs from 'node:fs';
+const [query, tier] = process.argv.slice(2), dir = '.asset-cache', file = dir + '/grab3d.json';
+if (!fs.existsSync(file)) {
+  const res = await fetch('https://grab3d.com/api/v1/models.json');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, await res.text());
+}
+const words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), want = words(query);
+const has = s => want.every(w => words(s).includes(w));
+const hit = JSON.parse(fs.readFileSync(file, 'utf8')).models
+  .filter(m => (!tier || m.tier === tier) && has([m.slug, ...m.tags].join(' ')))
+  .sort((a, b) => has(b.slug) - has(a.slug));
+for (const m of hit.slice(0, 12)) {
+  const glb = [...(m.rigged?.files ?? []), ...m.files].filter(f => f.format === 'glb').at(m.rigged ? 0 : -1);
+  console.log([m.slug, m.style, m.specs.triangles + ' tam giác', m.license, 'AI: ' + m.origin.aiContent,
+    m.rigged ? 'xương: ' + m.rigged.animations : 'tĩnh', glb?.url, m.page, m.media.thumbnail].join(' | '));
+}
+console.log(hit.length + ' kết quả');
+```
+
+Poly Haven: `https://api.polyhaven.com/assets?type=models` liệt kê, `https://api.polyhaven.com/files/<id>` trả link. Lấy `gltf["1k"].gltf.url` và tải đủ mọi file trong `include` theo đúng đường dẫn con. API bắt buộc có `User-Agent` là tên ứng dụng; không đưa tên hay email người dùng vào.
+
+- Số tam giác trong danh mục là của bản đầy đủ; bản có xương và bản `light` khác số. Đếm lại trên file đã tải rồi mới báo.
+- Xem ảnh thumbnail trước khi tải và chọn theo hình, không chọn theo tên.
+- Chỉ tải file dữ liệu (`.glb`, `.gltf`, `.fbx`, ảnh). Không chạy script, add-on hay file `.exe` kèm theo.
+- Kiểm tra file tải về đúng là GLB: 4 byte đầu là `glTF`. Trang lỗi 404 cũng có thể được lưu thành `.glb`.
+- Thêm `.asset-cache/` vào `.gitignore`.
+
+## 4. Tối ưu mà vẫn đẹp
+
+| Loại | Mục tiêu cho web và mobile |
+|---|---|
+| Nhân vật chính | 15.000–40.000 tam giác, texture 2K |
+| Nhân vật phụ | 5.000–15.000 tam giác, texture 1K |
+| Đồ vật | 500–5.000 tam giác, texture 512–1K |
+
+Nhân vật `high-detail` của Grab3D có 260.000–800.000 tam giác (bản có xương 300.000), không đưa thẳng vào game. Đồ vật `lightweight` thường 6.000–30.000, một hai cái thì được, đặt nhiều thì giảm. Model đã nằm trong mục tiêu thì để nguyên.
+
+**Phải hàn đỉnh trước khi giảm lưới** (`merge_vertices=True`). glTF tách đỉnh ở đường nối UV; giảm lưới mà không hàn thì mặt bị nứt. Chạy `blender -b --factory-startup -P reduce.py -- vao.glb ra.glb 20000` (không có `blender` trên PATH thì lấy đường dẫn đầy đủ từ `pxh tools`):
+
+```python
+import bpy, sys
+src, dst, target = sys.argv[sys.argv.index("--") + 1:]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=src, merge_vertices=True)
+meshes = [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.startswith("Icosphere")]
+if any(o.data.shape_keys for o in meshes):
+    sys.exit("Model có biểu cảm mặt (shape key): không giảm lưới bằng cách này")
+total = sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons)
+for o in meshes:
+    if total <= int(target):
+        break
+    bpy.context.view_layer.objects.active = o
+    mod = o.modifiers.new("Reduce", "DECIMATE")
+    mod.ratio = int(target) / total
+    bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_image_format="WEBP")
+```
+
+Đã đo với `kunoichi` của Grab3D: 300.000 → 20.000 tam giác, 14,8 → 2,0 MB, mặt còn đẹp, đủ xương và hoạt ảnh. Không hàn đỉnh thì mặt nứt ngay ở 40.000.
+
+## 5. Nghiệm thu
+
+1. Render cận mặt và toàn thân **trước và sau** khi tối ưu, mở ảnh ra xem: không nứt, không thủng, không mất texture.
+2. Đúng tỉ lệ (người khoảng 1,5–1,9 m), chân chạm đất, quay đúng hướng của game.
+3. Nhân vật: chạy thử từng hoạt ảnh. Đa số nhân vật Grab3D chỉ có `walk` và `run`, không có `idle` và không cử động được mặt; cần mặt cử động thì dùng Rocketbox.
+4. Mọi model trong project đều có dòng trong `ASSETS_LICENSE.md`.
+5. Kiểm tra trong game thật theo `threejs-visual-qa` và `h5-performance`.

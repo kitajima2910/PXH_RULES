@@ -66,6 +66,13 @@ impl CapabilityStatus {
             .map(|p| format!(" (không có trên PATH, gọi bằng \"{}\")", p.display()))
             .unwrap_or_default()
     }
+
+    /// Việc 3D cần Blender mà máy chưa có: nói cho người dùng cách cài thay vì lặng lẽ làm kém đi.
+    pub fn install_hint(&self) -> Option<&'static str> {
+        let missing = self.id == "game_3d"
+            && !(self.active_provider.as_deref() == Some("blender") && self.verified());
+        missing.then_some("chưa thấy Blender. Cần dựng, giảm lưới, nướng bóng hay xuất mp3 thì NÓI NGƯỜI DÙNG cài từ https://www.blender.org/download/ (miễn phí, bản LTS); không tự cài. Cài xong chạy `pxh tools` để xác nhận")
+    }
 }
 
 fn evidence_rank(e: &str) -> u8 {
@@ -307,6 +314,25 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
 mod tests {
     use super::*;
     use crate::engine::testdir::TempDir;
+
+    #[test]
+    fn tells_the_user_to_install_blender_only_when_missing() {
+        let cap = |id: &str, provider: Option<&str>, evidence: &'static str| CapabilityStatus {
+            id: id.into(),
+            description: String::new(),
+            available: provider.is_some(),
+            active_provider: provider.map(String::from),
+            evidence,
+            location: None,
+            fallback: String::new(),
+        };
+        let hint = |id, p, e| cap(id, p, e).install_hint().is_some();
+        assert!(!hint("game_3d", Some("blender"), "executed"));
+        assert!(hint("game_3d", Some("blender"), "declared"));
+        assert!(hint("game_3d", Some("threejs"), "installed"));
+        assert!(hint("game_3d", None, "none"));
+        assert!(!hint("api", None, "none"));
+    }
 
     #[test]
     fn picks_the_newest_installed_blender() {

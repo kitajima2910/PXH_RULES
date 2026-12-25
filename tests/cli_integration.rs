@@ -263,6 +263,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "h5-performance",
         "free-3d-assets",
         "game-trees",
+        "game-audio",
         "web-game-gameplay",
         "stylized-vfx",
     ];
@@ -333,6 +334,10 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
             "trên 30 MB thì không tải",
             "không dùng số `renderer.info` mặc định",
             "Chỉ ghi file bên trong project",
+            "Game phải có âm thanh, dùng file `.mp3`",
+            "thử Blender và so hình",
+            "https://www.blender.org/download/",
+            "pixabay.com",
         ] {
             assert!(!rules_file || text.contains(part), "{path}: {part}");
         }

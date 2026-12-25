@@ -214,6 +214,7 @@ fn capability_notes(
                 (Some(p), false) => format!("{cap_id}: {p} mới chỉ được KHAI BÁO, chưa chứng minh chạy được -> không tính là verified; fallback: {}", c.fallback),
                 (None, _) => format!("{cap_id}: không có provider -> dùng fallback {}", c.fallback),
             });
+            notes.extend(c.install_hint().map(|h| format!("{cap_id}: {h}")));
         }
     }
     notes

@@ -23,6 +23,7 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `h5-performance`
 - `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, cổng giấy phép, cách giảm lưới)
 - `game-trees` (cây, bụi tả thực mà nhẹ: sinh GLB có vỏ và lá thật, rải thành rừng)
+- `game-audio` (âm thanh mp3: tìm tiếng CC0, tổng hợp, chuẩn hóa, phát trong trình duyệt)
 - `web-game-gameplay` (bước cố định, luật tách khỏi hình, bot tự chơi để kiểm thử, camera, cảm ứng, tự chỉnh đồ họa, cổng từng mốc)
 - `stylized-vfx` (hiệu ứng nhiều lớp cho Three.js, kèm mẫu chạy được)
 
@@ -39,6 +40,7 @@ Hai skill cho phần server không được chép vào project:
 `pxh tools` / `pxh hmc` không tin riêng registry: mỗi capability kèm mức bằng chứng của provider đang active.
 - `executed`: CLI có trên PATH và `--version` chạy thành công (timeout 5s).
 - Riêng Blender trên Windows: không có trên PATH thì tìm ở thư mục cài mặc định (`Program Files`, `%LOCALAPPDATA%\Programs`, Steam), chọn bản mới nhất và in đường dẫn đầy đủ để gọi.
+- Việc 3D mà máy chưa có Blender: `pxh engine plan` và `pxh tools` in link tải để AI nói người dùng cài. `pxh` không bao giờ tự cài.
 - `resolved`: có trên PATH nhưng `--version` thất bại.
 - `installed`: package có trong `node_modules`.
 - `declared`: chỉ được khai báo (`package.json`, hoặc tên MCP xuất hiện trong file cấu hình MCP) — **chưa chứng minh dùng được**. Vẫn `AVAILABLE` để tương thích ngược nhưng `pxh hmc` liệt kê ở `Unverified Cap` và `pxh engine plan` ghi chú không tính là verified.

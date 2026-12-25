@@ -149,6 +149,10 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         include_str!("../core/skills/free-3d-assets/SKILL.md"),
     ),
     (
+        "game-audio",
+        include_str!("../core/skills/game-audio/SKILL.md"),
+    ),
+    (
         "game-trees",
         include_str!("../core/skills/game-trees/SKILL.md"),
     ),

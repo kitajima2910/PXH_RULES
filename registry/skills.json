@@ -67,6 +67,18 @@
       "trusted": true
     },
     {
+      "id": "game-audio",
+      "name": "Game Audio",
+      "version": "1.0.0",
+      "description": "Âm thanh mp3 cho game web: tìm tiếng CC0, tổng hợp hiệu ứng, chuẩn hóa độ to, vòng lặp liền mạch, phát đúng lúc trên trình duyệt và điện thoại.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "game-trees",
       "name": "Game Trees",
       "version": "1.0.0",

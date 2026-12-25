@@ -411,6 +411,7 @@ pub fn handle_tools(project_root: &Path, global_dir: &Path) -> Result<String> {
             None => format!("UNAVAILABLE (fallback: {})", cap.fallback),
         };
         lines.push(format!("- {}: {status}", cap.id));
+        lines.extend(cap.install_hint().map(|h| format!("    {h}")));
     }
     Ok(lines.join("\n"))
 }

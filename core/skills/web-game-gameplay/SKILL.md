@@ -6,7 +6,7 @@ description: >-
 
 # Gameplay cho game web
 
-Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứng theo `stylized-vfx`. Skill này lo phần chơi được, đã tay và ổn định.
+Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứng theo `stylized-vfx`, âm thanh theo `game-audio`. Skill này lo phần chơi được, đã tay và ổn định.
 
 ## 1. Thứ tự làm
 

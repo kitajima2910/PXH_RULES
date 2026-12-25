@@ -19,13 +19,14 @@ pub mod jvm;
 pub mod pao;
 pub mod php_focus;
 pub mod plan;
+pub mod plan_doc;
 pub mod recovery;
 pub mod repo;
 pub mod state;
 pub mod symbols;
 pub mod testcount;
 #[cfg(test)]
-mod testdir;
+pub(crate) mod testdir;
 pub mod unittest_focus;
 pub mod verify;
 pub mod words;

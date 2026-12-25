@@ -2101,3 +2101,135 @@ fn test_longer_flow_asks_for_variants() {
     let done = pxh(&["verify", "t5-verify"]);
     assert!(done.contains("t5-verify: PASS"), "{done}");
 }
+
+const PLAN_DOC: &str = "# Kế hoạch
+
+## Mục tiêu
+Khách đặt hàng được trên điện thoại, chưa làm thanh toán thẻ.
+
+## Hiện trạng
+Có trang tĩnh `src/index.html`, chưa có phần đặt hàng.
+
+## Cấu trúc đề xuất
+Tách giao diện (`src/ui`) khỏi dữ liệu (`src/data`) vì sẽ có thêm màn hình.
+
+## Hướng mở rộng
+Thêm kênh bán thứ hai; chưa làm lớp trừu tượng cho việc này.
+
+## Việc theo thứ tự ưu tiên
+| Ưu tiên | Việc | Phụ thuộc | Cách kiểm tra |
+| --- | --- | --- | --- |
+| P1 | Trang đặt hàng | - | Mở trang, đặt thử một đơn |
+";
+
+#[test]
+fn test_plan_file_is_checked_and_nothing_else_may_change() {
+    let global = TempDir::new("pxh-plandoc-global");
+    let proj = TempDir::new("pxh-plandoc");
+    fs::create_dir_all(proj.0.join("src")).unwrap();
+    fs::write(proj.0.join("src/index.html"), "cu").unwrap();
+    fs::write(proj.0.join(".env.example"), "KEY=").unwrap();
+    let plan = |p: &str| {
+        pxh::engine::cli::handle_engine(
+            &proj.0,
+            &global.0,
+            pxh::engine::cli::EngineAction::Plan {
+                prompt: vec![p.into()],
+                budget: 6000,
+                no_baseline: true,
+            },
+        )
+        .unwrap()
+    };
+    let verify = || pxh::engine::cli::verify_command(&proj.0, "t1-write-plan", None).unwrap();
+
+    let out =
+        plan("Lập kế hoạch cho website bán hàng, đề xuất cấu trúc source và ghi ra file Plan.md");
+    for part in [
+        "Plan / plan",
+        "CHỈ được ghi một file: `Plan.md`",
+        "workflows/architecture.md",
+        "| Ưu tiên | Việc | Phụ thuộc | Cách kiểm tra |",
+        "sao từ `.env.example`",
+        "HỎI người dùng trước khi cài",
+        "pxh engine verify t1-write-plan",
+    ] {
+        assert!(out.contains(part), "thiếu {part}: {out}");
+    }
+
+    let (out, ok) = verify();
+    assert!(!ok && out.contains("chưa có file Plan.md"), "{out}");
+    fs::write(proj.0.join("Plan.md"), "## Mục tiêu\n<điền: x>\n").unwrap();
+    let (out, ok) = verify();
+    assert!(
+        !ok && out.contains("chữ mẫu") && out.contains("Hướng mở rộng"),
+        "{out}"
+    );
+
+    fs::remove_file(proj.0.join("Plan.md")).unwrap();
+    plan("Viết Plan.md cho website bán hàng");
+    fs::write(proj.0.join("Plan.md"), PLAN_DOC).unwrap();
+    fs::write(proj.0.join("src/index.html"), "moi").unwrap();
+    let (out, ok) = verify();
+    assert!(
+        !ok && out.contains("chỉ được ghi Plan.md") && out.contains("src/index.html"),
+        "{out}"
+    );
+
+    fs::write(proj.0.join("src/index.html"), "cu").unwrap();
+    let (out, ok) = verify();
+    assert!(
+        ok && out.contains("XONG") && out.contains("chờ họ duyệt"),
+        "{out}"
+    );
+    let status = pxh::engine::cli::handle_engine(
+        &proj.0,
+        &global.0,
+        pxh::engine::cli::EngineAction::Status {
+            run: None,
+            json: false,
+        },
+    )
+    .unwrap();
+    assert!(status.contains("Verdict: Partially Verified"), "{status}");
+
+    // File đã có từ trước: để nguyên mà báo xong thì không được.
+    let out = plan("cập nhật Plan.md");
+    assert!(out.contains("đã có sẵn"), "{out}");
+    let (out, ok) = verify();
+    assert!(!ok && out.contains("chưa thay đổi"), "{out}");
+}
+
+#[test]
+fn test_build_with_a_plan_file_checks_it_in_the_plan_step() {
+    let class =
+        pxh::engine::intent::classify("Tạo website bán hàng và ghi kế hoạch ra Plan.md", "website");
+    let proj = TempDir::new("pxh-plandoc-build");
+    let tasks = pxh::engine::plan::decompose(&class, &proj.0);
+    let step = tasks
+        .iter()
+        .find(|t| t.title == "Plan" || t.title == "Specify & Plan")
+        .unwrap();
+    assert_eq!(step.checks.len(), 1);
+    let ac = step.acceptance.join("\n");
+    assert!(
+        ac.contains("chờ người dùng duyệt") && ac.contains("CHƯA làm bây giờ"),
+        "{ac}"
+    );
+    assert!(tasks.iter().any(|t| t.title.contains("Implement")));
+}
+
+#[test]
+fn test_doctor_lists_what_the_project_still_needs() {
+    let global = TempDir::new("pxh-env-global");
+    let proj = TempDir::new("pxh-env");
+    handle_install(&global.0).unwrap();
+    let doctor = || handle_doctor(&proj.0, &global.0).unwrap();
+    assert!(doctor().0.contains("không thấy package.json"));
+    fs::write(proj.0.join(".env.example"), "KEY=").unwrap();
+    let (out, ok) = doctor();
+    assert!(
+        ok && out.contains("thiếu 1 thứ") && out.contains("HỎI người dùng"),
+        "{out}"
+    );
+}

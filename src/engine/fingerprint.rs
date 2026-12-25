@@ -1,5 +1,6 @@
 //! Dấu vân tay mã nguồn: kết quả verify chỉ có giá trị với đúng nội dung code lúc chạy check.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -106,8 +107,8 @@ fn hash_file(h: &mut Fnv, root: &Path, rel: &str) {
     h.write(&[0]);
 }
 
-/// Dấu vân tay toàn bộ mã nguồn của project.
-pub fn tree(root: &Path) -> String {
+/// Mọi file của project (không tính file bị ignore, file sinh ra và state của engine), đã sắp xếp.
+pub fn list(root: &Path) -> Vec<String> {
     let mut files = git_files(root).unwrap_or_else(|| {
         let mut v = Vec::new();
         walk_files(root, "", &mut v);
@@ -116,8 +117,26 @@ pub fn tree(root: &Path) -> String {
     files.retain(|f| !is_generated(f));
     files.sort();
     files.dedup();
+    files
+}
+
+/// Dấu vân tay từng file, để nêu được tên file đã đổi.
+pub fn files(root: &Path) -> BTreeMap<String, String> {
+    list(root)
+        .into_iter()
+        .filter(|f| !f.starts_with(".pxh/"))
+        .map(|f| {
+            let mut h = Fnv::new();
+            hash_file(&mut h, root, &f);
+            (f, h.hex())
+        })
+        .collect()
+}
+
+/// Dấu vân tay toàn bộ mã nguồn của project.
+pub fn tree(root: &Path) -> String {
     let mut h = Fnv::new();
-    for f in &files {
+    for f in &list(root) {
         hash_file(&mut h, root, f);
     }
     h.hex()
@@ -128,7 +147,9 @@ fn scoped_files(checks: &[Check]) -> Option<Vec<&str>> {
     checks
         .iter()
         .map(|c| match c {
-            Check::FileExists { path } | Check::FileContains { path, .. } => Some(path.as_str()),
+            Check::FileExists { path }
+            | Check::FileContains { path, .. }
+            | Check::PlanFile { path } => Some(path.as_str()),
             _ => None,
         })
         .collect()

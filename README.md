@@ -16,7 +16,7 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 ## Engineering Workflow & Quality Gates
 
 - **Quy trình 8 bước**: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.
-- **Adaptive Workflow 5 cấp độ**: `Quick`, `Fix` (một lỗi đơn lẻ, hai lệnh), `Standard`, `Full`, `Specialized` (UI/UX, Game 3D, Android, Backend, Database, Security).
+- **Adaptive Workflow 6 cấp độ**: `Quick`, `Fix` (một lỗi đơn lẻ, hai lệnh), `Plan` (chỉ ghi `Plan.md`, không sửa code), `Standard`, `Full`, `Specialized` (UI/UX, Game 3D, Android, Backend, Database, Security).
 - **Ranh giới Intent**: Không tự ý sửa source code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.
 - **Verification & Human Approval**: Phân loại kết quả `Verified` / `Partially Verified` / `Not Verified`; khi gọi `/pxh-hmc`, chạy Doc Sync Checkpoint ([workflows/doc-sync.md](workflows/doc-sync.md)) trước commit/push/CI/CD; yêu cầu xác nhận của người dùng trước khi commit, push, merge, release hoặc deploy.
 
@@ -32,17 +32,17 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.1.39`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.1.40`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.1.39-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.1.40-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH:
   [Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\pxh", "User")
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.1.39` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.1.40` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ### Nâng cấp từ phiên bản cũ
 

@@ -205,11 +205,12 @@ fn capability_notes(
             "browser_qa" => "browser_qa",
             "database" => "database",
             "android" => "android",
+            "game_3d" => "game_3d",
             _ => continue,
         };
         if let Some(c) = caps.iter().find(|c| c.id == cap_id) {
             notes.push(match (&c.active_provider, c.verified()) {
-                (Some(p), true) => format!("{cap_id}: dùng {p} [evidence: {}]", c.evidence),
+                (Some(p), true) => format!("{cap_id}: dùng {p} [evidence: {}]{}", c.evidence, c.at()),
                 (Some(p), false) => format!("{cap_id}: {p} mới chỉ được KHAI BÁO, chưa chứng minh chạy được -> không tính là verified; fallback: {}", c.fallback),
                 (None, _) => format!("{cap_id}: không có provider -> dùng fallback {}", c.fallback),
             });
@@ -347,7 +348,7 @@ pub fn verify_with(
     } else {
         String::new()
     };
-    let text = if r.is_short() {
+    let text = if r.is_short() || r.is_plan_doc() {
         format!("{msg}{next}{after}")
     } else {
         format!(
@@ -446,7 +447,7 @@ fn render_report(rows: &[serde_json::Value]) -> String {
 
 /// Task kế tiếp cần làm. `with_context` = in kèm danh sách context (chỉ cần một lần mỗi phiên).
 fn render_next(r: &Run, with_context: bool) -> String {
-    if r.is_short() {
+    if r.is_short() || r.is_plan_doc() {
         return render_short(r, with_context);
     }
     let ready = crate::engine::plan::runnable(&r.tasks);
@@ -546,6 +547,9 @@ fn render_short_header(r: &Run) -> String {
 fn render_short(r: &Run, with_context: bool) -> String {
     let t = &r.tasks[0];
     let id = &t.id;
+    if r.is_plan_doc() {
+        return render_plan_doc(r, with_context);
+    }
     if t.status == Status::Done && !t.stale {
         let gaps = r.gaps();
         let gaps = if gaps.is_empty() {
@@ -607,9 +611,67 @@ fn render_short(r: &Run, with_context: bool) -> String {
     l.join("\n")
 }
 
+/// Chỉ ghi file kế hoạch: việc phải làm, khung bắt buộc và một lệnh kiểm tra.
+fn render_plan_doc(r: &Run, with_context: bool) -> String {
+    let t = &r.tasks[0];
+    let id = &t.id;
+    let path = t
+        .checks
+        .iter()
+        .find_map(|c| match c {
+            Check::PlanFile { path } => Some(path.as_str()),
+            _ => None,
+        })
+        .unwrap_or("Plan.md");
+    if t.status == Status::Done && !t.stale {
+        return format!("XONG. `{path}` đủ mục, đã điền, đường dẫn nêu ra đều có thật và không file nào khác bị sửa. Engine KHÔNG đánh giá được kế hoạch hay hay dở: tóm tắt cho người dùng rồi DỪNG, chờ họ duyệt. Chưa sửa code, chưa cài gì.");
+    }
+    if t.stale {
+        return format!("`{path}` đã đổi sau khi kiểm. Chạy lại: `pxh engine verify {id}`");
+    }
+    if t.next_action.is_some() {
+        return instruction_for(t).join("\n");
+    }
+    let mut l = vec![format!(
+        "CHỈ được ghi một file: `{path}`. Không sửa code, không cài gì, không tạo file khác."
+    )];
+    if with_context {
+        let items: Vec<&str> = r
+            .context
+            .items
+            .iter()
+            .filter_map(|i| {
+                i.strip_prefix("source:").or_else(|| {
+                    i.strip_prefix("rule:")
+                        .filter(|n| n.starts_with("workflows/"))
+                })
+            })
+            .collect();
+        l.push(format!(
+            "Đọc trước: file cấu hình và cây thư mục của project, rồi {} (`workflows/` không có trong project thì đọc trong `~/.pxh/workflows/`)",
+            items.join(", ")
+        ));
+    }
+    if r.files_before.keys().any(|f| f.eq_ignore_ascii_case(path)) {
+        l.push(format!(
+            "`{path}` đã có sẵn: đọc và cập nhật nó, giữ những gì người dùng đã quyết định."
+        ));
+    }
+    if let Some(e) = &r.environment {
+        l.push(format!("{e}. Đưa việc này vào kế hoạch ở mức P1."));
+    }
+    l.extend(t.acceptance.iter().map(|a| format!("- {a}")));
+    l.push(format!(
+        "Khung bắt buộc (giữ tên mục và cột của bảng, thay hết phần trong <điền ...>):\n{}",
+        crate::engine::plan_doc::skeleton()
+    ));
+    l.push(format!("Viết xong chạy một lần: `pxh engine verify {id}`"));
+    l.join("\n")
+}
+
 /// Quy trình ngắn: in luôn bước kế tiếp để không phải gọi thêm `resume`.
 fn then_next(r: &Run) -> String {
-    if r.level == "fix" {
+    if r.level == "fix" || r.is_plan_doc() {
         format!("\n\n{}", render_next(r, false))
     } else {
         String::new()
@@ -670,6 +732,17 @@ pub fn handle_engine(
                 nothing_fixed: false,
                 no_new_test: false,
                 suite_gap: None,
+                files_before: if class.level == "plan" {
+                    crate::engine::fingerprint::files(project_root)
+                } else {
+                    Default::default()
+                },
+                // Lỗi đơn lẻ: thiếu thư viện đã được báo qua lần chạy test trước khi sửa.
+                environment: if class.level == "plan" || !class.read_only && class.level != "fix" {
+                    crate::services::environment::missing_line(project_root)
+                } else {
+                    None
+                },
                 no_test_runner: !class.read_only
                     && crate::services::engineering::detect_test_runner(project_root).is_none(),
                 tasks,
@@ -716,6 +789,13 @@ pub fn handle_engine(
             } else {
                 format!("CẢNH BÁO: {UNRECOGNIZED_WARNING}\n\n")
             };
+            if run.is_plan_doc() {
+                return Ok(format!(
+                    "{}\n{}",
+                    render_short_header(&run),
+                    render_plan_doc(&run, true)
+                ));
+            }
             if run.is_short() {
                 if run.no_test_runner {
                     run.suite_gap = Some("Không nhận ra test runner của project".into());

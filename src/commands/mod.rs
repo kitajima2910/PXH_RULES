@@ -391,6 +391,8 @@ pub fn handle_doctor(project_root: &Path, global_dir: &Path) -> Result<(String, 
         ));
     }
 
+    lines.extend(crate::services::environment::render(project_root));
+
     let ok = resolved.validation_errors.is_empty();
     Ok((lines.join("\n"), ok))
 }
@@ -400,7 +402,7 @@ pub fn handle_tools(project_root: &Path, global_dir: &Path) -> Result<String> {
     let mut lines = vec!["PXH-HMC Tool Capabilities (Probed Real-Time):".to_string()];
     for cap in caps {
         let status = match cap.active_provider {
-            Some(p) => format!("AVAILABLE ({p}) [evidence: {}]", cap.evidence),
+            Some(ref p) => format!("AVAILABLE ({p}) [evidence: {}]{}", cap.evidence, cap.at()),
             None => format!("UNAVAILABLE (fallback: {})", cap.fallback),
         };
         lines.push(format!("- {}: {status}", cap.id));

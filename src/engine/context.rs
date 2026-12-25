@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::assets::{CORE_RULES, PXH_HMC_MD};
+use crate::assets::{CORE_RULES, PXH_HMC_MD, WORKFLOWS};
 use crate::engine::intent::Classification;
 use crate::engine::repo::Ignored;
 use crate::engine::symbols::{self, Symbols};
@@ -904,6 +904,27 @@ pub fn compile(
             } else {
                 dropped.push(name.to_string());
             }
+        }
+    }
+
+    if class.structural || class.level == "plan" {
+        const NAME: &str = "workflows/architecture.md";
+        let content = WORKFLOWS.iter().find(|(n, _)| *n == NAME);
+        let t = est_tokens(content.map_or(0, |(_, c)| c.len()));
+        full += t;
+        if used + t <= budget_tokens {
+            used += t;
+            items.push(ContextItem {
+                kind: "rule",
+                name: NAME.into(),
+                est_tokens: t,
+                reason:
+                    "đề nói về cấu trúc source (không có trong project thì đọc `~/.pxh/workflows/`)"
+                        .into(),
+                ranges: vec![],
+            });
+        } else {
+            dropped.push(NAME.into());
         }
     }
 

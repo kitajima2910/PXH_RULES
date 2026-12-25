@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::baseline::{failing_names, line_hashes};
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
 use crate::engine::jvm;
+use crate::engine::plan_doc;
 use crate::engine::repo::Stamps;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::services::engineering::{audit_project_docs, detect_test_runners, TestRunnerInfo};
@@ -39,9 +40,21 @@ const GIT_READONLY: &[&str] = &["status", "diff", "log", "show", "rev-parse"];
 pub enum Check {
     TestRunner,
     DocSync,
-    FileExists { path: String },
-    FileContains { path: String, needle: String },
-    Command { program: String, args: Vec<String> },
+    FileExists {
+        path: String,
+    },
+    FileContains {
+        path: String,
+        needle: String,
+    },
+    /// File kế hoạch đủ mục, đã điền và nêu đúng file có thật.
+    PlanFile {
+        path: String,
+    },
+    Command {
+        program: String,
+        args: Vec<String>,
+    },
 }
 
 impl Check {
@@ -66,7 +79,10 @@ impl Check {
         match self {
             Check::TestRunner => true,
             Check::Command { program, .. } => program != "git",
-            Check::DocSync | Check::FileExists { .. } | Check::FileContains { .. } => false,
+            Check::DocSync
+            | Check::FileExists { .. }
+            | Check::FileContains { .. }
+            | Check::PlanFile { .. } => false,
         }
     }
 
@@ -76,6 +92,7 @@ impl Check {
             Check::DocSync => "doc_sync".into(),
             Check::FileExists { path } => format!("file_exists:{path}"),
             Check::FileContains { path, needle } => format!("file_contains:{path}:{needle}"),
+            Check::PlanFile { path } => format!("plan_file:{path}"),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
         }
     }
@@ -141,7 +158,9 @@ pub fn validate_check(check: &Check) -> Result<(), String> {
             }
             Ok(())
         }
-        Check::FileExists { path } | Check::FileContains { path, .. } => {
+        Check::FileExists { path }
+        | Check::FileContains { path, .. }
+        | Check::PlanFile { path } => {
             if safe_join(Path::new("."), path).is_none() {
                 Err(format!(
                     "đường dẫn không hợp lệ (phải tương đối, không chứa '..'): {path}"
@@ -202,6 +221,18 @@ fn fail(check: &Check, msg: String) -> Evidence {
         lines: vec![],
         note: None,
     }
+}
+
+/// Kết quả của check file kế hoạch từ danh sách điều còn thiếu.
+pub fn plan_evidence(check: &Check, problems: Vec<String>) -> Evidence {
+    let mut e = fail(check, problems.join("\n"));
+    // Có mã thoát: lời mô tả ở trên không bị nhận nhầm thành lỗi môi trường.
+    e.exit_code = Some(i32::from(!problems.is_empty()));
+    if problems.is_empty() {
+        e.passed = true;
+        e.excerpt = "đủ mục, đã điền, đường dẫn nêu ra đều có thật".into();
+    }
+    e
 }
 
 pub fn run_check(project_root: &Path, check: &Check) -> Evidence {
@@ -286,6 +317,7 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 note: None,
             }
         }
+        Check::PlanFile { path } => plan_evidence(check, plan_doc::problems(project_root, path)),
         Check::Command { program, args } => {
             exec_evidence(check, project_root, program, args, COMMAND_TIMEOUT)
         }

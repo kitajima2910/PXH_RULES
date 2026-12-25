@@ -1,5 +1,6 @@
 //! Task state management: checkpoint nguyên tử vào `.pxh/runs/<id>.json`, resume, metrics.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,13 +10,15 @@ use crate::engine::baseline;
 use crate::engine::context::{is_test_path, CompiledContext};
 use crate::engine::fingerprint;
 use crate::engine::plan::{is_review_title, is_write_step, runnable, validate_dag, Status, Task};
+use crate::engine::plan_doc;
 use crate::engine::recovery::{
     classify_failure, decide, next_tier, signature, Action, FailureKind,
 };
 use crate::engine::repo::{changed_since, only_tests_changed, tests_changed};
 use crate::engine::verify::NO_DOCS;
 use crate::engine::verify::{
-    now_secs, run_check_since, runs_no_test, validate_check, Check, Evidence, NEEDS_CONSENT,
+    now_secs, plan_evidence, run_check_since, runs_no_test, validate_check, Check, Evidence,
+    NEEDS_CONSENT,
 };
 use crate::error::{PxhError, Result};
 
@@ -89,6 +92,12 @@ pub struct Run {
     /// Vì sao cả bộ test không chứng minh được gì ở run này (chậm, đã hỏng sẵn...). None = dùng được.
     #[serde(default)]
     pub suite_gap: Option<String>,
+    /// Chỉ ghi file kế hoạch: dấu vân tay từng file lúc bắt đầu, để biết có file nào khác bị sửa.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files_before: BTreeMap<String, String>,
+    /// Thứ project cần mà máy chưa có, kèm lệnh cài (xem `services::environment`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -220,7 +229,14 @@ impl Run {
             .tasks
             .iter()
             .any(|t| t.is_fresh_verified() && t.checks.iter().any(Check::runs_code));
-        let verdict = if !code_verified || self.nothing_fixed {
+        let verdict = if self.is_plan_doc() {
+            // Engine chỉ kiểm được hình thức của kế hoạch.
+            if verified == total {
+                "Partially Verified"
+            } else {
+                "Not Verified"
+            }
+        } else if !code_verified || self.nothing_fixed {
             "Not Verified"
         } else if all_done
             && attested == 0
@@ -331,6 +347,11 @@ impl Run {
     /// Quy trình một bước cho một lỗi đơn lẻ (run cũ ở mức `fix` có 3 bước).
     pub fn is_short(&self) -> bool {
         self.level == "fix" && self.tasks.len() == 1
+    }
+
+    /// Chỉ ghi kế hoạch ra một file, không sửa code.
+    pub fn is_plan_doc(&self) -> bool {
+        self.level == "plan"
     }
 
     /// Quy trình ngắn: lần chạy cả bộ test trước khi sửa cho biết nó có dùng được để kiểm chứng không.
@@ -514,7 +535,18 @@ impl Run {
         }
         let results: Vec<_> = checks
             .iter()
-            .map(|c| run_check_since(project_root, c, &self.doc_baseline))
+            .map(|c| match c {
+                Check::PlanFile { path } if self.is_plan_doc() => {
+                    let mut l = plan_doc::problems(project_root, path);
+                    l.extend(plan_doc::side_effects(
+                        &self.files_before,
+                        project_root,
+                        path,
+                    ));
+                    plan_evidence(c, l)
+                }
+                _ => run_check_since(project_root, c, &self.doc_baseline),
+            })
             .collect();
         let before = self.test_baseline.clone();
         // Quy trình ngắn: test riêng cho lỗi này đã pass, cả bộ chỉ còn những lỗi có từ trước.
@@ -979,7 +1011,12 @@ pub fn render_status(run: &Run) -> String {
     if run.no_test_runner {
         l.push(NO_RUNNER.into());
     }
-    if m.verdict == "Not Verified" && m.tasks_verified > 0 {
+    if m.tasks_done == 0 {
+        l.extend(run.environment.clone());
+    }
+    if run.is_plan_doc() {
+        l.push("Kế hoạch chỉ được kiểm về hình thức; nội dung cần người dùng duyệt.".into());
+    } else if m.verdict == "Not Verified" && m.tasks_verified > 0 {
         l.push("Lý do Not Verified: mới chỉ kiểm tra tài liệu, sự có mặt/nội dung của file hoặc lịch sử Git; chưa có lệnh test nào chạy trên code.".into());
     }
     if run.nothing_fixed {
@@ -1080,6 +1117,8 @@ mod tests {
             nothing_fixed: false,
             no_new_test: false,
             suite_gap: None,
+            files_before: BTreeMap::new(),
+            environment: None,
             no_test_runner: false,
             tasks: decompose(&c, root),
             escalations: 0,

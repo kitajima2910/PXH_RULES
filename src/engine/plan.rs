@@ -143,6 +143,12 @@ fn acceptance_for(step: &str) -> Vec<String> {
         "Domain Probe" => &["Capability thực tế của domain đã được kiểm tra (evidence: executed/installed)"],
         "Test Strategy" => &["Mỗi acceptance criteria có check cụ thể (`engine add-check`) hoặc lý do không tự động hóa được"],
         "Minimal Patch" | "Implement" | "Specialized Implement" => &["Chỉ sửa trong SCOPE", "Không thêm dependency/feature ngoài yêu cầu"],
+        "Write Plan" => &[
+            "Đọc project thật trước khi viết. Mỗi nhận xét về hiện trạng phải có căn cứ (file, cấu hình); đường dẫn nêu trong mục Hiện trạng phải có thật",
+            "Đưa ra một cấu trúc hợp với project này và lý do; giữ framework và quy ước đang có nếu chúng còn dùng được",
+            "Nêu 1-3 hướng mở rộng có khả năng xảy ra kèm căn cứ, và thứ CHƯA nên làm bây giờ. Không dựng sẵn thứ chưa cần",
+            "Việc chia nhỏ, xếp theo thứ tự làm, mỗi việc có cách kiểm tra riêng: lệnh chạy được hoặc điều quan sát được",
+        ],
         "Verify" => &["Test runner phát hiện thực tế đã chạy và pass"],
         "Review" | "Independent Review" => &["Findings theo Correctness/Security/Performance/Maintainability/Regression", "Không tuyên bố 'independent' nếu không có evidence thực thi từ reviewer riêng"],
         "Report" => &["Báo cáo Verified / Partially Verified / Not Verified kèm evidence", "Nêu rõ phần chưa verify được"],
@@ -155,6 +161,8 @@ const FIX_AC: [&str; 2] = [
     "Tìm đúng nguyên nhân rồi sửa ở đó; hàm khác có cùng cách xử lý thì cũng xem. Chỉ sửa trong SCOPE, không thêm dependency hay tính năng",
     "Thêm test fail khi chưa sửa và pass khi đã sửa, gồm cả trường hợp ngoài ví dụ: giá trị khác cùng nhóm, rỗng hoặc lặp lại, lồng nhau, trường hợp gần giống phải giữ nguyên",
 ];
+
+const STRUCTURE_AC: &str = "Đề xuất cấu trúc theo `workflows/architecture.md` (không có trong project thì đọc trong `~/.pxh/workflows/`): 1-3 phương án, khuyến nghị một; nêu 1-3 hướng mở rộng có khả năng xảy ra kèm căn cứ và thứ CHƯA làm bây giờ";
 
 const NO_RUNNER_AC: &str = "Không nhận ra test runner: gắn lệnh test bằng `engine add-check`, hoặc ghi rõ là CHƯA kiểm chứng bằng test";
 
@@ -245,6 +253,13 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
             ),
             _ => ("ai", base_tier.to_string(), vec![]),
         };
+        if let Some(path) = class
+            .plan_file
+            .as_ref()
+            .filter(|_| matches!(step.as_str(), "Write Plan" | "Plan" | "Specify & Plan"))
+        {
+            checks.push(Check::PlanFile { path: path.clone() });
+        }
         if step == "Verify" && !has_runner {
             tier = base_tier.to_string();
             checks.clear();
@@ -270,6 +285,12 @@ pub fn decompose(class: &Classification, project_root: &Path) -> Vec<Task> {
         } else {
             acceptance_for(&step)
         };
+        if let Some(Check::PlanFile { path }) = checks.first().filter(|_| class.level != "plan") {
+            acc.push(format!("Ghi kế hoạch ra `{path}` theo khung ở cuối phần này, rồi chờ người dùng duyệt trước khi sửa code:\n{}", crate::engine::plan_doc::skeleton()));
+        }
+        if class.structural && matches!(step.as_str(), "Plan" | "Specify & Plan") {
+            acc.push(STRUCTURE_AC.into());
+        }
         if step == "Test Strategy" && class.intent == "Debug" {
             acc.push(
                 "Test FAIL đúng triệu chứng được báo, và có cả trường hợp NGOÀI ví dụ trong mô tả"

@@ -11,6 +11,11 @@
       "description": "Một lỗi đơn lẻ, không thuộc bảo mật, database, Android hoặc game.",
       "steps": ["Minimal Patch"]
     },
+    "plan": {
+      "label": "Plan",
+      "description": "Chỉ ghi kế hoạch ra một file (Plan.md), không sửa code.",
+      "steps": ["Write Plan"]
+    },
     "standard": {
       "label": "Standard",
       "description": "Feature hoặc bug thông thường.",

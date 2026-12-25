@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::engine::plan_doc;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Classification {
     pub intent: &'static str,
@@ -15,6 +17,10 @@ pub struct Classification {
     /// false khi prompt không chứa từ khóa intent nào: `Ask` chỉ là mặc định an toàn (read-only),
     /// không phải kết luận của bộ phân loại.
     pub recognized: bool,
+    /// Đề nói về cấu trúc source, khả năng mở rộng hoặc dựng project mới.
+    pub structural: bool,
+    /// Người dùng yêu cầu ghi kế hoạch ra file này (đường dẫn như trong đề).
+    pub plan_file: Option<String>,
 }
 
 /// Cảnh báo hiển thị khi `recognized == false`.
@@ -142,6 +148,148 @@ fn feature_request(lower: &str) -> Request {
     } else {
         found
     }
+}
+
+/// Động từ mở đầu nói rõ là phải làm ra thứ gì đó: các từ "kiểm tra", "kế hoạch" ở giữa câu chỉ mô tả
+/// thứ cần làm ("thêm kiểm tra email", "tạo trang quản lý kế hoạch").
+const BUILD_OPENERS: &[&str] = &[
+    "thêm",
+    "bổ sung",
+    "tạo",
+    "xây dựng",
+    "viết",
+    "dựng",
+    "triển khai",
+    "tích hợp",
+    "nâng cấp",
+    "add",
+    "create",
+    "implement",
+    "build",
+    "them",
+    "bo sung",
+    "tao",
+];
+/// Thứ được tạo ra chính là kế hoạch hay bản đánh giá: không phải viết code.
+const PAPERWORK: &[&str] = &[
+    "kế hoạch",
+    "plan",
+    "roadmap",
+    "lộ trình",
+    "thiết kế",
+    "kiến trúc",
+    "architecture",
+    "bản đánh giá",
+    "báo cáo",
+    "review",
+    "ke hoach",
+];
+
+fn opens_with_build(lower: &str) -> bool {
+    let s = lower
+        .trim_start_matches("hãy ")
+        .trim_start_matches("giúp tôi ")
+        .trim_start_matches("please ");
+    let asks = s.trim_end().ends_with('?')
+        || [" không", " chưa"]
+            .iter()
+            .any(|q| s.trim_end().ends_with(q));
+    let Some(rest) = BUILD_OPENERS
+        .iter()
+        .filter_map(|k| s.strip_prefix(k))
+        .find(|r| r.starts_with(' '))
+    else {
+        return false;
+    };
+    let object: Vec<&str> = rest.split_whitespace().take(3).collect();
+    let object = format!(" {} ", object.join(" "));
+    !asks && !PAPERWORK.iter().any(|k| object.contains(&format!(" {k} ")))
+}
+
+/// "Tạo kế hoạch nâng cấp hệ thống": thứ phải làm ra là kế hoạch, "nâng cấp" chỉ là nội dung của nó.
+fn asks_for_a_plan(lower: &str) -> bool {
+    let words = tokenize(lower);
+    let verbs = ["tạo", "viết", "lập", "soạn", "dựng", "đưa", "cho"];
+    words.iter().take(3).enumerate().any(|(i, w)| {
+        verbs.contains(&w.as_str())
+            && words[i + 1..]
+                .iter()
+                .find(|w| !matches!(w.as_str(), "một" | "ra" | "bản" | "tôi" | "cho"))
+                .is_some_and(|w| w == "kế")
+            && lower.contains("kế hoạch")
+    }) && !words.iter().any(|w| w == "rồi")
+}
+
+/// Đề hỏi về cách tổ chức source, không phải cấu trúc của dữ liệu hay câu lệnh.
+fn is_structural(lower: &str) -> bool {
+    const PHRASES: &[&str] = &[
+        "kiến trúc",
+        "architecture",
+        "cấu trúc source",
+        "cấu trúc project",
+        "cấu trúc dự án",
+        "cấu trúc thư mục",
+        "cấu trúc code",
+        "cấu trúc mã nguồn",
+        "tổ chức source",
+        "tổ chức code",
+        "tổ chức thư mục",
+        "project structure",
+        "folder structure",
+        "code structure",
+        "dễ mở rộng",
+        "khả năng mở rộng",
+        "mở rộng về sau",
+        "mở rộng sau này",
+        "mở rộng lâu dài",
+        "scalable",
+        "scalability",
+        "extensible",
+        "project mới",
+        "dự án mới",
+        "new project",
+        "from scratch",
+        "từ con số 0",
+        "scaffold",
+        "dựng khung",
+        "cau truc source",
+        "kien truc",
+        "de mo rong",
+        "du an moi",
+    ];
+    if PHRASES.iter().any(|k| lower.contains(k)) {
+        return true;
+    }
+    // "tạo website bán hàng": sản phẩm mới chưa có source.
+    ["tạo", "dựng", "xây dựng", "làm", "create", "build"]
+        .iter()
+        .filter_map(|v| lower.strip_prefix(v))
+        .any(|rest| {
+            rest.starts_with(' ')
+                && tokenize(rest)
+                    .iter()
+                    .take(3)
+                    .any(|w| matches!(w.as_str(), "website" | "app" | "game" | "dụng"))
+        })
+}
+
+/// Bỏ tên file khỏi đề khi tìm động từ: `Plan.md`, `workflows/architecture.md` không phải là yêu cầu
+/// lập kế hoạch.
+fn without_file_names(lower: &str) -> String {
+    let is_file = |w: &str| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        w.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty()
+                && (1..=5).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+                && ext.chars().any(|c| c.is_ascii_alphabetic())
+        })
+    };
+    lower
+        .split(' ')
+        .filter(|w| !is_file(w))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Mô tả triệu chứng mà không dùng từ nào trong `INTENTS` ("ném QueryException").
@@ -624,7 +772,7 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
     let tokens = tokenize(&lower);
 
     // "thay vì" không phải động từ "thay".
-    let verbs = lower.replace("thay vì", " ");
+    let verbs = without_file_names(&lower).replace("thay vì", " ");
     let scores = score_table(&verbs, &tokenize(&verbs), INTENTS);
     // Thứ tự trong INTENTS là thứ tự ưu tiên khi hòa điểm (max_by_key lấy phần tử cuối nên duyệt ngược).
     let best = scores
@@ -645,12 +793,22 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         .filter(|k| hits(&lower, &tokens, k))
         .count();
     let request = feature_request(&lower);
+    let plan = plan_doc::requested(prompt);
     let (intent, confidence, recognized) = if lower.is_empty() {
         ("Analyze", 0.5, true)
+    } else if plan.as_ref().is_some_and(|p| p.only) {
+        ("Plan", 0.9, true)
+    } else if best.0 == "Build" && asks_for_a_plan(&lower) {
+        ("Plan", 0.7, true)
     } else if ask_score > 0 && ask_score >= best.1 {
         ("Ask", (0.5 + 0.1 * ask_score as f32).min(0.9), true)
     } else if ask_score == 0 && (best.1 == 0 || best.0 == "Build") && wrong_outcome(&lower) {
         ("Debug", 0.6, true)
+    } else if ask_score == 0
+        && (best.1 == 0 || !matches!(best.0, "Debug" | "Build"))
+        && opens_with_build(&lower)
+    {
+        ("Build", 0.7, true)
     } else if ask_score == 0
         && request != Request::None
         && (best.1 == 0 || request == Request::Clear && !matches!(best.0, "Debug" | "Build"))
@@ -698,7 +856,9 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         || domains
             .iter()
             .any(|d| matches!(*d, "security" | "database" | "android" | "game_3d"));
-    let level = if intent == "Debug" && !risky && is_single_bug(&lower, &tokens) {
+    let level = if plan.as_ref().is_some_and(|p| p.only) {
+        "plan"
+    } else if intent == "Debug" && !risky && is_single_bug(&lower, &tokens) {
         "fix"
     } else if is_specialized {
         "specialized"
@@ -719,12 +879,74 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         domains,
         complexity,
         recognized,
+        // Sửa một lỗi thì không bàn lại kiến trúc.
+        structural: intent != "Debug" && is_structural(&lower),
+        plan_file: plan.map(|p| p.path),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opening_verb_decides_over_words_in_the_middle() {
+        let intent = |p: &str| classify(p, "tools").intent;
+        for p in [
+            "Thêm vào pxh bốn tính năng: kiểm tra file kế hoạch, báo môi trường còn thiếu",
+            "Thêm kiểm tra email cho form đăng ký",
+            "Them nhac viec theo ngay cho todo app",
+            "Tạo trang quản lý kế hoạch, đánh giá nhân viên",
+            "add a screen to review and audit orders",
+            "Thêm tính năng tạo Plan.md vào pxh, theo workflows/architecture.md",
+        ] {
+            assert_eq!(intent(p), "Build", "{p}");
+        }
+        for p in [
+            "Tạo kế hoạch nâng cấp hệ thống",
+            "lập một kế hoạch để thêm đăng nhập và cập nhật giao diện",
+            "viết kế hoạch và kiến trúc cho dự án",
+            "create a roadmap and architecture",
+        ] {
+            assert_eq!(intent(p), "Plan", "{p}");
+        }
+        assert_eq!(intent("kiểm tra workflows/adaptive.json"), "Review");
+        assert_eq!(intent("Làm theo Plan.md"), "Build");
+    }
+
+    #[test]
+    fn a_plan_file_is_its_own_read_only_level() {
+        let c = classify(
+            "Lập kế hoạch cho game 3D mới, đề xuất cấu trúc source, ghi ra Plan.md",
+            "tools",
+        );
+        assert_eq!((c.intent, c.level, c.read_only), ("Plan", "plan", true));
+        assert_eq!(c.plan_file.as_deref(), Some("Plan.md"));
+        let c = classify("Tạo website bán hàng và ghi kế hoạch ra Plan.md", "tools");
+        assert!(!c.read_only && c.level != "plan" && c.plan_file.is_some());
+    }
+
+    #[test]
+    fn structure_questions_are_recognised() {
+        let is = |p: &str| classify(p, "tools").structural;
+        for p in [
+            "Phân tích kiến trúc project",
+            "đề xuất cấu trúc source tốt nhất",
+            "tách module cho dễ mở rộng",
+            "Tạo website bán hàng bằng Next.js",
+            "làm một game đua xe",
+        ] {
+            assert!(is(p), "{p}");
+        }
+        for p in [
+            "sửa lỗi kiến trúc plugin nạp sai",
+            "thêm cấu trúc dữ liệu cây",
+            "mở rộng hàm chunked nhận step",
+            "thêm nút vào app",
+        ] {
+            assert!(!is(p), "{p}");
+        }
+    }
 
     #[test]
     fn url_paths_are_not_domains() {
@@ -992,8 +1214,9 @@ mod tests {
     fn single_words_match_whole_tokens_only() {
         // "thêm" không được khớp bên trong từ khác; "add" không khớp "address".
         assert!(!classify("địa chỉ address", "tools").recognized);
-        // "them" không dấu trùng đại từ tiếng Anh nên cố ý không là từ khóa: ra cảnh báo thay vì đoán sai.
-        assert!(!classify("them ham moi", "tools").recognized);
+        // "them" không dấu trùng đại từ tiếng Anh nên không là từ khóa ở giữa câu; mở đầu câu thì chỉ có
+        // thể là "thêm".
+        assert_eq!(classify("them ham moi", "tools").intent, "Build");
         assert!(classify("give them time", "tools").read_only);
     }
 

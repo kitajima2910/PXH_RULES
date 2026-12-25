@@ -25,6 +25,7 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 ## Capability Evidence
 `pxh tools` / `pxh hmc` không tin riêng registry: mỗi capability kèm mức bằng chứng của provider đang active.
 - `executed`: CLI có trên PATH và `--version` chạy thành công (timeout 5s).
+- Riêng Blender trên Windows: không có trên PATH thì tìm ở thư mục cài mặc định (`Program Files`, `%LOCALAPPDATA%\Programs`, Steam), chọn bản mới nhất và in đường dẫn đầy đủ để gọi.
 - `resolved`: có trên PATH nhưng `--version` thất bại.
 - `installed`: package có trong `node_modules`.
 - `declared`: chỉ được khai báo (`package.json`, hoặc tên MCP xuất hiện trong file cấu hình MCP) — **chưa chứng minh dùng được**. Vẫn `AVAILABLE` để tương thích ngược nhưng `pxh hmc` liệt kê ở `Unverified Cap` và `pxh engine plan` ghi chú không tính là verified.

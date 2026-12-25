@@ -48,6 +48,8 @@ pub struct CapabilityStatus {
     /// `executed` (chạy được `--version`), `resolved` (có trên PATH), `installed` (có trong node_modules),
     /// `declared` (chỉ được khai báo trong package.json/MCP config, chưa chứng minh dùng được), `none`.
     pub evidence: &'static str,
+    /// Đường dẫn đầy đủ khi chương trình không có trên PATH mà nằm ở thư mục cài mặc định.
+    pub location: Option<PathBuf>,
     pub fallback: String,
 }
 
@@ -55,6 +57,14 @@ impl CapabilityStatus {
     /// true khi có bằng chứng thực tế, không chỉ là khai báo.
     pub fn verified(&self) -> bool {
         self.available && self.evidence != "declared"
+    }
+
+    /// Cách gọi chương trình khi nó không có trên PATH, để in sau tên provider.
+    pub fn at(&self) -> String {
+        self.location
+            .as_ref()
+            .map(|p| format!(" (không có trên PATH, gọi bằng \"{}\")", p.display()))
+            .unwrap_or_default()
     }
 }
 
@@ -78,22 +88,66 @@ pub fn load_tools_registry(global_dir: &Path) -> Result<ToolsRegistry> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-/// `executed` > `resolved` > none. Chạy `--version` có timeout để loại shim hỏng.
-fn cli_evidence(cmd: &str) -> &'static str {
-    if !is_cli_available(cmd) {
-        return "none";
-    }
+/// `executed` > `resolved` > none. Chạy `--version` có timeout để loại shim hỏng. Kèm đường dẫn đầy đủ
+/// khi chương trình chỉ có ở thư mục cài mặc định.
+fn cli_evidence(cmd: &str) -> (&'static str, Option<PathBuf>) {
+    let location = if is_cli_available(cmd) {
+        None
+    } else if let (true, Some(p)) = (cmd == "blender", find_blender()) {
+        Some(p)
+    } else {
+        return ("none", None);
+    };
+    let program = location
+        .as_ref()
+        .map_or_else(|| cmd.to_string(), |p| p.display().to_string());
     let r = run_with_timeout(
-        cmd,
+        &program,
         &["--version".to_string()],
         Path::new("."),
         Duration::from_secs(5),
     );
-    if r.success {
-        "executed"
-    } else {
-        "resolved"
+    let evidence = if r.success { "executed" } else { "resolved" };
+    (evidence, location)
+}
+
+/// Bộ cài Blender trên Windows không thêm nó vào PATH.
+fn find_blender() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
     }
+    let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    roots.extend(std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs")));
+    roots.iter().find_map(|r| {
+        newest_blender(&r.join("Blender Foundation")).or_else(|| {
+            let steam = r.join("Steam/steamapps/common/Blender/blender.exe");
+            steam.is_file().then_some(steam)
+        })
+    })
+}
+
+/// Bản mới nhất trong các thư mục `Blender <phiên bản>`.
+fn newest_blender(folder: &Path) -> Option<PathBuf> {
+    fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let version: Vec<u32> = name
+                .strip_prefix("Blender")?
+                .trim()
+                .split('.')
+                .map(|n| n.parse().unwrap_or(0))
+                .collect();
+            let exe = e.path().join("blender.exe");
+            exe.is_file().then_some((version, exe))
+        })
+        .max()
+        .map(|(_, exe)| exe)
 }
 
 fn is_cli_available(cmd: &str) -> bool {
@@ -187,10 +241,19 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
     for (cap_id, cap_def) in registry.capabilities {
         let mut active_provider = None;
         let mut best = "none";
+        let mut location = None;
 
         for provider in &cap_def.providers {
+            let mut at = None;
             let evidence = match provider.provider_type.as_str() {
-                "cli" => provider.command.as_deref().map_or("none", cli_evidence),
+                "cli" => {
+                    let (e, path) = provider
+                        .command
+                        .as_deref()
+                        .map_or(("none", None), cli_evidence);
+                    at = path;
+                    e
+                }
                 "npm" => provider
                     .package
                     .as_deref()
@@ -212,6 +275,7 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
             // Provider có bằng chứng mạnh hơn thắng; hòa thì giữ thứ tự registry.
             if evidence_rank(evidence) > evidence_rank(best) {
                 best = evidence;
+                location = at;
                 active_provider = Some(provider.id.clone());
             }
         }
@@ -231,9 +295,33 @@ pub fn probe_capabilities(project_root: &Path, global_dir: &Path) -> Result<Vec<
             available: active_provider.is_some(),
             active_provider,
             evidence: best,
+            location,
             fallback: cap_def.fallback,
         });
     }
 
     Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::testdir::TempDir;
+
+    #[test]
+    fn picks_the_newest_installed_blender() {
+        let d = TempDir::new("blender");
+        assert!(newest_blender(&d.join("khong-co")).is_none());
+        for v in ["Blender 4.5", "Blender 5.2", "Blender 5.10", "Blender 6.0"] {
+            fs::create_dir_all(d.join(v)).unwrap();
+            // Gỡ cài đặt có thể để lại thư mục rỗng.
+            if v != "Blender 6.0" {
+                fs::write(d.join(v).join("blender.exe"), "").unwrap();
+            }
+        }
+        assert_eq!(
+            newest_blender(&d).unwrap(),
+            d.join("Blender 5.10").join("blender.exe")
+        );
+    }
 }

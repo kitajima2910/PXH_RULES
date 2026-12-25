@@ -1,7 +1,7 @@
 ---
 name: pxh-hmc
 description: >-
-  Universal AI Engineering Orchestrator & Dashboard (Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report).
+  Sửa lỗi, làm tính năng, lập kế hoạch hoặc review code theo quy trình có kiểm chứng: tự chọn mức phù hợp (từ sửa nhanh đến đầy đủ), viết test, chạy kiểm tra thật rồi mới báo kết quả. Dùng: /pxh-hmc kèm mô tả việc cần làm.
 ---
 
 # /pxh-hmc - Universal Orchestrator

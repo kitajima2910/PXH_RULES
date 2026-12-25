@@ -313,6 +313,31 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         }
     }
 
+    // Quy tắc cấm low-poly nằm trong file mà mỗi agent luôn nạp, không chỉ trong skill.
+    let rule = "TUYỆT ĐỐI KHÔNG dùng low-poly";
+    for file in ["CLAUDE.md", "AGENTS.md", "GEMINI.md"] {
+        let text = fs::read_to_string(game_proj.0.join(file)).unwrap();
+        assert!(text.contains(rule), "{file}");
+    }
+    for (_, path) in
+        pxh::services::adapters::sync_adapters(&game_proj.0, &all_agents, "game").unwrap()
+    {
+        let text = fs::read_to_string(game_proj.0.join(&path)).unwrap();
+        let rules_file = text.contains("PXH-HMC Universal AI Engineering System");
+        assert!(!rules_file || text.contains(rule), "{path}");
+    }
+    for id in [
+        "threejs-game-artist",
+        "blender-pipeline",
+        "threejs-visual-qa",
+        "free-3d-assets",
+        "web-game-gameplay",
+    ] {
+        let skill = game_proj.0.join(".claude/skills").join(id).join("SKILL.md");
+        let text = fs::read_to_string(skill).unwrap();
+        assert!(text.contains("low-poly"), "{id}");
+    }
+
     // Server skills stay out of game projects; `pxh skills show` prints them when needed
     for id in pxh::assets::SERVER_SKILLS {
         assert!(global_tmp
@@ -335,6 +360,8 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         .0
         .join(".claude/skills/threejs-game-artist/SKILL.md")
         .exists());
+    let claude = fs::read_to_string(tools_proj.0.join("CLAUDE.md")).unwrap();
+    assert!(!claude.contains("low-poly"));
 }
 
 #[test]
@@ -362,6 +389,7 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "nvdiffrast",
         "bmesh.ops.remove_doubles",
         "origin.aiContent",
+        "m.style !== 'low-poly'",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
     }
@@ -2063,6 +2091,48 @@ fn test_agent_files_start_with_the_engine_command() {
             "{agent} {path}"
         );
     }
+}
+
+/// Mô tả hiện trong danh sách lệnh và là thứ AI đọc để tự chọn skill.
+#[test]
+fn test_hmc_description_says_when_to_use_it() {
+    use pxh::services::adapters::sync_adapters;
+    let proj = TempDir::new("pxh-description");
+    let agents = ["claude-code", "codex", "gemini-cli", "cursor"].map(String::from);
+    let mut seen = 0;
+    for (agent, path) in sync_adapters(&proj.0, &agents, "tools").unwrap() {
+        let toml = path.ends_with(".toml");
+        if !toml && !path.ends_with("SKILL.md") {
+            continue;
+        }
+        seen += 1;
+        let text = fs::read_to_string(proj.0.join(&path)).unwrap();
+        let head = if toml {
+            text.lines().next().unwrap()
+        } else {
+            text.split("---").nth(1).unwrap()
+        };
+        for part in [
+            "Sửa lỗi",
+            "review code",
+            "tự chọn mức",
+            "/pxh-hmc kèm mô tả",
+        ] {
+            assert!(head.contains(part), "{agent} {path}: thiếu {part}: {head}");
+        }
+        // Quy trình cố định 8 bước chỉ đúng với mức `full`.
+        assert!(
+            !head.contains('→') && !head.contains("Orchestrator"),
+            "{head}"
+        );
+        assert!(!head.contains('<') && head.chars().count() < 1024, "{head}");
+        assert_eq!(
+            head.matches('"').count(),
+            if toml { 2 } else { 0 },
+            "{head}"
+        );
+    }
+    assert!(seen >= 3, "{seen}");
 }
 
 /// Một lỗi đơn lẻ: `plan`, sửa, `verify`.

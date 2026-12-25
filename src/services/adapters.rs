@@ -73,7 +73,20 @@ pub fn upsert_marker_block(existing: &str, inner_content: &str) -> String {
 /// Dòng đầu tiên của mọi file hướng dẫn. Model nhỏ hay ghép lệnh dò tìm, bị chặn rồi bỏ luôn engine.
 const ENGINE_FIRST: &str = "Khi được giao sửa lỗi hoặc làm tính năng, lệnh ĐẦU TIÊN là `pxh engine plan \"<mô tả>\"`, trước khi đọc hay sửa code. Chạy nó một mình: không ghép `&&`, `|`, `;` hay bọc trong `( )`, không dò `which pxh` trước; mô tả là nguyên câu của người dùng trên một dòng (giữ dấu tiếng Việt và mọi tên file như `Plan.md`, không tóm tắt hay viết lại), chỉ bỏ dấu backtick và `$`. Nếu lệnh bị chặn hoặc lỗi cú pháp thì chạy lại đúng dạng đơn giản này, không bỏ qua engine; chỉ khi máy báo không tìm thấy `pxh` mới làm không có engine, và phải nói rõ với người dùng. Sau đó làm theo từng bước engine in ra.";
 
+/// Hiện trong danh sách lệnh, và là thứ AI đọc để quyết định có tự gọi skill hay không: phải nói rõ
+/// khi nào dùng. Nằm trong YAML và TOML nên không có dấu nháy kép; định dạng skill cấm thẻ `<...>`.
+const HMC_DESCRIPTION: &str = "Sửa lỗi, làm tính năng, lập kế hoạch hoặc review code theo quy trình có kiểm chứng: tự chọn mức phù hợp (từ sửa nhanh đến đầy đủ), viết test, chạy kiểm tra thật rồi mới báo kết quả. Dùng: /pxh-hmc kèm mô tả việc cần làm.";
+
+/// `core/rules/game.md` không được chép vào project, nên quy tắc này phải nằm ngay trong file hướng dẫn
+/// mà agent luôn nạp.
+const GAME_NO_LOW_POLY: &str = "\n7. **TUYỆT ĐỐI KHÔNG dùng low-poly để làm game**: không tải, không tự dựng, không đề xuất. Low-poly là hình nhìn thấy ở góc máy chơi (viền gãy khúc, lộ từng mặt phẳng, khối cơ bản ghép lại, mảng màu phẳng không chi tiết), không phải số tam giác: vẫn giảm lưới để chạy nhanh miễn là hình còn mịn. Không có model đạt thì báo người dùng, không lấy low-poly thay tạm.";
+
 fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
+    let game_rule = if project_type == "game" {
+        GAME_NO_LOW_POLY
+    } else {
+        ""
+    };
     let rules_summary = format!(
         "# PXH-HMC Universal AI Engineering System\n\n\
         1. {ENGINE_FIRST}\n\
@@ -81,7 +94,7 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
         3. Engineering Workflow: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.\n\
         4. Không tự ý sửa code khi intent là `Ask`, `Analyze`, `Plan` hoặc `Review`.\n\
         5. Luôn kiểm tra capability thực tế, phân loại kết quả (`Verified`/`Partially Verified`/`Not Verified`) và yêu cầu Human Approval trước khi merge/release/deploy.\n\
-        6. Project Type hiện tại: `{project_type}`."
+        6. Project Type hiện tại: `{project_type}`.{game_rule}"
     );
 
     let hmc_command_body = format!("\
@@ -98,12 +111,12 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
             "---\ndescription: PXH-HMC Universal AI Engineering System rules\nglobs:\nalwaysApply: true\n---\n\n{rules_summary}\n"
         ),
         Some("toml") => format!(
-            "description = \"PXH-HMC Universal Orchestrator & Dashboard\"\nprompt = \"\"\"\n{hmc_command_body}\n\"\"\"\n"
+            "description = \"{HMC_DESCRIPTION}\"\nprompt = \"\"\"\n{hmc_command_body}\n\"\"\"\n"
         ),
         _ => {
             if target.kind == "skill" {
                 format!(
-                    "---\nname: pxh-hmc\ndescription: >-\n  Universal AI Engineering Orchestrator & Dashboard (Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report).\n---\n\n{hmc_command_body}\n\n## Project Context\n- Project Type: `{project_type}`\n"
+                    "---\nname: pxh-hmc\ndescription: >-\n  {HMC_DESCRIPTION}\n---\n\n{hmc_command_body}\n\n## Project Context\n- Project Type: `{project_type}`\n"
                 )
             } else if target.kind == "command" || target.kind == "workflow" {
                 format!("{hmc_command_body}\n")

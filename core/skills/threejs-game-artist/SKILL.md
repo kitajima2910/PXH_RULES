@@ -16,6 +16,10 @@ Trước khi sửa bất kỳ code hoặc asset nào, phải phân tích:
 3. Lighting rig, environment map (IBL), shadow frustum/bias và visual direction hiện tại.
 - Bảo toàn kiến trúc, gameplay logic và visual direction đang hoạt động.
 
+## Không low-poly
+- **Tuyệt đối không dùng phong cách low-poly để làm game.** Không bật `flatShading`, không ghép `BoxGeometry`/`ConeGeometry`/`SphereGeometry` ít phân đoạn làm nhân vật, cây, đá, nhà rồi coi là xong.
+- Cần: viền cong mịn ở góc máy chơi, normal mượt (cạnh cứng thật thì bo nhẹ), texture hoặc normal map cho chi tiết bề mặt. Chưa có model đạt thì tìm theo `free-3d-assets` hoặc dựng theo `blender-pipeline`; vẫn không có thì báo người dùng.
+
 ## Enforced Workflow
 `Analyze → Implement → Render → Inspect → Critique → Improve`
 

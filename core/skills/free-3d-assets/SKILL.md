@@ -16,13 +16,15 @@ Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên
 |---|---|---|---|
 | Đồ vật, nhà, xe, đồ ăn phong cách hoạt hình | [Grab3D](https://grab3d.com/developers/) `tier: lightweight` | CC0 | AI tự tải qua API, xem mục 3 |
 | Nhân vật chi tiết, có xương, đi và chạy | Grab3D `tier: high-detail` | CC0, có nội dung do AI tạo | AI tự tải, **bắt buộc giảm lưới** (mục 4) |
-| Bộ low-poly đồng bộ, nhân vật cách điệu, thư viện hoạt ảnh | [Quaternius](https://quaternius.com/) | Đa số CC0; vài bộ mới là QAL (xem trang từng bộ) | Link Google Drive hoặc itch.io: nhờ người dùng tải |
+| Thư viện hoạt ảnh; nhân vật cách điệu có bề mặt mịn (**bỏ qua các bộ low-poly** của trang này) | [Quaternius](https://quaternius.com/) | Đa số CC0; vài bộ mới là QAL (xem trang từng bộ) | Link Google Drive hoặc itch.io: nhờ người dùng tải |
 | Người thật, mặt cử động (chớp mắt, cười, nói), nhẹ | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT | FBX `*_facial.fbx` + thư mục `Textures` trên GitHub |
 | Người thật tùy chỉnh dáng, tóc, quần áo, hơn 200 hoạt ảnh | [Ara 3D Gen](https://ara3dgen.com/characters/) | Mã nguồn MIT, dữ liệu nhân vật CC0 | Người dùng bấm tải GLB; `npx ara3d` là chương trình ngoài, phải hỏi trước khi chạy |
 | Đồ vật, cây, đá tả thực | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải qua API, xem mục 3 |
 | Vật liệu PBR | [ambientCG](https://ambientcg.com/), Poly Haven | CC0 | Tải bản 1K hoặc 2K |
 
-Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Trộn low-poly với tả thực thì từng model đẹp vẫn ra cảnh xấu.
+**Tuyệt đối không dùng model low-poly cho game**, dù miễn phí và nhẹ. Xét bằng mắt ở góc máy chơi: viền gãy khúc, lộ từng mặt phẳng, mảng màu phẳng không texture là low-poly, kể cả khi có 6.000 tam giác. Tên, tag hoặc `style` ghi low-poly thì loại ngay. Không có model đạt thì báo người dùng.
+
+Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Trộn hoạt hình với tả thực thì từng model đẹp vẫn ra cảnh xấu.
 
 **TRELLIS (Microsoft) không phải kho model.** Nó là AI tạo model từ ảnh, cần GPU NVIDIA từ 16 GB (TRELLIS.2: 24 GB) và Linux. Mã và model là MIT nhưng bước xuất GLB dùng `nvdiffrast`, giấy phép chỉ cho dùng phi thương mại. Không dùng cho sản phẩm kinh doanh nếu người dùng chưa tự xác nhận được giấy phép này.
 
@@ -59,7 +61,7 @@ if (!fs.existsSync(file)) {
 const words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), want = words(query);
 const has = s => want.every(w => words(s).includes(w));
 const hit = JSON.parse(fs.readFileSync(file, 'utf8')).models
-  .filter(m => (!tier || m.tier === tier) && has([m.slug, ...m.tags].join(' ')))
+  .filter(m => m.style !== 'low-poly' && (!tier || m.tier === tier) && has([m.slug, ...m.tags].join(' ')))
   .sort((a, b) => has(b.slug) - has(a.slug));
 for (const m of hit.slice(0, 12)) {
   const glb = [...(m.rigged?.files ?? []), ...m.files].filter(f => f.format === 'glb').at(m.rigged ? 0 : -1);
@@ -72,7 +74,7 @@ console.log(hit.length + ' kết quả');
 Poly Haven: `https://api.polyhaven.com/assets?type=models` liệt kê, `https://api.polyhaven.com/files/<id>` trả link. Lấy `gltf["1k"].gltf.url` và tải đủ mọi file trong `include` theo đúng đường dẫn con. API bắt buộc có `User-Agent` là tên ứng dụng; không đưa tên hay email người dùng vào.
 
 - Số tam giác trong danh mục là của bản đầy đủ; bản có xương và bản `light` khác số. Đếm lại trên file đã tải rồi mới báo.
-- Xem ảnh thumbnail trước khi tải và chọn theo hình, không chọn theo tên.
+- Xem ảnh thumbnail trước khi tải và chọn theo hình, không chọn theo tên. Hình lộ mặt phẳng, viền gãy khúc thì bỏ.
 - Chỉ tải file dữ liệu (`.glb`, `.gltf`, `.fbx`, ảnh). Không chạy script, add-on hay file `.exe` kèm theo.
 - Kiểm tra file tải về đúng là GLB: 4 byte đầu là `glTF`. Trang lỗi 404 cũng có thể được lưu thành `.glb`.
 - Thêm `.asset-cache/` vào `.gitignore`.
@@ -85,7 +87,7 @@ Poly Haven: `https://api.polyhaven.com/assets?type=models` liệt kê, `https://
 | Nhân vật phụ | 5.000–15.000 tam giác, texture 1K |
 | Đồ vật | 500–5.000 tam giác, texture 512–1K |
 
-Nhân vật `high-detail` của Grab3D có 260.000–800.000 tam giác (bản có xương 300.000), không đưa thẳng vào game. Đồ vật `lightweight` thường 6.000–30.000, một hai cái thì được, đặt nhiều thì giảm. Model đã nằm trong mục tiêu thì để nguyên.
+Nhân vật `high-detail` của Grab3D có 260.000–800.000 tam giác (bản có xương 300.000), không đưa thẳng vào game. Đồ vật `lightweight` thường 6.000–30.000, một hai cái thì được, đặt nhiều thì giảm. Model đã nằm trong mục tiêu thì để nguyên. Số trong bảng là mức nên hướng tới, không phải cớ để ra hình low-poly: thấy viền gãy khúc hay lộ mặt phẳng ở góc máy chơi thì giảm ít lại.
 
 **Phải hàn đỉnh trước khi giảm lưới** (`remove_doubles`). glTF tách đỉnh ở đường nối UV; giảm lưới mà không hàn thì mặt bị nứt. Chỉ dùng `merge_vertices=True` lúc import là chưa đủ: có model vẫn nứt. Chạy `blender -b --factory-startup -P reduce.py -- vao.glb ra.glb 20000` (không có `blender` trên PATH thì lấy đường dẫn đầy đủ từ `pxh tools`):
 

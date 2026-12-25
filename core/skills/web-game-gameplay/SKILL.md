@@ -21,6 +21,8 @@ Mỗi mốc có **cổng**; chưa đạt thì chưa sang mốc sau. Cảm giác 
 | 5. Âm thanh, menu, cài đặt | Tắt tiếng vẫn hiểu; menu dùng được bằng phím |
 | 6. Ổn định rồi phát hành | Mục 7 |
 
+**Tuyệt đối không dùng low-poly.** Khối xám chỉ để thử luật ở mốc 1; từ mốc 2, mọi bản hình đưa ra để chọn đều không được là low-poly, và tới mốc 4 không còn khối xám nào.
+
 Không làm đồ họa trước khi mốc 1 đạt: luật chơi dở thì hình đẹp không cứu được. Ý tưởng mới ghi vào danh sách "sau bản 1.0".
 
 ## 2. Tách luật khỏi hình

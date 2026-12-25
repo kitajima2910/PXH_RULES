@@ -148,4 +148,23 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         "free-3d-assets",
         include_str!("../core/skills/free-3d-assets/SKILL.md"),
     ),
+    (
+        "web-game-gameplay",
+        include_str!("../core/skills/web-game-gameplay/SKILL.md"),
+    ),
+    (
+        "stylized-vfx",
+        include_str!("../core/skills/stylized-vfx/SKILL.md"),
+    ),
+    (
+        "cloudflare-neon-api",
+        include_str!("../core/skills/cloudflare-neon-api/SKILL.md"),
+    ),
+    (
+        "spring-supabase-api",
+        include_str!("../core/skills/spring-supabase-api/SKILL.md"),
+    ),
 ];
+
+/// Skill cho phần server: không chép vào project game, đọc bằng `pxh skills show <id>`.
+pub const SERVER_SKILLS: &[&str] = &["cloudflare-neon-api", "spring-supabase-api"];

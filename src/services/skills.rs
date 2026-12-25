@@ -5,8 +5,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::assets::SKILLS_REGISTRY_JSON;
-use crate::error::Result;
+use crate::assets::{SHARED_SPECIALIST_SKILLS, SKILLS_REGISTRY_JSON};
+use crate::error::{PxhError, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredSkill {
@@ -134,6 +134,46 @@ fn scan_skill_dir(base_dir: &Path, scope: &str, source_label: &str) -> Vec<Disco
     found
 }
 
+const AGENT_DIRS: &[&str] = &[
+    ".agents",
+    ".claude",
+    ".cursor",
+    ".codex",
+    ".opencode",
+    ".gemini",
+];
+
+/// Nội dung `SKILL.md`: bản của project trước, rồi bản nhúng trong `pxh` (luôn khớp phiên bản đang
+/// chạy), rồi thư mục global và thư mục của các agent.
+pub fn read_skill(project_root: &Path, global_dir: &Path, id: &str) -> Result<String> {
+    let valid = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if id.is_empty() || !id.chars().all(valid) {
+        return Err(PxhError::Validation(format!(
+            "Tên skill không hợp lệ: \"{id}\""
+        )));
+    }
+    let read = |base: std::path::PathBuf| fs::read_to_string(base.join(id).join("SKILL.md")).ok();
+    let embedded = || {
+        SHARED_SPECIALIST_SKILLS
+            .iter()
+            .find(|(n, _)| *n == id)
+            .map(|(_, content)| content.to_string())
+    };
+    read(project_root.join(".pxh").join("skills"))
+        .or_else(embedded)
+        .or_else(|| read(global_dir.join("skills")))
+        .or_else(|| {
+            AGENT_DIRS
+                .iter()
+                .find_map(|d| read(project_root.join(d).join("skills")))
+        })
+        .ok_or_else(|| {
+            PxhError::Validation(format!(
+                "Không có nội dung cho skill \"{id}\". Xem danh sách: `pxh skills`"
+            ))
+        })
+}
+
 pub fn discover_skills(project_root: &Path, global_dir: &Path) -> Result<Vec<DiscoveredSkill>> {
     let mut seen = HashSet::new();
     let mut results = Vec::new();
@@ -161,14 +201,7 @@ pub fn discover_skills(project_root: &Path, global_dir: &Path) -> Result<Vec<Dis
     ));
 
     // 3. Agent-supported
-    for agent_dir in [
-        ".agents",
-        ".claude",
-        ".cursor",
-        ".codex",
-        ".opencode",
-        ".gemini",
-    ] {
+    for agent_dir in AGENT_DIRS {
         push_unique(scan_skill_dir(
             &project_root.join(agent_dir).join("skills"),
             "agent-supported",

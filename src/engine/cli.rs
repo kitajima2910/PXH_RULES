@@ -445,6 +445,22 @@ fn render_report(rows: &[serde_json::Value]) -> String {
     l.join("\n")
 }
 
+/// Skill chuyên môn engine đã chọn cho run này.
+fn skill_note(items: &[String]) -> Option<String> {
+    let cmds: Vec<String> = items
+        .iter()
+        .filter_map(|i| i.strip_prefix("skill:"))
+        .filter(|id| crate::services::skill_pick::is_managed(id))
+        .map(|id| format!("`pxh skills show {id}`"))
+        .collect();
+    (!cmds.is_empty()).then(|| {
+        format!(
+            "Skill hợp với việc này, đọc một lần trước khi thiết kế và viết code, chỉ áp dụng phần liên quan: {}",
+            cmds.join(", ")
+        )
+    })
+}
+
 /// Task kế tiếp cần làm. `with_context` = in kèm danh sách context (chỉ cần một lần mỗi phiên).
 fn render_next(r: &Run, with_context: bool) -> String {
     if r.is_short() || r.is_plan_doc() {
@@ -503,6 +519,9 @@ fn render_next(r: &Run, with_context: bool) -> String {
     }
     if !with_context {
         return l.join("\n");
+    }
+    if let Some(note) = skill_note(&r.context.items) {
+        l.push(format!("\n{note}"));
     }
     if r.context.no_source_match {
         l.push(format!(

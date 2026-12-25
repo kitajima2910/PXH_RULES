@@ -77,6 +77,54 @@
       "compatibility": { "agents": ["all"] },
       "dependencies": [],
       "trusted": true
+    },
+    {
+      "id": "web-game-gameplay",
+      "name": "Web Game Gameplay",
+      "version": "1.0.0",
+      "description": "Gameplay cho game trình duyệt: bước cố định, luật tách khỏi hình, bot kiểm thử, camera, cảm ứng, tự chỉnh đồ họa, cổng nghiệm thu.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "stylized-vfx",
+      "name": "Stylized VFX",
+      "version": "1.0.0",
+      "description": "Hiệu ứng Three.js nhiều lớp, đúng nhịp: nổ, vệt chém, đạn phép, shader, kèm mẫu chạy được và ngân sách draw call.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "cloudflare-neon-api",
+      "name": "Cloudflare + Neon API",
+      "version": "1.0.0",
+      "description": "Web full-stack trên Cloudflare và Neon Postgres: phiên, giới hạn thử, đặt chỗ không trùng, phân trang, tìm không dấu, deploy.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["website", "app"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "spring-supabase-api",
+      "name": "Spring Boot + Supabase API",
+      "version": "1.0.0",
+      "description": "REST API Spring Boot với Supabase Auth và Postgres: JWT, RLS, Flyway, CORS, test, deploy Docker.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["website", "app"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
     }
   ]
 }

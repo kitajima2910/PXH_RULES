@@ -18,7 +18,7 @@ use crate::services::engineering::{
 use crate::services::project::{
     classify_intent_and_workflow, detect_project_context, render_dashboard,
 };
-use crate::services::skills::{audit_external_candidate, discover_skills};
+use crate::services::skills::{audit_external_candidate, discover_skills, read_skill};
 use crate::services::tools::{load_tools_registry, probe_capabilities};
 
 #[derive(Parser, Debug)]
@@ -132,6 +132,11 @@ pub enum SkillsAction {
     Inspect {
         /// Path to candidate JSON file
         file: String,
+    },
+    /// Print the full SKILL.md of one skill
+    Show {
+        /// Skill id, as printed by `pxh skills`
+        id: String,
     },
 }
 
@@ -423,6 +428,7 @@ pub fn handle_skills(
             let report = audit_external_candidate(&candidate);
             Ok(serde_json::to_string_pretty(&report)?)
         }
+        Some(SkillsAction::Show { id }) => read_skill(project_root, global_dir, &id),
         _ => {
             let skills = discover_skills(project_root, global_dir)?;
             let mut lines = vec![format!("Discovered {} skill(s):", skills.len())];

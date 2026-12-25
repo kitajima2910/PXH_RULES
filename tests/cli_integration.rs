@@ -262,6 +262,8 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "threejs-visual-qa",
         "h5-performance",
         "free-3d-assets",
+        "web-game-gameplay",
+        "stylized-vfx",
     ];
 
     // 1. Installed globally and discoverable via pxh skills
@@ -276,7 +278,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         assert!(skills_out.contains(id), "Missing {id} in skills output");
     }
 
-    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive all 5 skills
+    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive all 7 game skills
     let all_agents: Vec<String> = [
         "claude-code",
         "codex",
@@ -309,6 +311,17 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
                 "Expected {skill_root}/{id}/SKILL.md to exist for game project"
             );
         }
+    }
+
+    // Server skills stay out of game projects; `pxh skills show` prints them when needed
+    for id in pxh::assets::SERVER_SKILLS {
+        assert!(global_tmp
+            .0
+            .join("skills")
+            .join(id)
+            .join("SKILL.md")
+            .exists());
+        assert!(!game_proj.0.join(".claude/skills").join(id).exists());
     }
 
     // Agents with skills: false must not receive fake skill folders
@@ -351,6 +364,64 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "origin.aiContent",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
+    }
+}
+
+#[test]
+fn test_engine_points_to_the_right_skill_and_show_prints_it() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+    let global = TempDir::new("pxh-skill-show-global");
+    let proj = TempDir::new("pxh-skill-show-proj");
+    fs::write(
+        proj.0.join("package.json"),
+        r#"{"dependencies":{"react":"19","@neondatabase/serverless":"1"}}"#,
+    )
+    .unwrap();
+    let plan = |prompt: &str| {
+        let action = EngineAction::Plan {
+            prompt: vec![prompt.into()],
+            budget: 6000,
+            no_baseline: true,
+        };
+        handle_engine(&proj.0, &global.0, action).unwrap();
+        handle_engine(&proj.0, &global.0, EngineAction::Resume { run: None }).unwrap()
+    };
+    let cmd = "`pxh skills show cloudflare-neon-api`";
+    assert!(plan("thêm chức năng đặt lịch và đăng nhập").contains(cmd));
+    assert!(!plan("thêm trang giới thiệu công ty").contains("pxh skills show"));
+
+    // Chưa chạy `pxh install` vẫn đọc được; bản riêng của project được ưu tiên.
+    let show = |id: &str| {
+        let action = SkillsAction::Show { id: id.into() };
+        handle_skills(&proj.0, &global.0, Some(action))
+    };
+    assert!(show("cloudflare-neon-api")
+        .unwrap()
+        .contains("booking_slots_pkey"));
+    let own = proj.0.join(".pxh/skills/cloudflare-neon-api");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), "ban rieng").unwrap();
+    assert_eq!(show("cloudflare-neon-api").unwrap(), "ban rieng");
+    for bad in ["khong-co", "", "../../secret", "a/b", "C:x"] {
+        assert!(show(bad).is_err(), "{bad} phải bị từ chối");
+    }
+}
+
+#[test]
+fn test_shared_skills_carry_no_private_project_details() {
+    // Các skill này rút từ dự án riêng: repo này công khai nên không được lộ tên hay địa chỉ.
+    for (id, content) in pxh::assets::SHARED_SPECIALIST_SKILLS {
+        let text = content.to_lowercase();
+        for private in [
+            ".onrender.com",
+            ".pages.dev",
+            ".vercel.app",
+            ".info.vn",
+            "d:\\",
+            "c:\\",
+        ] {
+            assert!(!text.contains(private), "{id} lộ \"{private}\"");
+        }
     }
 }
 

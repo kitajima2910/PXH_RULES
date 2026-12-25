@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::assets::{ADAPTER_MANIFESTS, SHARED_SPECIALIST_SKILLS};
+use crate::assets::{ADAPTER_MANIFESTS, SERVER_SKILLS, SHARED_SPECIALIST_SKILLS};
 use crate::error::{PxhError, Result};
 
 const START_MARKER: &str = "<!-- PXH-HMC:START -->";
@@ -177,7 +177,10 @@ pub fn sync_adapters(
                     .parent()
                     .and_then(|p| p.parent())
                 {
-                    for (skill_id, skill_content) in SHARED_SPECIALIST_SKILLS {
+                    for (skill_id, skill_content) in SHARED_SPECIALIST_SKILLS
+                        .iter()
+                        .filter(|(id, _)| !SERVER_SKILLS.contains(id))
+                    {
                         let rel = skills_root.join(skill_id).join("SKILL.md");
                         let dest_path = project_root.join(&rel);
                         if !written_dedicated_files.insert(dest_path.clone()) {

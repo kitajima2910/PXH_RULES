@@ -4,5 +4,6 @@ pub mod environment;
 pub mod npm_scripts;
 pub mod project;
 pub mod runner_select;
+pub mod skill_pick;
 pub mod skills;
 pub mod tools;

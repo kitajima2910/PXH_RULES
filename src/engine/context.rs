@@ -6,11 +6,12 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::assets::{CORE_RULES, PXH_HMC_MD, WORKFLOWS};
+use crate::assets::{CORE_RULES, PXH_HMC_MD, SHARED_SPECIALIST_SKILLS, WORKFLOWS};
 use crate::engine::intent::Classification;
 use crate::engine::repo::Ignored;
 use crate::engine::symbols::{self, Symbols};
 use crate::engine::words::count_terms;
+use crate::services::skill_pick;
 use crate::services::skills::DiscoveredSkill;
 
 pub const DEFAULT_TOKEN_BUDGET: usize = 6000;
@@ -928,10 +929,27 @@ pub fn compile(
         }
     }
 
-    // Skills: chỉ chọn khi mô tả/tên khớp term hoặc domain; tối đa 3.
+    // Skill chuyên môn: theo công nghệ của project và việc được giao.
+    for (id, reason) in skill_pick::pick(project_root, prompt) {
+        let Some((_, content)) = SHARED_SPECIALIST_SKILLS.iter().find(|(n, _)| *n == id) else {
+            continue;
+        };
+        let t = est_tokens(content.len());
+        full += t;
+        // Đọc riêng bằng `pxh skills show`, không lấy phần ngân sách dành cho mã nguồn.
+        items.push(ContextItem {
+            kind: "skill",
+            name: id.into(),
+            est_tokens: t,
+            reason: format!("{reason}; đọc: `pxh skills show {id}`"),
+            ranges: vec![],
+        });
+    }
+
+    // Skill khác: chỉ chọn khi mô tả/tên khớp term hoặc domain; tối đa 3.
     let mut skill_scores: Vec<(usize, &DiscoveredSkill)> = skills
         .iter()
-        .filter(|s| s.trusted)
+        .filter(|s| s.trusted && !skill_pick::is_managed(&s.id))
         .map(|s| {
             let hay = format!("{} {} {}", s.id, s.name, s.description).to_lowercase();
             let mut sc = terms.iter().filter(|t| hay.contains(t.as_str())).count();

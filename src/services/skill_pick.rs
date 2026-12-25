@@ -1,0 +1,352 @@
+//! Chọn skill chuyên môn theo công nghệ thật của project và nội dung đề. Không gọi model.
+//!
+//! Skill có trong `PICKS` không đi qua cách chấm điểm theo từ của Context Compiler: mô tả của chúng
+//! chứa các từ rất phổ biến ("đăng nhập", "tìm kiếm") nên sẽ bị gợi ý cho cả project PHP hay Python.
+
+use std::fs;
+use std::path::Path;
+
+struct Pick {
+    id: &'static str,
+    /// Dấu hiệu công nghệ trong manifest của project.
+    stack: &'static [&'static str],
+    stack_name: &'static str,
+    /// Tên công nghệ được nêu thẳng trong đề: đủ để chọn, kể cả khi project còn trống.
+    named: &'static [&'static str],
+    /// Việc mà skill giúp được; chỉ tính khi project đã có công nghệ đó.
+    topics: &'static [&'static str],
+}
+
+const API_TOPICS: &[&str] = &[
+    "api",
+    "endpoint",
+    "backend",
+    "server",
+    "database",
+    "cơ sở dữ liệu",
+    "đăng nhập",
+    "đăng ký",
+    "đăng xuất",
+    "mật khẩu",
+    "tài khoản",
+    "phân quyền",
+    "phiên",
+    "token",
+    "login",
+    "auth",
+    "session",
+    "đặt lịch",
+    "đặt chỗ",
+    "đặt sân",
+    "đặt phòng",
+    "đặt vé",
+    "đặt hàng",
+    "booking",
+    "phân trang",
+    "pagination",
+    "tìm kiếm",
+    "search",
+    "upload",
+    "tải lên",
+    "cors",
+    "migration",
+    "deploy",
+    "rate limit",
+    "spam",
+];
+
+const PICKS: &[Pick] = &[
+    Pick {
+        id: "cloudflare-neon-api",
+        stack: &[
+            "@neondatabase/serverless",
+            "\"wrangler\"",
+            "wrangler.toml",
+            "wrangler.json",
+        ],
+        stack_name: "Cloudflare/Neon",
+        named: &[
+            "cloudflare pages",
+            "cloudflare workers",
+            "cloudflare worker",
+            "neon postgres",
+            "pages functions",
+        ],
+        topics: API_TOPICS,
+    },
+    Pick {
+        id: "spring-supabase-api",
+        stack: &["spring-boot", "org.springframework.boot"],
+        stack_name: "Spring Boot",
+        named: &["spring boot"],
+        topics: API_TOPICS,
+    },
+    Pick {
+        id: "stylized-vfx",
+        stack: &["\"three\""],
+        stack_name: "Three.js",
+        named: &["three.js vfx", "vfx three.js"],
+        topics: &[
+            "hiệu ứng",
+            "vfx",
+            "effect",
+            "effects",
+            "particle",
+            "particles",
+            "shader",
+            "bloom",
+            "kiếm khí",
+            "vệt chém",
+            "vệt kiếm",
+            "vụ nổ",
+            "cháy nổ",
+            "tia lửa",
+            "tia sét",
+            "khói",
+            "phát sáng",
+            "explosion",
+            "trail",
+            "slash",
+            "trận pháp",
+            "hỏa cầu",
+            "cầu lửa",
+        ],
+    },
+    Pick {
+        id: "web-game-gameplay",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+        ],
+        stack_name: "game web",
+        named: &[
+            "game three.js",
+            "game web",
+            "game trình duyệt",
+            "browser game",
+            "three.js game",
+        ],
+        topics: &[
+            "game",
+            "gameplay",
+            "người chơi",
+            "nhân vật",
+            "kẻ địch",
+            "quái",
+            "boss",
+            "enemy",
+            "player",
+            "chiến đấu",
+            "đòn đánh",
+            "combat",
+            "camera",
+            "điều khiển",
+            "tay cầm",
+            "gamepad",
+            "cảm ứng",
+            "cần ảo",
+            "touch",
+            "joystick",
+            "va chạm",
+            "nhảy",
+            "màn chơi",
+            "level",
+            "độ khó",
+            "fps",
+            "giật",
+            "lag",
+            "hud",
+            "bot",
+        ],
+    },
+];
+
+/// Skill do module này quyết định; Context Compiler không tự chấm điểm chúng.
+pub fn is_managed(id: &str) -> bool {
+    PICKS.iter().any(|p| p.id == id)
+}
+
+/// Các dấu hiệu công nghệ của project và module con tối đa `depth` cấp.
+fn manifests(dir: &Path, depth: usize, out: &mut String) {
+    const FILES: &[&str] = &[
+        "package.json",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "wrangler.toml",
+        "wrangler.json",
+        "wrangler.jsonc",
+    ];
+    for f in FILES {
+        if let Ok(text) = fs::read_to_string(dir.join(f)) {
+            out.push_str(f);
+            out.push('\n');
+            out.push_str(&text);
+            out.push('\n');
+        }
+    }
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let skip = name.starts_with('.')
+            || ["node_modules", "target", "dist", "build", "vendor", "src"]
+                .contains(&name.as_str());
+        if !skip && e.file_type().is_ok_and(|t| t.is_dir()) {
+            manifests(&e.path(), depth - 1, out);
+        }
+    }
+}
+
+/// Chữ thường, mỗi từ cách nhau một dấu cách, có dấu cách ở hai đầu để khớp nguyên từ.
+fn padded(text: &str) -> String {
+    let words: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .map(|w| w.trim_matches('.').to_string())
+        .filter(|w| !w.is_empty())
+        .collect();
+    format!(" {} ", words.join(" "))
+}
+
+/// Bỏ dấu tiếng Việt của chữ thường.
+fn plain(text: &str) -> String {
+    const GROUPS: &[(&str, char)] = &[
+        ("àáảãạăằắẳẵặâầấẩẫậ", 'a'),
+        ("èéẻẽẹêềếểễệ", 'e'),
+        ("ìíỉĩị", 'i'),
+        ("òóỏõọôồốổỗộơờớởỡợ", 'o'),
+        ("ùúủũụưừứửữự", 'u'),
+        ("ỳýỷỹỵ", 'y'),
+        ("đ", 'd'),
+    ];
+    text.chars()
+        .map(|c| {
+            GROUPS
+                .iter()
+                .find(|(g, _)| g.contains(c))
+                .map_or(c, |(_, p)| *p)
+        })
+        .collect()
+}
+
+fn find<'a>(prompt: &str, words: &[&'a str]) -> Option<&'a str> {
+    // Model nhỏ hay viết lại đề không dấu. Chỉ so không dấu khi cả đề không có dấu, và chỉ với cụm từ:
+    // một từ bỏ dấu dễ trùng nghĩa khác.
+    let ascii = prompt.is_ascii();
+    words.iter().copied().find(|w| {
+        prompt.contains(&format!(" {w} "))
+            || ascii && w.contains(' ') && prompt.contains(&format!(" {} ", plain(w)))
+    })
+}
+
+/// Skill nên đọc cho đề này kèm lý do, nhiều nhất hai skill.
+pub fn pick(project_root: &Path, prompt: &str) -> Vec<(&'static str, String)> {
+    let prompt = padded(prompt);
+    let mut stack = String::new();
+    manifests(project_root, 2, &mut stack);
+    PICKS
+        .iter()
+        .filter_map(|p| {
+            if let Some(w) = find(&prompt, p.named) {
+                return Some((p.id, format!("đề nêu \"{w}\"")));
+            }
+            let has_stack = p.stack.iter().any(|s| stack.contains(s));
+            let topic = has_stack.then(|| find(&prompt, p.topics)).flatten()?;
+            Some((
+                p.id,
+                format!("project dùng {}, đề có \"{topic}\"", p.stack_name),
+            ))
+        })
+        .take(2)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::testdir::TempDir;
+
+    fn ids(files: &[(&str, &str)], prompt: &str) -> Vec<&'static str> {
+        let dir = TempDir::new("skill-pick");
+        for (name, text) in files {
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        pick(&dir, prompt).into_iter().map(|(id, _)| id).collect()
+    }
+
+    const NEON: (&str, &str) = (
+        "package.json",
+        r#"{"dependencies":{"react":"19","@neondatabase/serverless":"1"}}"#,
+    );
+    const THREE: (&str, &str) = ("package.json", r#"{"dependencies":{"three":"0.175"}}"#);
+    const POM: &str = "<artifactId>spring-boot-starter-parent</artifactId>";
+
+    #[test]
+    fn picks_by_stack_and_topic() {
+        assert_eq!(
+            ids(&[NEON], "Thêm đăng nhập bằng mật khẩu"),
+            ["cloudflare-neon-api"]
+        );
+        assert_eq!(
+            ids(&[("Backend/pom.xml", POM)], "thêm API ghi chú"),
+            ["spring-supabase-api"]
+        );
+        assert_eq!(ids(&[THREE], "làm vụ nổ đẹp hơn"), ["stylized-vfx"]);
+        assert_eq!(
+            ids(&[THREE], "thêm điều khiển cảm ứng cho điện thoại"),
+            ["web-game-gameplay"]
+        );
+        assert_eq!(
+            ids(&[THREE], "hiệu ứng khi trúng kẻ địch"),
+            ["stylized-vfx", "web-game-gameplay"]
+        );
+    }
+
+    #[test]
+    fn prompt_without_accents_still_matches_phrases() {
+        assert_eq!(
+            ids(&[NEON], "them dang nhap va phan trang"),
+            ["cloudflare-neon-api"]
+        );
+        assert_eq!(ids(&[THREE], "sua hieu ung kiem khi"), ["stylized-vfx"]);
+    }
+
+    #[test]
+    fn named_technology_is_enough_for_an_empty_project() {
+        assert_eq!(
+            ids(&[], "Tạo web bán hàng trên Cloudflare Pages"),
+            ["cloudflare-neon-api"]
+        );
+        assert_eq!(
+            ids(&[], "tạo REST API bằng Spring Boot"),
+            ["spring-supabase-api"]
+        );
+        assert_eq!(
+            ids(&[], "tạo game Three.js bắn súng"),
+            ["web-game-gameplay"]
+        );
+    }
+
+    #[test]
+    fn other_stacks_and_unrelated_work_get_nothing() {
+        let php = ("composer.json", r#"{"require":{"laravel/framework":"12"}}"#);
+        assert!(ids(&[php], "thêm đăng nhập và tìm kiếm").is_empty());
+        assert!(ids(&[], "thêm đăng nhập và tìm kiếm").is_empty());
+        assert!(ids(&[NEON], "đổi màu nút ở trang chủ").is_empty());
+        assert!(ids(&[THREE], "sửa chính tả trong README").is_empty());
+        // Từ nằm trong từ khác không tính: "capital" không phải "api", "robot" không phải "bot".
+        assert!(ids(&[NEON], "show capital letters").is_empty());
+        assert!(ids(&[THREE], "vẽ robot đứng yên").is_empty());
+        // Thư viện cài sẵn trong node_modules không phải công nghệ của project.
+        assert!(ids(&[("node_modules/x/package.json", NEON.1)], "thêm api").is_empty());
+    }
+}

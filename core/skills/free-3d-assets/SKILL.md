@@ -22,7 +22,7 @@ Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên
 | Đồ vật, cây, đá tả thực | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải qua API, xem mục 3 |
 | Vật liệu PBR | [ambientCG](https://ambientcg.com/), Poly Haven | CC0 | Tải bản 1K hoặc 2K |
 
-**Tuyệt đối không dùng model low-poly cho game**, dù miễn phí và nhẹ. Xét bằng mắt ở góc máy chơi: viền gãy khúc, lộ từng mặt phẳng, mảng màu phẳng không texture là low-poly, kể cả khi có 6.000 tam giác. Tên, tag hoặc `style` ghi low-poly thì loại ngay. Không có model đạt thì báo người dùng.
+**Tuyệt đối không dùng model low-poly cho game**, dù miễn phí và nhẹ. Xét bằng mắt ở góc máy chơi: viền gãy khúc, lộ từng mặt phẳng, mảng màu phẳng không texture là low-poly, kể cả khi có 6.000 tam giác. Ghép khối cầu, bầu dục, nón đã làm mịn thành người hay cây cũng không đạt. Tên, tag hoặc `style` ghi low-poly thì loại ngay. Chỉ kết luận "không có model đạt" sau khi đã thử ít nhất 3 từ khóa ở 2 nguồn; khi đó báo người dùng kèm từ khóa đã thử.
 
 Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Trộn hoạt hình với tả thực thì từng model đẹp vẫn ra cảnh xấu.
 
@@ -89,11 +89,26 @@ Poly Haven: `https://api.polyhaven.com/assets?type=models` liệt kê, `https://
 
 Nhân vật `high-detail` của Grab3D có 260.000–800.000 tam giác (bản có xương 300.000), không đưa thẳng vào game. Đồ vật `lightweight` thường 6.000–30.000, một hai cái thì được, đặt nhiều thì giảm. Model đã nằm trong mục tiêu thì để nguyên. Số trong bảng là mức nên hướng tới, không phải cớ để ra hình low-poly: thấy viền gãy khúc hay lộ mặt phẳng ở góc máy chơi thì giảm ít lại.
 
-**Phải hàn đỉnh trước khi giảm lưới** (`remove_doubles`). glTF tách đỉnh ở đường nối UV; giảm lưới mà không hàn thì mặt bị nứt. Chỉ dùng `merge_vertices=True` lúc import là chưa đủ: có model vẫn nứt. Chạy `blender -b --factory-startup -P reduce.py -- vao.glb ra.glb 20000` (không có `blender` trên PATH thì lấy đường dẫn đầy đủ từ `pxh tools`):
+**Game chạy trên điện thoại: tổng model và texture tải lần đầu tối đa 8 MB** (gợi ý: nhân vật chính 2,5 MB, đồ vật 0,5 MB). Sửa file nặng nhất trước. Đồ vật nặng vì texture: dùng 512 px (tảng đá Poly Haven 5,5 MB → 0,23 MB). Nhân vật có xương nặng vì lưới: texture 1024 px mặt vẫn đẹp (13,7 → 1,4 MB ở 25.000 tam giác), muốn nhẹ nữa thì giảm tam giác. Vật dùng chung vật liệu thì dùng chung một bộ texture. Lưu thành `asset-size.mjs`, chạy `node asset-size.mjs public 8`; vượt mức thì thoát với mã 1:
+
+```js
+import fs from 'node:fs';
+const [dir = 'public', max = '8'] = process.argv.slice(2), mb = n => (n / 1048576).toFixed(2) + ' MB';
+const files = fs.readdirSync(dir, { recursive: true }).map(String)
+  .filter(f => /\.(glb|gltf|bin|fbx|png|jpe?g|webp|ktx2|hdr|exr)$/i.test(f))
+  .map(f => [fs.statSync(dir + '/' + f).size, f]).sort((a, b) => b[0] - a[0]);
+const total = files.reduce((sum, [size]) => sum + size, 0), over = total > max * 1048576;
+for (const [size, f] of files.slice(0, 10)) console.log(mb(size), f);
+console.log(`${over ? 'VƯỢT' : 'Đạt'}: ${mb(total)} / ${max} MB, ${files.length} file`);
+process.exitCode = over ? 1 : 0;
+```
+
+**Phải hàn đỉnh trước khi giảm lưới** (`remove_doubles`). glTF tách đỉnh ở đường nối UV; giảm lưới mà không hàn thì mặt bị nứt. Chỉ dùng `merge_vertices=True` lúc import là chưa đủ: có model vẫn nứt. Chạy `blender -b --factory-startup -P reduce.py -- vao.glb ra.glb 20000 1024` (số cuối là cạnh texture lớn nhất; không có `blender` trên PATH thì lấy đường dẫn đầy đủ từ `pxh tools`):
 
 ```python
 import bpy, bmesh, sys
-src, dst, target = sys.argv[sys.argv.index("--") + 1:]
+src, dst, target, *rest = sys.argv[sys.argv.index("--") + 1:]
+max_px = int(rest[0]) if rest else 1024
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src, merge_vertices=True)
 meshes = [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.startswith("Icosphere")]
@@ -115,6 +130,11 @@ for o in meshes:
     mod.ratio = int(target) / total
     bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
     bpy.ops.object.modifier_apply(modifier=mod.name)
+for img in bpy.data.images:
+    w, h = img.size
+    if max(w, h) > max_px:
+        img.scale(max(1, w * max_px // max(w, h)), max(1, h * max_px // max(w, h)))
+        print("Texture:", img.name, w, "x", h, "->", *img.size)
 bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_image_format="WEBP")
 ```
 
@@ -125,5 +145,6 @@ bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_image_format
 1. Render cận mặt và toàn thân **trước và sau** khi tối ưu, mở ảnh ra xem: không nứt, không thủng, không mất texture.
 2. Đúng tỉ lệ (người khoảng 1,5–1,9 m), chân chạm đất, quay đúng hướng của game.
 3. Nhân vật: chạy thử từng hoạt ảnh. Đa số nhân vật Grab3D chỉ có `walk` và `run`, không có `idle` và không cử động được mặt; cần mặt cử động thì dùng Rocketbox.
-4. Mọi model trong project đều có dòng trong `ASSETS_LICENSE.md`.
-5. Kiểm tra trong game thật theo `threejs-visual-qa` và `h5-performance`.
+4. Game điện thoại: `asset-size.mjs` báo Đạt.
+5. Mọi model trong project đều có dòng trong `ASSETS_LICENSE.md`.
+6. Kiểm tra trong game thật theo `threejs-visual-qa` và `h5-performance`.

@@ -15,6 +15,6 @@ description: >-
 
 ## Asset & Export Standards
 - Clean topology, non-overlapping UVs khi bake, nhất quán scale (1 unit = 1m) và forward/up axis cho glTF/GLB.
-- **Tuyệt đối không xuất model low-poly cho game**: shade smooth, bo cạnh (bevel) hoặc subdivision cho viền cong, bake normal map từ bản chi tiết trước khi giảm lưới. Render ở góc máy chơi mà còn viền gãy khúc hay lộ mặt phẳng thì chưa đạt.
+- **Tuyệt đối không xuất model low-poly cho game**: shade smooth, bo cạnh (bevel) hoặc subdivision cho viền cong, bake normal map từ bản chi tiết trước khi giảm lưới. Render ở góc máy chơi mà còn viền gãy khúc hay lộ mặt phẳng thì chưa đạt. Bo tròn khối cơ bản rồi ghép thành nhân vật cũng chưa đạt: tìm model theo `free-3d-assets` trước.
 - Đóng gói PBR textures đúng kênh (BaseColor sRGB, Metallic/Roughness/Normal Linear), hỗ trợ Draco/meshopt khi target là H5/mobile.
 - Xuất GLB và chạy `Analyze → Implement → Render → Inspect → Critique → Improve` trên Three.js trước khi nghiệm thu.

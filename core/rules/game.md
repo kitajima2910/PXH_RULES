@@ -6,6 +6,9 @@
 - **TUYỆT ĐỐI KHÔNG dùng low-poly để làm game**: không tải, không tự dựng, không đề xuất, cả nhân vật, đồ vật lẫn cảnh nền.
   - Low-poly là **hình nhìn thấy ở góc máy chơi**: viền gãy khúc, mặt phẳng lộ từng tam giác (`flatShading`), khối hộp/nón/cầu ghép lại làm sản phẩm, mảng màu phẳng không có texture hay chi tiết bề mặt. Không xét theo số tam giác.
   - Vẫn được và nên giảm lưới để chạy nhanh, miễn là viền còn cong mịn, có normal mượt, texture hoặc normal map giữ chi tiết. LOD ở xa được dùng khi nhìn không ra.
+  - **Khối cơ bản đã bo tròn vẫn là không đạt**: nhân vật ghép từ khối cầu, bầu dục, con nhộng; cây là nón mịn chồng lên nhau; nhà là khối hộp bo cạnh. Nhân vật phải là một thân liền có tay, mặt, quần áo nhận ra được.
+  - Chỉ được nói "không có model phù hợp" sau khi đã thật sự tìm theo `free-3d-assets` với ít nhất 3 từ khóa ở 2 nguồn, và liệt kê từ khóa đã thử.
   - Khối xám chỉ để thử luật chơi, phải thay hết trước khi nghiệm thu hình ảnh.
   - Không tìm được model đạt thì báo người dùng, không lấy low-poly thay tạm. Project đang có sẵn low-poly: liệt kê ra và hỏi trước khi thay. Chỉ người dùng mới được bỏ quy tắc này.
+- **Game chạy trên điện thoại: model và texture tải lần đầu tối đa 8 MB**, trừ khi người dùng đặt mức khác. Đo bằng `asset-size.mjs` trong `free-3d-assets` trước khi báo xong; vượt thì xử lý file nặng nhất trước (đồ vật: thu nhỏ texture; nhân vật: giảm lưới), không đổi sang low-poly.
 - Tuân thủ quy trình `Analyze → Implement → Render → Inspect → Critique → Improve` và bắt buộc kiểm chứng hình ảnh thực tế (không tuyên bố đạt nếu chưa render và kiểm tra).

@@ -324,7 +324,9 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
     {
         let text = fs::read_to_string(game_proj.0.join(&path)).unwrap();
         let rules_file = text.contains("PXH-HMC Universal AI Engineering System");
-        assert!(!rules_file || text.contains(rule), "{path}");
+        for part in [rule, "kể cả khi đã bo tròn", "tối đa 8 MB"] {
+            assert!(!rules_file || text.contains(part), "{path}: {part}");
+        }
     }
     for id in [
         "threejs-game-artist",
@@ -361,7 +363,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         .join(".claude/skills/threejs-game-artist/SKILL.md")
         .exists());
     let claude = fs::read_to_string(tools_proj.0.join("CLAUDE.md")).unwrap();
-    assert!(!claude.contains("low-poly"));
+    assert!(!claude.contains("low-poly") && !claude.contains("8 MB"));
 }
 
 #[test]
@@ -390,6 +392,9 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "bmesh.ops.remove_doubles",
         "origin.aiContent",
         "m.style !== 'low-poly'",
+        "ít nhất 3 từ khóa ở 2 nguồn",
+        "tối đa 8 MB",
+        "img.scale(",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
     }

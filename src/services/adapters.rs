@@ -77,13 +77,13 @@ const ENGINE_FIRST: &str = "Khi được giao sửa lỗi hoặc làm tính năn
 /// khi nào dùng. Nằm trong YAML và TOML nên không có dấu nháy kép; định dạng skill cấm thẻ `<...>`.
 const HMC_DESCRIPTION: &str = "Sửa lỗi, làm tính năng, lập kế hoạch hoặc review code theo quy trình có kiểm chứng: tự chọn mức phù hợp (từ sửa nhanh đến đầy đủ), viết test, chạy kiểm tra thật rồi mới báo kết quả. Dùng: /pxh-hmc kèm mô tả việc cần làm.";
 
-/// `core/rules/game.md` không được chép vào project, nên quy tắc này phải nằm ngay trong file hướng dẫn
+/// `core/rules/game.md` không được chép vào project, nên các quy tắc này phải nằm ngay trong file hướng dẫn
 /// mà agent luôn nạp.
-const GAME_NO_LOW_POLY: &str = "\n7. **TUYỆT ĐỐI KHÔNG dùng low-poly để làm game**: không tải, không tự dựng, không đề xuất. Low-poly là hình nhìn thấy ở góc máy chơi (viền gãy khúc, lộ từng mặt phẳng, khối cơ bản ghép lại, mảng màu phẳng không chi tiết), không phải số tam giác: vẫn giảm lưới để chạy nhanh miễn là hình còn mịn. Không có model đạt thì báo người dùng, không lấy low-poly thay tạm.";
+const GAME_RULES: &str = "\n7. **TUYỆT ĐỐI KHÔNG dùng low-poly để làm game**: không tải, không tự dựng, không đề xuất. Low-poly là hình nhìn thấy ở góc máy chơi (viền gãy khúc, lộ từng mặt phẳng, khối cơ bản ghép lại **kể cả khi đã bo tròn**, mảng màu phẳng không chi tiết), không phải số tam giác: vẫn giảm lưới để chạy nhanh miễn là hình còn mịn. Phải tìm model theo skill `free-3d-assets` (ít nhất 3 từ khóa, 2 nguồn) trước khi nói là không có; không có thì báo người dùng, không lấy low-poly thay tạm.\n8. Game chạy trên điện thoại: model và texture tải lần đầu tối đa 8 MB (trừ khi người dùng đặt mức khác); đo trước khi báo xong, vượt thì thu nhỏ texture và giảm lưới của file nặng nhất.";
 
 fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     let game_rule = if project_type == "game" {
-        GAME_NO_LOW_POLY
+        GAME_RULES
     } else {
         ""
     };

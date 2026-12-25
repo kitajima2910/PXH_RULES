@@ -88,7 +88,7 @@ Lỗi đi xuyên vật: cho nhân vật chạy nhảy ngẫu nhiên hàng trăm 
 
 ## 6. Chạy mượt trên máy yếu
 
-Đặt ngân sách từ đầu và đo ở mỗi mốc, trên máy yếu nhất cần hỗ trợ. Gợi ý cho card đồ họa tích hợp ở 1080p: 60 FPS, lúc nặng nhất không dưới 45; tối đa 250 draw call và 600 nghìn tam giác; tải lần đầu dưới 25 MB.
+Đặt ngân sách từ đầu và đo ở mỗi mốc, trên máy yếu nhất cần hỗ trợ. Gợi ý cho card đồ họa tích hợp ở 1080p: 60 FPS, lúc nặng nhất không dưới 45; tối đa 250 draw call và 600 nghìn tam giác; tải lần đầu dưới 25 MB. Game cho điện thoại: model và texture tải lần đầu tối đa 8 MB.
 
 Nghẽn thường ở số điểm ảnh, không phải số vật thể: hạ độ nét khung 3D, giữ chữ và HUD bằng HTML nên vẫn nét.
 

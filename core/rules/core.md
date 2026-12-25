@@ -7,3 +7,4 @@
 - Phân biệt rõ Intent: khi người dùng chỉ yêu cầu `Ask`, `Analyze`, `Plan` hoặc `Review`, **không tự ý sửa code**.
 - Khi trình bày output, dùng dấu gạch nối `-` thay cho `—`.
 - Luôn verify thực tế sau khi sửa và ghi rõ trạng thái (`Verified` / `Partially Verified` / `Not Verified`).
+- Đồ tạm (repo clone, project thử, bản build) đặt trong thư mục tạm riêng của phiên, không rải vào Temp của hệ thống. Xong việc thì xóa những gì chính mình tạo; trước khi xóa phải kiểm tra còn thay đổi chưa lưu không.

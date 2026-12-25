@@ -714,6 +714,7 @@ pub fn focus_lines(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::testdir::TempDir;
 
     #[test]
     fn focus_lines_finds_failure_not_tail_summary() {
@@ -940,7 +941,7 @@ mod tests {
         if std::env::var_os("VIRTUAL_ENV").is_some() {
             return;
         }
-        let root = std::env::temp_dir().join(format!("pxh-venv-{}", std::process::id()));
+        let root = TempDir::new("venv");
         let bin = root.join(".venv").join(VENV_BIN);
         std::fs::create_dir_all(&bin).unwrap();
         let exe = |n: &str| bin.join(format!("{n}{}", std::env::consts::EXE_SUFFIX));
@@ -953,7 +954,6 @@ mod tests {
         assert!(venv_tool(&root, "cargo").is_none());
         let c = project_command(&root, "pytest");
         assert!(c.get_envs().any(|(k, v)| k == "VIRTUAL_ENV" && v.is_some()));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

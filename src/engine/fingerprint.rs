@@ -153,11 +153,11 @@ pub fn for_checks(root: &Path, checks: &[Check], tree_fp: &mut Option<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::testdir::TempDir;
 
     #[test]
     fn tree_changes_with_content_and_ignores_generated_files() {
-        let root = std::env::temp_dir().join(format!("pxh-fp-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = TempDir::new("fp");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/a.py"), "x = 1\n").unwrap();
         let a = tree(&root);
@@ -177,6 +177,5 @@ mod tests {
         assert_eq!(a, tree(&root), "khôi phục nội dung thì dấu vân tay trở lại");
         fs::write(root.join("src/b.py"), "").unwrap();
         assert_ne!(a, tree(&root), "thêm file mới cũng là thay đổi");
-        let _ = fs::remove_dir_all(&root);
     }
 }

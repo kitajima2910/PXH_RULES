@@ -1110,6 +1110,7 @@ pub fn render(ctx: &CompiledContext) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::testdir::TempDir;
 
     #[test]
     fn terms_dedupe_and_filter() {
@@ -1132,9 +1133,7 @@ mod tests {
 
     #[test]
     fn identifier_file_outranks_prose_for_soft_term() {
-        let root = std::env::temp_dir().join(format!("pxh-soft-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("soft");
         fs::write(
             root.join("math.rs"),
             "pub fn add(a: i32, b: i32) -> i32 { a - b }\n",
@@ -1148,7 +1147,6 @@ mod tests {
         let Sources { cands: c, .. } = score_sources(&root, &[], &["add".to_string()], "", false);
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].rel, "math.rs");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1164,9 +1162,7 @@ mod tests {
 
     #[test]
     fn file_named_in_prompt_is_selected_even_with_one_term() {
-        let root = std::env::temp_dir().join(format!("pxh-named-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("named");
         fs::write(
             root.join("durations.py"),
             "def format_seconds(t):\n    return t\n",
@@ -1184,7 +1180,6 @@ mod tests {
             c.iter().map(|x| &x.rel).collect::<Vec<_>>()
         );
         assert!(!c.iter().any(|x| x.rel == "other.py"));
-        let _ = fs::remove_dir_all(&root);
     }
 
     fn big_source() -> String {
@@ -1230,8 +1225,7 @@ mod tests {
 
     #[test]
     fn large_named_file_gets_excerpt_instead_of_being_dropped() {
-        let root = std::env::temp_dir().join(format!("pxh-big-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = TempDir::new("big");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src").join("state.rs"), big_source()).unwrap();
         let class = crate::engine::intent::classify("xem hàm ack_task trong src/state.rs", "tools");
@@ -1251,7 +1245,6 @@ mod tests {
         assert!(!item.ranges.is_empty(), "phải là trích đoạn");
         assert!(item.est_tokens < 1600, "{}", item.est_tokens);
         assert!(ctx.selected_tokens <= 3000);
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1262,9 +1255,7 @@ mod tests {
 
     #[test]
     fn docs_do_not_outrank_code() {
-        let root = std::env::temp_dir().join(format!("pxh-docw-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("docw");
         let body = "verify escalate flow verify escalate\n";
         fs::write(root.join("guide.md"), body.repeat(6)).unwrap();
         fs::write(
@@ -1281,14 +1272,11 @@ mod tests {
             "code phải đứng trước tài liệu: {:?}",
             c.iter().map(|x| (&x.rel, x.score)).collect::<Vec<_>>()
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn rare_identifier_in_content_bypasses_multi_term_requirement() {
-        let root = std::env::temp_dir().join(format!("pxh-ident-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("ident");
         fs::write(
             root.join("rangeutil.py"),
             "def inclusive_range(a, b):\n    return list(range(a, b))\n",
@@ -1301,7 +1289,6 @@ mod tests {
         let Sources { cands: c, .. } = score_sources(&root, &terms, &[], p, false);
         assert!(c.iter().any(|x| x.rel == "rangeutil.py"));
         assert!(!c.iter().any(|x| x.rel == "noise.py"));
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1317,9 +1304,7 @@ mod tests {
         ));
         // Prompt quá ngắn thì không kết luận.
         assert!(!is_prompt_copy("fix", "fix"));
-        let root = std::env::temp_dir().join(format!("pxh-pc-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("pc");
         fs::write(root.join("PROMPT.txt"), p).unwrap();
         fs::write(
             root.join("coupons.py"),
@@ -1333,13 +1318,11 @@ mod tests {
             "{:?}",
             c.iter().map(|x| &x.rel).collect::<Vec<_>>()
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     /// Project JS mà gần như file nào cũng có `const`/`config`, chỉ một file định nghĩa hàm cần sửa.
-    fn js_project(name: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("pxh-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+    fn js_project(name: &str) -> TempDir {
+        let root = TempDir::new(name);
         fs::create_dir_all(root.join("lib")).unwrap();
         fs::create_dir_all(root.join("tests")).unwrap();
         for i in 0..14 {
@@ -1362,9 +1345,7 @@ mod tests {
 
     #[test]
     fn new_name_brings_in_its_closest_relatives() {
-        let root = std::env::temp_dir().join(format!("pxh-similar-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("similar");
         for i in 0..12 {
             fs::write(
                 root.join(format!("noise{i}.rs")),
@@ -1417,7 +1398,6 @@ mod tests {
             .ranges
             .iter()
             .any(|r| r[0] <= line && line + 3 <= r[1]));
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1435,7 +1415,6 @@ mod tests {
         assert!(ctx.items.iter().any(|i| i.name == "lib/fish.js"));
         let none = compile_for(&root, "sửa mật khẩu bắt đầu bằng chữ số");
         assert!(render(&none).contains("CẢNH BÁO"));
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1466,7 +1445,6 @@ mod tests {
         let ctx = compile_for(&root, "Sửa lỗi ISO 8601 nhận tuần 0");
         let first = ctx.items.iter().find(|i| i.kind == "source").unwrap();
         assert_eq!(first.name, "lib/isISO8601.js");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1474,7 +1452,7 @@ mod tests {
         let root = js_project("ignored");
         let git = std::process::Command::new("git")
             .args(["init", "-q"])
-            .current_dir(&root)
+            .current_dir(&*root)
             .status();
         if !git.is_ok_and(|s| s.success()) {
             return;
@@ -1509,13 +1487,11 @@ mod tests {
             "{got:?}"
         );
         assert!(names("Sửa parseWeek trong es/parse.js").contains(&"es/parse.js".into()));
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn moderate_top_file_is_given_whole() {
-        let root = std::env::temp_dir().join(format!("pxh-top-whole-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = TempDir::new("top-whole");
         fs::create_dir_all(root.join("src")).unwrap();
         let body = "        $row = $arrValues; // ghi de ban ghi\n".repeat(140);
         fs::write(
@@ -1526,7 +1502,6 @@ mod tests {
         let ctx = compile_for(&root, "Sửa lỗi Row::select()");
         let item = ctx.items.iter().find(|i| i.name == "src/Row.php").unwrap();
         assert!(item.est_tokens > MAX_FULL_FILE_TOKENS && item.ranges.is_empty());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1555,7 +1530,6 @@ mod tests {
             compile_for(&root, "Sửa data.json").large_files[0],
             "data.json"
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1591,7 +1565,6 @@ mod tests {
         for other in ["lib/finder.d.ts", "GUIDE.md"] {
             assert!(at(other).is_none_or(|i| i > leaf), "{other}");
         }
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1629,7 +1602,6 @@ mod tests {
             .map(|i| i.name.as_str())
             .collect();
         assert!(sources.contains(&"lib/camera.js"), "{sources:?}");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

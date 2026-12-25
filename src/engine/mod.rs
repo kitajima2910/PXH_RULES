@@ -24,6 +24,8 @@ pub mod repo;
 pub mod state;
 pub mod symbols;
 pub mod testcount;
+#[cfg(test)]
+mod testdir;
 pub mod unittest_focus;
 pub mod verify;
 pub mod words;

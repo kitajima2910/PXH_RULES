@@ -882,12 +882,10 @@ mod tests {
     use super::*;
     use crate::engine::intent::classify;
     use crate::engine::plan::decompose;
+    use crate::engine::testdir::TempDir;
 
-    fn tmp(name: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("pxh-state-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
-        p
+    fn tmp(name: &str) -> TempDir {
+        TempDir::new(&format!("state-{name}"))
     }
 
     fn make_run(root: &Path) -> Run {
@@ -1037,7 +1035,7 @@ mod tests {
         let git = |args: &[&str]| {
             std::process::Command::new("git")
                 .args(args)
-                .current_dir(&root)
+                .current_dir(&*root)
                 .output()
                 .is_ok_and(|o| o.status.success())
         };

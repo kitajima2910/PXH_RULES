@@ -4,3 +4,4 @@
 - Phân tầng kiểm thử: Unit Test -> Integration Test -> E2E / Visual QA.
 - Khi debug web/app: kiểm tra console errors, network failures, layout responsive và screenshot thực tế nếu có capability.
 - Phân biệt rõ kết quả: `Verified`, `Partially Verified`, `Not Verified`; không bỏ qua test thất bại.
+- Test có tạo file hoặc thư mục tạm phải tự xóa, kể cả khi test thất bại (Drop, `finally`, `afterEach`, `tmp_path`). Chạy xong bộ test, thư mục tạm không được có thêm mục mới.

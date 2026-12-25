@@ -348,10 +348,11 @@ pub fn runnable(tasks: &[Task]) -> Vec<&Task> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::testdir::TempDir;
 
     #[test]
     fn report_mentions_the_changelog() {
-        let root = std::env::temp_dir().join(format!("pxh-changelog-{}", std::process::id()));
+        let root = TempDir::new("changelog");
         std::fs::create_dir_all(root.join("docs")).unwrap();
         std::fs::write(root.join("docs/versions.rst"), "x").unwrap();
         let told = |prompt: &str| {
@@ -364,14 +365,11 @@ mod tests {
         assert!(told("thêm tham số strict cho chunked"));
         assert!(told("sửa lỗi chunked"));
         assert!(!told("review chunked"));
-        std::fs::remove_dir_all(&root).unwrap();
     }
     use crate::engine::intent::classify;
 
-    fn tmp_empty() -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!("pxh-plan-{}", std::process::id()));
-        std::fs::create_dir_all(&p).unwrap();
-        p
+    fn tmp_empty() -> TempDir {
+        TempDir::new("plan")
     }
 
     #[test]

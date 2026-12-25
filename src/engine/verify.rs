@@ -499,6 +499,7 @@ fn symlink_denied(output: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::testdir::TempDir;
 
     #[test]
     fn denied_symlinks_are_recognized() {
@@ -585,8 +586,7 @@ mod tests {
 
     #[test]
     fn file_checks_use_real_filesystem() {
-        let root = std::env::temp_dir().join(format!("pxh-verify-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = TempDir::new("verify");
         fs::write(root.join("a.txt"), "hello world").unwrap();
         assert!(
             run_check(
@@ -626,6 +626,5 @@ mod tests {
             )
             .passed
         );
-        let _ = fs::remove_dir_all(&root);
     }
 }

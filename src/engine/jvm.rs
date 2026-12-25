@@ -498,6 +498,7 @@ mod tests {
     use super::*;
     use crate::engine::exec::{focus_lines, headline};
     use crate::engine::testcount::ran_no_tests;
+    use crate::engine::testdir::TempDir;
 
     const MAVEN: &str = "[INFO] Running a.FooTest\n[ERROR] Tests run: 3, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 1.6 s <<< FAILURE! -- in a.FooTest\n[ERROR] a.FooTest.parses(String, boolean)[2] -- Time elapsed: 0.009 s <<< FAILURE!\norg.opentest4j.AssertionFailedError: \n\nexpected: true\n but was: false\n\tat org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)\n\tat a.FooTest.parses(FooTest.java:93)\n\tat a.Other.x(Other.java:1)\n\n[ERROR] a.FooTest.adds -- Time elapsed: 0.001 s <<< ERROR!\njava.lang.NullPointerException: x\n\tat a.Foo.add(Foo.java:7)\n\n[INFO] \n[ERROR] Failures: \n[ERROR]   FooTest.parses:93 \nexpected: true\n[INFO] \n[ERROR] Tests run: 1109, Failures: 2, Errors: 0, Skipped: 0\n[INFO] BUILD FAILURE\n[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin\n";
 
@@ -593,8 +594,7 @@ mod tests {
         let case = |f: &str| {
             format!("<testcase name=\"[1] 1\" classname=\"a.T\"><failure>E: x\n\tat app//a.T.{f}(T.java:1)\n</failure></testcase>")
         };
-        let root = std::env::temp_dir().join(format!("pxh-gradle-same-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = TempDir::new("gradle-same");
         let dir = root.join("build/test-results/test");
         fs::create_dir_all(&dir).unwrap();
         let xml = format!("<testsuite>{}{}</testsuite>", case("sub"), case("old"));
@@ -616,7 +616,6 @@ mod tests {
             "<testcase name=\"n\" classname=\"a.T\"><failure>E</failure></testcase>".repeat(120);
         fs::write(dir.join("TEST-a.T.xml"), many).unwrap();
         assert_eq!(heads("").len(), 120);
-        fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             unescape("a&#10;b&#x10ffff;&#zz; &amp;#1;"),
             "a\nb\u{10ffff}&#zz; &#1;"
@@ -626,8 +625,7 @@ mod tests {
     #[test]
     fn gradle_reports_give_the_values() {
         let xml = "<testsuite><testcase name=\"zero()\" classname=\"a.T\" time=\"0\"/>\n<testcase name=\"adds()\" classname=\"a.T\" time=\"0.05\">\n<failure message=\"m\" type=\"E\">E: expected: &lt;5&gt; but was: &lt;-1&gt;\n\tat app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:569)\n\tat app//a.T.adds(T.java:7)\n</failure>\n</testcase></testsuite>";
-        let root = std::env::temp_dir().join(format!("pxh-gradle-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = TempDir::new("gradle");
         let dir = root.join("app/build/test-results/testDebugUnitTest");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("TEST-a.T.xml"), xml).unwrap();
@@ -642,7 +640,6 @@ mod tests {
         assert!(!f.contains("Assertions.java") && !f.contains("zero"), "{f}");
         // Báo cáo của lần chạy trước không phải lỗi của lần này.
         assert!(gradle_failures(&root, SystemTime::now() + hour, "").is_empty());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

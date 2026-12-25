@@ -19,7 +19,8 @@ Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên
 | Thư viện hoạt ảnh; nhân vật cách điệu có bề mặt mịn (**bỏ qua các bộ low-poly** của trang này) | [Quaternius](https://quaternius.com/) | Đa số CC0; vài bộ mới là QAL (xem trang từng bộ) | Link Google Drive hoặc itch.io: nhờ người dùng tải |
 | Người thật, mặt cử động (chớp mắt, cười, nói), nhẹ | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT | FBX `*_facial.fbx` + thư mục `Textures` trên GitHub |
 | Người thật tùy chỉnh dáng, tóc, quần áo, hơn 200 hoạt ảnh | [Ara 3D Gen](https://ara3dgen.com/characters/) | Mã nguồn MIT, dữ liệu nhân vật CC0 | Người dùng bấm tải GLB; `npx ara3d` là chương trình ngoài, phải hỏi trước khi chạy |
-| Đồ vật, cây, đá tả thực | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải qua API, xem mục 3 |
+| Đồ vật, đá, gốc cây tả thực (**không lấy cây to**: một cây tới 17 triệu tam giác, 905 MB) | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải bằng `poly-haven.mjs`, xem mục 3 |
+| Cây | Grab3D `tier: lightweight` | CC0 | Như trên |
 | Vật liệu PBR | [ambientCG](https://ambientcg.com/), Poly Haven | CC0 | Tải bản 1K hoặc 2K |
 
 **Tuyệt đối không dùng model low-poly cho game**, dù miễn phí và nhẹ. Xét bằng mắt ở góc máy chơi: viền gãy khúc, lộ từng mặt phẳng, mảng màu phẳng không texture là low-poly, kể cả khi có 6.000 tam giác. Ghép khối cầu, bầu dục, nón đã làm mịn thành người hay cây cũng không đạt. Tên, tag hoặc `style` ghi low-poly thì loại ngay. Chỉ kết luận "không có model đạt" sau khi đã thử ít nhất 3 từ khóa ở 2 nguồn; khi đó báo người dùng kèm từ khóa đã thử.
@@ -71,7 +72,45 @@ for (const m of hit.slice(0, 12)) {
 console.log(hit.length + ' kết quả');
 ```
 
-Poly Haven: `https://api.polyhaven.com/assets?type=models` liệt kê, `https://api.polyhaven.com/files/<id>` trả link. Lấy `gltf["1k"].gltf.url` và tải đủ mọi file trong `include` theo đúng đường dẫn con. API bắt buộc có `User-Agent` là tên ứng dụng; không đưa tên hay email người dùng vào.
+**Xem dung lượng trước khi tải, với mọi nguồn.** File trên 30 MB thì không tải: chọn model khác. Giảm lưới một model vài triệu tam giác có thể treo Blender hơn 10 phút mà hình vẫn hỏng.
+
+Poly Haven: lưu thành `poly-haven.mjs`. `node poly-haven.mjs "mossy rock"` để tìm, `node poly-haven.mjs --get boulder_01` để tải vào `.asset-cache/ph/`; model quá nặng bị từ chối, không sửa mức chặn để lách. API bắt buộc có `User-Agent` là tên ứng dụng; không đưa tên hay email người dùng vào.
+
+```js
+import fs from 'node:fs';
+import path from 'node:path';
+const MAX_TRIS = 200000, MAX_MB = 30, get = process.argv[2] === '--get', arg = process.argv[get ? 3 : 2];
+const load = async url => {
+  const res = await fetch(url, { headers: { 'User-Agent': 'game-asset-fetch/1.0' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
+  return res;
+};
+const all = await (await load('https://api.polyhaven.com/assets?type=models')).json();
+if (!get) {
+  const words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean), want = words(arg);
+  const hit = Object.entries(all).filter(([id, a]) => want.every(w => words([id, ...a.tags, ...a.categories].join(' ')).includes(w)));
+  const ok = hit.filter(([, a]) => a.polycount <= MAX_TRIS).sort((a, b) => a[1].polycount - b[1].polycount);
+  for (const [id, a] of ok.slice(0, 15)) console.log(`${id} | ${a.polycount} tam giác | https://polyhaven.com/a/${id}`);
+  console.log(`${ok.length} dùng được, ${hit.length - ok.length} quá nặng (đã ẩn)`);
+} else {
+  if (!Object.hasOwn(all, arg)) throw new Error('Không có model ' + arg);
+  const { url, size, include } = (await (await load('https://api.polyhaven.com/files/' + arg)).json()).gltf['1k'].gltf;
+  const files = [[arg + '.gltf', { url, size }], ...Object.entries(include)];
+  const mb = files.reduce((sum, [, f]) => sum + f.size, 0) / 1048576, tris = all[arg].polycount;
+  if (tris > MAX_TRIS || mb > MAX_MB) {
+    console.error(`KHÔNG TẢI ${arg}: ${tris} tam giác, ${mb.toFixed(1)} MB. Chọn model khác; cần cây thì tìm ở Grab3D.`);
+    process.exit(1);
+  }
+  const root = path.resolve('.asset-cache/ph', arg);
+  for (const [name, f] of files) {
+    const to = path.resolve(root, name);
+    if (!to.startsWith(root + path.sep)) throw new Error('Đường dẫn lạ: ' + name);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, Buffer.from(await (await load(f.url)).arrayBuffer()));
+  }
+  console.log(`Đã tải ${arg}: ${tris} tam giác, ${mb.toFixed(1)} MB -> ${root}`);
+}
+```
 
 - Số tam giác trong danh mục là của bản đầy đủ; bản có xương và bản `light` khác số. Đếm lại trên file đã tải rồi mới báo.
 - Xem ảnh thumbnail trước khi tải và chọn theo hình, không chọn theo tên. Hình lộ mặt phẳng, viền gãy khúc thì bỏ.
@@ -145,6 +184,6 @@ bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_image_format
 1. Render cận mặt và toàn thân **trước và sau** khi tối ưu, mở ảnh ra xem: không nứt, không thủng, không mất texture.
 2. Đúng tỉ lệ (người khoảng 1,5–1,9 m), chân chạm đất, quay đúng hướng của game.
 3. Nhân vật: chạy thử từng hoạt ảnh. Đa số nhân vật Grab3D chỉ có `walk` và `run`, không có `idle` và không cử động được mặt; cần mặt cử động thì dùng Rocketbox.
-4. Game điện thoại: `asset-size.mjs` báo Đạt.
+4. Game điện thoại: `asset-size.mjs` báo Đạt, và khung nặng nhất không quá 300 nghìn tam giác (`frame-budget.js` trong `h5-performance`).
 5. Mọi model trong project đều có dòng trong `ASSETS_LICENSE.md`.
 6. Kiểm tra trong game thật theo `threejs-visual-qa` và `h5-performance`.

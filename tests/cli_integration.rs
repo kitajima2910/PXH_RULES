@@ -324,7 +324,13 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
     {
         let text = fs::read_to_string(game_proj.0.join(&path)).unwrap();
         let rules_file = text.contains("PXH-HMC Universal AI Engineering System");
-        for part in [rule, "kể cả khi đã bo tròn", "tối đa 8 MB"] {
+        for part in [
+            rule,
+            "kể cả khi đã bo tròn",
+            "tối đa 8 MB",
+            "300 nghìn tam giác",
+            "trên 30 MB thì không tải",
+        ] {
             assert!(!rules_file || text.contains(part), "{path}: {part}");
         }
     }
@@ -395,6 +401,8 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "ít nhất 3 từ khóa ở 2 nguồn",
         "tối đa 8 MB",
         "img.scale(",
+        "MAX_TRIS = 200000, MAX_MB = 30",
+        "to.startsWith(root + path.sep)",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
     }

@@ -81,7 +81,24 @@ ON CONFLICT (key) DO UPDATE SET
 RETURNING hits
 ```
 
-Đăng nhập cần ba bộ đếm: mọi lần thử theo IP (`CF-Connecting-IP`), lần sai theo IP, lần sai toàn hệ thống (chặn kẻ đổi IP liên tục). Đăng ký cũng phải giới hạn.
+**Tăng bộ đếm TRƯỚC khi so mật khẩu, rồi xét con số câu lệnh trả về.** Đọc bộ đếm, so mật khẩu, sai mới tăng là SAI dù câu SQL đúng: 60 lần đoán gửi cùng lúc đều đọc thấy 0 và đều lọt.
+
+```js
+// file: login-limit.js
+/** `check` so mật khẩu, trả true khi đúng. Kết quả: 'ok' | 'wrong' (401) | 'limited' (429). */
+export async function limitedLogin(db, ip, check) {
+  const hit = async (key) => (await db.query(HIT_SQL, [key, 900])).rows[0].hits // HIT_SQL = hit.sql
+  if ((await hit(`try:${ip}`)) > 30) return 'limited' // mọi lần thử, kể cả đúng
+  const fails = [[`fail:${ip}`, 10], ['fail:all', 1000]] // giữ chỗ trước như một lần sai
+  for (const [key, max] of fails) if ((await hit(key)) > max) return 'limited'
+  if (!(await check())) return 'wrong'
+  // Đúng thì trả lại lượt vừa giữ. Không xóa cả bộ đếm: kẻ dò sẽ xóa được bằng tài khoản của chính họ.
+  for (const [key] of fails) await db.query('UPDATE rate_limits SET hits = hits - 1 WHERE key = $1 AND hits > 0', [key])
+  return 'ok'
+}
+```
+
+Ba bộ đếm: mọi lần thử theo IP (`CF-Connecting-IP`), lần sai theo IP, lần sai toàn hệ thống (chặn kẻ đổi IP liên tục; chỉnh số theo lượng người dùng thật). Chỉ khóa theo tên đăng nhập thì người khác khóa được tài khoản của nạn nhân. Đăng ký cũng phải giới hạn.
 
 ## 5. Đặt chỗ, giữ hàng: không trùng
 
@@ -147,7 +164,7 @@ export const toQuery = (raw) => raw.normalize('NFD').replace(/\p{M}/gu, '').repl
 2. **Tích hợp với database**: chỉ chạy khi có `DATABASE_URL`, trên nhánh thử của Neon; tự tạo dữ liệu có tiền tố riêng và tự xóa, không dựa vào dữ liệu mẫu.
 3. **E2E bằng Playwright**: giả lập API trong từng test, nên chạy được trong CI mà không cần bí mật. Kiểm cả 390 px và 1280 px, không cuộn ngang.
 
-Bắt buộc có test cho: không đăng nhập (401), đọc/sửa/xóa của người khác (404), hai người đặt cùng chỗ (một 201, một 409), phiên hết hạn, vượt giới hạn thử.
+Bắt buộc có test cho: không đăng nhập (401), đọc/sửa/xóa của người khác (404), hai người đặt cùng chỗ (một 201, một 409), phiên hết hạn, vượt giới hạn thử khi gửi lần lượt **và khi gửi 60 lần sai cùng lúc** (`Promise.all`: số lần nhận 401 không được vượt giới hạn).
 
 ## 9. Deploy
 

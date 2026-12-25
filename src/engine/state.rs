@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,9 @@ pub struct Run {
     /// Thứ project cần mà máy chưa có, kèm lệnh cài (xem `services::environment`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// Skill đã được mở bằng `pxh skills show` từ lúc tạo plan. Nằm ở file riêng cạnh state.
+    #[serde(skip)]
+    pub skills_read: Vec<String>,
     pub tasks: Vec<Task>,
     pub escalations: u32,
     pub events: Vec<String>,
@@ -909,28 +913,47 @@ pub fn save(project_root: &Path, run: &mut Run) -> Result<PathBuf> {
     Ok(dest)
 }
 
+fn latest_id(dir: &Path) -> Option<String> {
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|n| n.strip_suffix(".json"))
+                .map(String::from)
+        })
+        .max()
+}
+
+fn skills_file(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.skills"))
+}
+
+/// Ghi nhận skill vừa được mở cho run mới nhất. Ghi nối vào file riêng thay vì state: lệnh này hay
+/// chạy song song với lệnh `engine` khác và không được ghi đè kết quả của lệnh đó. Lỗi thì bỏ qua,
+/// vì đọc skill vẫn phải chạy được khi chưa có run hay thư mục chỉ đọc.
+pub fn note_skill_read(project_root: &Path, skill: &str) {
+    let dir = runs_dir(project_root);
+    let Some(id) = latest_id(&dir).filter(|id| valid_id(id)) else {
+        return;
+    };
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(skills_file(&dir, &id))
+    {
+        let _ = f.write_all(format!("{skill}\n").as_bytes());
+    }
+}
+
 pub fn load(project_root: &Path, id: Option<&str>) -> Result<Run> {
     let dir = runs_dir(project_root);
     let id = match id {
         Some(i) => i.to_string(),
-        None => {
-            let mut names: Vec<String> = fs::read_dir(&dir)
-                .map_err(|_| {
-                    PxhError::Validation("chưa có run nào (chạy `pxh engine plan <prompt>`)".into())
-                })?
-                .flatten()
-                .filter_map(|e| {
-                    e.file_name()
-                        .to_str()
-                        .and_then(|n| n.strip_suffix(".json"))
-                        .map(String::from)
-                })
-                .collect();
-            names.sort();
-            names.pop().ok_or_else(|| {
-                PxhError::Validation("chưa có run nào (chạy `pxh engine plan <prompt>`)".into())
-            })?
-        }
+        None => latest_id(&dir).ok_or_else(|| {
+            PxhError::Validation("chưa có run nào (chạy `pxh engine plan <prompt>`)".into())
+        })?,
     };
     if !valid_id(&id) {
         return Err(PxhError::Validation(format!("run id không hợp lệ: {id}")));
@@ -956,6 +979,9 @@ pub fn load(project_root: &Path, id: Option<&str>) -> Result<Run> {
     for t in run.tasks.iter_mut().filter(|t| is_review_title(&t.title)) {
         t.verified = false;
     }
+    run.skills_read = fs::read_to_string(skills_file(&dir, &id))
+        .map(|t| t.lines().map(String::from).collect())
+        .unwrap_or_default();
     run.refresh_staleness(project_root);
     Ok(run)
 }
@@ -1120,6 +1146,7 @@ mod tests {
             files_before: BTreeMap::new(),
             environment: None,
             no_test_runner: false,
+            skills_read: vec![],
             tasks: decompose(&c, root),
             escalations: 0,
             events: vec![],

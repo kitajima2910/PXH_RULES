@@ -428,7 +428,11 @@ pub fn handle_skills(
             let report = audit_external_candidate(&candidate);
             Ok(serde_json::to_string_pretty(&report)?)
         }
-        Some(SkillsAction::Show { id }) => read_skill(project_root, global_dir, &id),
+        Some(SkillsAction::Show { id }) => {
+            let text = read_skill(project_root, global_dir, &id)?;
+            crate::engine::state::note_skill_read(project_root, &id);
+            Ok(text)
+        }
         _ => {
             let skills = discover_skills(project_root, global_dir)?;
             let mut lines = vec![format!("Discovered {} skill(s):", skills.len())];

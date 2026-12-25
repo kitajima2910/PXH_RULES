@@ -30,7 +30,7 @@ Hai skill cho phần server không được chép vào project:
 - `spring-supabase-api` (REST API Spring Boot với Supabase)
 
 ### Tự chọn skill
-`pxh engine plan` tự chọn trong bốn skill `web-game-gameplay`, `stylized-vfx`, `cloudflare-neon-api`, `spring-supabase-api`, nhiều nhất hai skill mỗi lần. Một skill được chọn khi project dùng đúng công nghệ (đọc từ `package.json`, `pom.xml`, `build.gradle`, `wrangler.*`, sâu tối đa 2 cấp thư mục) **và** đề nói về việc skill đó giúp được, hoặc khi đề nêu thẳng tên công nghệ ("Spring Boot", "Cloudflare Pages"). Engine in lệnh `pxh skills show <id>` để AI đọc; lệnh này chạy được với mọi agent, kể cả agent không hỗ trợ thư mục skill và project chưa sync. Mức `fix` (một lỗi đơn lẻ) không in gợi ý này để giữ quy trình ngắn.
+`pxh engine plan` tự chọn trong bốn skill `web-game-gameplay`, `stylized-vfx`, `cloudflare-neon-api`, `spring-supabase-api`, nhiều nhất hai skill mỗi lần. Một skill được chọn khi project dùng đúng công nghệ (đọc từ `package.json`, `pom.xml`, `build.gradle`, `wrangler.*`, sâu tối đa 2 cấp thư mục) **và** đề nói về việc skill đó giúp được, hoặc khi đề nêu thẳng tên công nghệ ("Spring Boot", "Cloudflare Pages"). Engine in lệnh `pxh skills show <id>` để AI đọc; lệnh này chạy được với mọi agent, kể cả agent không hỗ trợ thư mục skill và project chưa sync. Tới bước viết code mà skill chưa được mở bằng lệnh này, engine nhắc lại ngay đầu bước (chỉ nhắc, không chặn); việc đã mở được ghi ở `.pxh/runs/<run>.skills`. Mức `fix` (một lỗi đơn lẻ) không in gợi ý này để giữ quy trình ngắn.
 
 `pxh skills show <id>` ưu tiên bản riêng của project ở `.pxh/skills/<id>/SKILL.md`, rồi tới bản có sẵn trong `pxh`.
 

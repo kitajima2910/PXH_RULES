@@ -461,6 +461,31 @@ fn skill_note(items: &[String]) -> Option<String> {
     })
 }
 
+/// Tới bước viết code mà skill được chọn chưa được mở: gợi ý in lúc tạo plan dễ bị bỏ qua.
+fn unread_skill_reminder(r: &Run) -> Option<String> {
+    let writing = crate::engine::plan::runnable(&r.tasks)
+        .iter()
+        .any(|t| crate::engine::plan::is_write_step(&t.title));
+    if r.is_short() || !writing {
+        return None;
+    }
+    let cmds: Vec<String> = r
+        .context
+        .items
+        .iter()
+        .filter_map(|i| i.strip_prefix("skill:"))
+        .filter(|id| crate::services::skill_pick::is_managed(id))
+        .filter(|id| !r.skills_read.iter().any(|s| s == id))
+        .map(|id| format!("`pxh skills show {id}`"))
+        .collect();
+    (!cmds.is_empty()).then(|| {
+        format!(
+            "CHƯA ĐỌC SKILL. Trước khi viết code, chạy {} rồi đối chiếu thiết kế và test với các mục liên quan (đã viết code thì soát lại theo đó).",
+            cmds.join(" và ")
+        )
+    })
+}
+
 /// Task kế tiếp cần làm. `with_context` = in kèm danh sách context (chỉ cần một lần mỗi phiên).
 fn render_next(r: &Run, with_context: bool) -> String {
     if r.is_short() || r.is_plan_doc() {
@@ -499,6 +524,8 @@ fn render_next(r: &Run, with_context: bool) -> String {
         );
         l.extend(stale.iter().map(|id| format!("- `pxh engine verify {id}`")));
     }
+    let reminder = unread_skill_reminder(r);
+    l.extend(reminder.iter().map(|m| format!("\n{m}")));
     for t in ready {
         l.push(format!(
             "\n>> {} ({}, tier {}, đã thử {} lần)",
@@ -520,7 +547,7 @@ fn render_next(r: &Run, with_context: bool) -> String {
     if !with_context {
         return l.join("\n");
     }
-    if let Some(note) = skill_note(&r.context.items) {
+    if let Some(note) = skill_note(&r.context.items).filter(|_| reminder.is_none()) {
         l.push(format!("\n{note}"));
     }
     if r.context.no_source_match {
@@ -688,12 +715,15 @@ fn render_plan_doc(r: &Run, with_context: bool) -> String {
     l.join("\n")
 }
 
-/// Quy trình ngắn: in luôn bước kế tiếp để không phải gọi thêm `resume`.
+/// Quy trình ngắn: in luôn bước kế tiếp để không phải gọi thêm `resume`. Quy trình dài: chỉ nhắc
+/// skill chưa đọc, vì model hay `complete` nhiều bước liền mà không `resume`.
 fn then_next(r: &Run) -> String {
     if r.level == "fix" || r.is_plan_doc() {
         format!("\n\n{}", render_next(r, false))
     } else {
-        String::new()
+        unread_skill_reminder(r)
+            .map(|m| format!("\n\n{m}"))
+            .unwrap_or_default()
     }
 }
 
@@ -762,6 +792,7 @@ pub fn handle_engine(
                 } else {
                     None
                 },
+                skills_read: vec![],
                 no_test_runner: !class.read_only
                     && crate::services::engineering::detect_test_runner(project_root).is_none(),
                 tasks,

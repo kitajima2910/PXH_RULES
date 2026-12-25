@@ -368,6 +368,67 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
 }
 
 #[test]
+fn test_engine_reminds_unread_skill_when_writing_code() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+    let global = TempDir::new("pxh-skill-remind-global");
+    let proj = TempDir::new("pxh-skill-remind-proj");
+    fs::write(
+        proj.0.join("package.json"),
+        r#"{"dependencies":{"@neondatabase/serverless":"1"}}"#,
+    )
+    .unwrap();
+    let engine = |a: EngineAction| handle_engine(&proj.0, &global.0, a).unwrap();
+    let resume = || engine(EngineAction::Resume { run: None });
+    let show = |id: &str| {
+        let action = SkillsAction::Show { id: id.into() };
+        handle_skills(&proj.0, &global.0, Some(action))
+    };
+    // Chưa có run nào: đọc skill vẫn chạy và không tạo gì trong project.
+    show("cloudflare-neon-api").unwrap();
+    assert!(!proj.0.join(".pxh").exists());
+
+    engine(EngineAction::Plan {
+        prompt: vec!["thêm chức năng đặt sân và đăng nhập".into()],
+        budget: 6000,
+        no_baseline: true,
+    });
+    let reminder = "CHƯA ĐỌC SKILL";
+    assert!(!resume().contains(reminder), "chưa tới bước viết code");
+
+    // Làm liền các bước trước Implement mà không `resume`: output của `complete` phải tự nhắc.
+    let mut last = String::new();
+    for _ in 0..8 {
+        let run = pxh::engine::state::load(&proj.0, None).unwrap();
+        let next = pxh::engine::plan::runnable(&run.tasks)[0].clone();
+        if pxh::engine::plan::is_write_step(&next.title) {
+            break;
+        }
+        last = engine(EngineAction::Complete {
+            task: next.id,
+            note: "đã xác định phạm vi và cách kiểm thử cho phần đặt sân".into(),
+            run: None,
+        });
+    }
+    assert!(last.contains(reminder), "{last}");
+    let text = resume();
+    assert_eq!(
+        text.matches("pxh skills show cloudflare-neon-api").count(),
+        1
+    );
+    assert!(text.find(reminder) < text.find(">> "), "{text}");
+
+    // Mở skill khác thì vẫn nhắc; mở đúng skill thì thôi, và state của run không bị ghi lại.
+    show("spring-supabase-api").unwrap();
+    assert!(resume().contains(reminder));
+    let id = pxh::engine::state::load(&proj.0, None).unwrap().id;
+    let state = proj.0.join(format!(".pxh/runs/{id}.json"));
+    let before = fs::read_to_string(&state).unwrap();
+    show("cloudflare-neon-api").unwrap();
+    assert_eq!(fs::read_to_string(&state).unwrap(), before);
+    assert!(!resume().contains(reminder));
+}
+
+#[test]
 fn test_engine_points_to_the_right_skill_and_show_prints_it() {
     use pxh::engine::cli::{handle_engine, EngineAction};
     let global = TempDir::new("pxh-skill-show-global");

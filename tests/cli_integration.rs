@@ -393,6 +393,21 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
     }
+
+    // Mỗi chốt là một lỗi đã gặp thật khi cho AI làm API theo skill này.
+    let (_, api) = SHARED_SPECIALIST_SKILLS
+        .iter()
+        .find(|(id, _)| *id == "cloudflare-neon-api")
+        .unwrap();
+    for guard in [
+        "Tăng bộ đếm TRƯỚC khi so mật khẩu",
+        "export async function limitedCode",
+        "chỉ tính lần sai",
+        r"!v.includes('\0')",
+        r"chuỗi có `\u0000` trả 400",
+    ] {
+        assert!(api.contains(guard), "Skill mất chốt: {guard}");
+    }
 }
 
 #[test]

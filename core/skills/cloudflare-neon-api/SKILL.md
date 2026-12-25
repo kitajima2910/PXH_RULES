@@ -50,12 +50,20 @@ Biến bí mật nằm trong `.env.local` (không commit) và trong cấu hình 
 ## 2. Luật cho mọi endpoint
 
 - Kiểm tra tham số trước khi mở kết nối database. Giới hạn độ dài mọi trường, `limit` và kích thước body.
+- Mọi chuỗi từ người dùng (body, query, cursor đã giải mã) qua `text()` dưới đây trước khi vào SQL. Postgres không nhận ký tự NUL: gửi `"a\u0000b"` là câu lệnh lỗi và API trả 500.
 - Truy vấn luôn dùng tham số `$1`; tên bảng và cột chỉ lấy từ hằng số trong mã.
 - Lọc theo người dùng **ngay trong câu SQL** (`WHERE id = $1 AND user_id = $2`). Của người khác thì trả 404, không trả 403, để không lộ là có tồn tại.
 - Giá tiền, quyền, id người dùng tính ở server; không tin số do trình duyệt gửi.
 - Lỗi trả mã ngắn cố định (`{ "error": "slot_taken" }`); chi tiết chỉ ghi vào log.
 - Không để endpoint thử nghiệm (xóa hết dữ liệu, đăng nhập demo, nạp dữ liệu mẫu) mở trên production. Cần thì chặn bằng quyền admin **và** một biến môi trường không đặt ở production.
 - Dữ liệu cá nhân, phiên: `cache-control: no-store`.
+
+```js
+// file: text.js
+/** Trả lại chuỗi hợp lệ, hoặc null thì trả 400. So với `null`, vì chuỗi rỗng có thể hợp lệ khi `min` = 0. */
+export const text = (v, max, min = 1) =>
+  typeof v === 'string' && v.length >= min && v.length <= max && !v.includes('\0') ? v : null
+```
 
 ## 3. Đăng nhập và phiên
 
@@ -99,6 +107,21 @@ export async function limitedLogin(db, ip, check) {
 ```
 
 Ba bộ đếm: mọi lần thử theo IP (`CF-Connecting-IP`), lần sai theo IP, lần sai toàn hệ thống (chặn kẻ đổi IP liên tục; chỉnh số theo lượng người dùng thật). Chỉ khóa theo tên đăng nhập thì người khác khóa được tài khoản của nạn nhân. Đăng ký cũng phải giới hạn.
+
+**Nhập mã (quà tặng, giảm giá, mời): chỉ tính lần sai.** Bộ đếm "mọi lần thử" ở trên chỉ dành cho đăng nhập; đem dùng cho nhập mã là chặn nhầm khách có nhiều mã thật. Vẫn giữ chỗ trước, mã có thật thì trả lại:
+
+```js
+// file: code-limit.js
+/** `find` trả null khi mã không tồn tại. `key` theo người dùng, vd. `code:${userId}`. */
+export async function limitedCode(db, key, find, max = 10) {
+  if ((await db.query(HIT_SQL, [key, 900])).rows[0].hits > max) return { limited: true } // 429
+  const found = await find()
+  if (found) await db.query('UPDATE rate_limits SET hits = hits - 1 WHERE key = $1 AND hits > 0', [key])
+  return { limited: false, found } // found = null: 404
+}
+```
+
+Mã có thật nhưng hết hạn, hết lượt hay đã dùng không phải là dò mã: trả lại lượt như mã đúng. Mã xác thực (OTP) thì khác: mỗi mã chỉ cho sai vài lần rồi hủy mã.
 
 ## 5. Đặt chỗ, giữ hàng: không trùng
 
@@ -164,7 +187,7 @@ export const toQuery = (raw) => raw.normalize('NFD').replace(/\p{M}/gu, '').repl
 2. **Tích hợp với database**: chỉ chạy khi có `DATABASE_URL`, trên nhánh thử của Neon; tự tạo dữ liệu có tiền tố riêng và tự xóa, không dựa vào dữ liệu mẫu.
 3. **E2E bằng Playwright**: giả lập API trong từng test, nên chạy được trong CI mà không cần bí mật. Kiểm cả 390 px và 1280 px, không cuộn ngang.
 
-Bắt buộc có test cho: không đăng nhập (401), đọc/sửa/xóa của người khác (404), hai người đặt cùng chỗ (một 201, một 409), phiên hết hạn, vượt giới hạn thử khi gửi lần lượt **và khi gửi 60 lần sai cùng lúc** (`Promise.all`: số lần nhận 401 không được vượt giới hạn).
+Bắt buộc có test cho: không đăng nhập (401), đọc/sửa/xóa của người khác (404), hai người đặt cùng chỗ (một 201, một 409), phiên hết hạn, vượt giới hạn thử khi gửi lần lượt **và khi gửi 60 lần sai cùng lúc** (`Promise.all`: số lần nhận 401 không được vượt giới hạn), nhập 30 mã đúng liên tiếp không bị chặn, chuỗi có `\u0000` trả 400 ở mọi endpoint nhận chuỗi.
 
 ## 9. Deploy
 

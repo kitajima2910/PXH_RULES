@@ -14,6 +14,8 @@ use crate::engine::game;
 use crate::engine::jvm;
 use crate::engine::plan_doc;
 use crate::engine::repo::Stamps;
+use crate::engine::shot;
+use crate::engine::state::skills_opened;
 use crate::engine::testcount::{ran_no_tests, NO_TESTS_HINT};
 use crate::services::engineering::{audit_project_docs, detect_test_runners, TestRunnerInfo};
 use crate::services::npm_scripts;
@@ -57,6 +59,19 @@ pub enum Check {
     /// Hai ảnh chụp và kết luận so bản hiện tại với bản qua Blender.
     BlenderCompare {
         dir: String,
+        /// Engine mở được game trên máy này: chỉ nhận ảnh do engine chụp.
+        #[serde(default)]
+        measured: bool,
+    },
+    /// Engine tự mở game và đếm tam giác ở khung nặng nhất, tính cả bóng đổ.
+    GameTriangles {
+        dir: String,
+        max: u64,
+    },
+    /// Skill phải được mở bằng `pxh skills show` trước khi viết code.
+    SkillsRead {
+        run: String,
+        ids: Vec<String>,
     },
     Command {
         program: String,
@@ -91,8 +106,18 @@ impl Check {
             | Check::FileContains { .. }
             | Check::PlanFile { .. }
             | Check::GameAudio
-            | Check::BlenderCompare { .. } => false,
+            | Check::BlenderCompare { .. }
+            | Check::GameTriangles { .. }
+            | Check::SkillsRead { .. } => false,
         }
+    }
+
+    /// Check của phần bắt buộc khi làm game: lời báo lỗi là danh sách việc còn thiếu.
+    pub fn lists_all_problems(&self) -> bool {
+        matches!(
+            self,
+            Check::GameAudio | Check::BlenderCompare { .. } | Check::GameTriangles { .. }
+        )
     }
 
     pub fn label(&self) -> String {
@@ -104,6 +129,8 @@ impl Check {
             Check::PlanFile { path } => format!("plan_file:{path}"),
             Check::GameAudio => "game_audio".into(),
             Check::BlenderCompare { .. } => "blender_compare".into(),
+            Check::GameTriangles { max, .. } => format!("game_triangles:{max}"),
+            Check::SkillsRead { ids, .. } => format!("skills_read:{}", ids.join(",")),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
         }
     }
@@ -342,11 +369,36 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             game::audio_problems(project_root),
             "đủ file mp3 thật và mã có nạp; tiếng hay hay dở thì người dùng phải nghe",
         ),
-        Check::BlenderCompare { dir } => listed_evidence(
-            check,
-            game::compare_problems(project_root, dir),
-            "có hai ảnh cùng cỡ và kết luận; engine không tự đánh giá được ảnh nào đẹp hơn",
-        ),
+        Check::BlenderCompare { dir, measured } => {
+            let mut l = game::compare_problems(project_root, dir);
+            if *measured {
+                l.extend(shot::pair_problems(project_root, dir));
+            }
+            listed_evidence(
+                check,
+                l,
+                if *measured {
+                    "hai ảnh do engine chụp trong game, khác nhau nhìn thấy được, có kết luận; engine không tự đánh giá được ảnh nào đẹp hơn"
+                } else {
+                    "có hai ảnh cùng cỡ và kết luận; engine không tự chụp nên không biết ảnh có phải từ trong game, cũng không đánh giá được ảnh nào đẹp hơn"
+                },
+            )
+        }
+        Check::GameTriangles { dir, max } => match shot::triangles(project_root, dir, *max) {
+            Ok(good) => listed_evidence(check, vec![], &good),
+            Err(problems) => listed_evidence(check, problems, ""),
+        },
+        Check::SkillsRead { run, ids } => {
+            let opened = skills_opened(project_root, run);
+            let missing = ids.iter().filter(|id| !opened.contains(id));
+            listed_evidence(
+                check,
+                missing
+                    .map(|id| format!("chưa mở skill `{id}`: chạy `pxh skills show {id}` và đọc trước khi thiết kế"))
+                    .collect(),
+                "đã mở đủ skill; engine không biết nội dung có được làm theo hay không",
+            )
+        }
         Check::Command { program, args } => {
             exec_evidence(check, project_root, program, args, COMMAND_TIMEOUT)
         }

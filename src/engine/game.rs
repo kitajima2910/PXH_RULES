@@ -15,6 +15,9 @@ use crate::engine::plan::{is_write_step, Task};
 use crate::engine::verify::{safe_join, Check};
 use crate::services::skill_pick::{find, padded};
 
+/// Mức chung cho game chạy trên điện thoại.
+const MAX_TRIANGLES: u64 = 300_000;
+
 /// Nhạc nền, môi trường, hành động chính, giao diện.
 const MIN_SOUNDS: usize = 4;
 const SCOPE_AC: &str = "Không thêm dependency/feature ngoài yêu cầu";
@@ -126,11 +129,57 @@ const NO_BLENDER: &[&str] = &[
     "without blender",
 ];
 
+const TREES: &[&str] = &[
+    "cây",
+    "cây cối",
+    "rừng",
+    "khu rừng",
+    "cánh rừng",
+    "tree",
+    "trees",
+    "forest",
+    "jungle",
+    "woods",
+];
+
+const OTHER_ENGINES: &[&str] = &["godot", "unity", "unreal"];
+const DESKTOP: &[&str] = &["máy tính", "desktop", "pc", "laptop"];
+const MOBILE: &[&str] = &["điện thoại", "mobile", "phone", "android", "ios", "di động"];
+
 /// Phần bắt buộc của đề này.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Needs {
     pub sound: bool,
     pub blender: bool,
+    /// Engine mở được game để tự chụp và đo.
+    pub measured: bool,
+    pub triangles: Option<u64>,
+    /// Skill phải mở trước khi thiết kế.
+    pub skills: Vec<&'static str>,
+}
+
+/// Mức người dùng nêu trong đề: "500 nghìn tam giác", "tối đa 400.000 tam giác", "500k triangles".
+fn stated_triangles(prompt: &str) -> Option<u64> {
+    let words: Vec<&str> = prompt.split_whitespace().collect();
+    let at = words
+        .iter()
+        .enumerate()
+        .position(|(i, w)| *w == "tam" && words.get(i + 1) == Some(&"giác") || *w == "triangles")?;
+    let unit = |w: &str| match w {
+        "nghìn" | "ngàn" | "k" => Some(1000),
+        "triệu" => Some(1_000_000),
+        _ => None,
+    };
+    let last = *words.get(at.checked_sub(1)?)?;
+    let (number, times) = match unit(last) {
+        Some(u) => (*words.get(at.checked_sub(2)?)?, u),
+        None => match last.strip_suffix('k') {
+            Some(n) => (n, 1000),
+            None => (last, 1),
+        },
+    };
+    let n: u64 = number.replace('.', "").parse().ok()?;
+    n.checked_mul(times).filter(|n| *n >= 1000)
 }
 
 /// "làm một con game 3D", "make a small game": làm cả game.
@@ -195,13 +244,26 @@ fn is_game(prompt: &str, project_type: &str, root: &Path, pkg: &Value) -> bool {
                 || fs::read_to_string(root.join("README.md")).is_ok_and(|t| says(&t)))
 }
 
-/// `blender`: máy có Blender chạy được.
+/// Game web mở được bằng trình duyệt.
+fn runs_in_browser(prompt: &str, root: &Path) -> bool {
+    find(prompt, OTHER_ENGINES).is_none()
+        && !root.join("project.godot").exists()
+        && !root.join("ProjectSettings").exists()
+        && !fs::read_dir(root).is_ok_and(|d| {
+            d.flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "uproject"))
+        })
+}
+
+/// `blender`: máy có Blender chạy được. `can_measure`: máy mở được game để đo, chỉ hỏi khi cần vì phải
+/// chạy thử Node.
 pub fn needs(
     prompt: &str,
     class: &Classification,
     project_type: &str,
     root: &Path,
     blender: bool,
+    can_measure: &dyn Fn() -> bool,
 ) -> Needs {
     let p = padded(prompt);
     if class.read_only || class.intent != "Build" || class.level == "quick" || is_tweak(&p) {
@@ -227,9 +289,26 @@ pub fn needs(
     let is_3d = find(&p, &["2d"]).is_none()
         && (has_dep(&pkg, &["three", "@babylonjs/core", "@react-three/fiber"])
             || find(&p, &["3d", "three.js", "threejs", "blender"]).is_some());
+    let shows = looks && is_3d;
+    let measured = shows && runs_in_browser(&p, root) && can_measure();
+    let limit = stated_triangles(&p)
+        .or_else(|| read_json(&root.join(".pxh/config.json"))["maxTriangles"].as_u64());
+    let desktop_only = find(&p, DESKTOP).is_some() && find(&p, MOBILE).is_none();
+    let mut skills = Vec::new();
+    if shows {
+        skills.push("free-3d-assets");
+        if find(&p, TREES).is_some() {
+            skills.push("game-trees");
+        }
+    }
     Needs {
         sound: !other_format && find(&p, NO_SOUND).is_none(),
-        blender: blender && looks && is_3d && find(&p, NO_BLENDER).is_none(),
+        blender: blender && shows && find(&p, NO_BLENDER).is_none(),
+        measured,
+        triangles: limit
+            .or((!desktop_only).then_some(MAX_TRIANGLES))
+            .filter(|_| measured),
+        skills,
     }
 }
 
@@ -240,19 +319,42 @@ pub fn compare_dir(run: &str) -> String {
 
 /// Gắn tiêu chí và check vào bước viết code.
 pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
-    if !needs.sound && !needs.blender {
+    let Some(write) = tasks.iter().position(|t| is_write_step(&t.title)) else {
+        return;
+    };
+    if !needs.skills.is_empty() {
+        // Đọc ở bước lập kế hoạch: tới lúc viết code thì đã chọn tự dựng hình khối.
+        let at = tasks[..write]
+            .iter()
+            .position(|t| t.title.contains("Plan"))
+            .unwrap_or(write.saturating_sub(1));
+        let t = &mut tasks[at];
+        let cmds: Vec<String> = needs
+            .skills
+            .iter()
+            .map(|id| format!("`pxh skills show {id}`"))
+            .collect();
+        t.acceptance.push(format!("BẮT BUỘC đọc trước khi thiết kế: {}. Chọn nguồn model theo đó rồi mới viết code: cây, nhân vật, nhà KHÔNG tự ghép từ nón, cầu, hộp", cmds.join(" và ")));
+        t.checks.push(Check::SkillsRead {
+            run: run.into(),
+            ids: needs.skills.iter().map(|s| s.to_string()).collect(),
+        });
+    }
+    let names: Vec<&str> = [
+        (needs.sound, "âm thanh mp3"),
+        (needs.blender, "so hình Blender"),
+        (needs.triangles.is_some(), "giới hạn tam giác"),
+    ]
+    .iter()
+    .filter_map(|(on, n)| on.then_some(*n))
+    .collect();
+    if names.is_empty() {
         return;
     }
-    let Some(t) = tasks.iter_mut().find(|t| is_write_step(&t.title)) else {
-        return;
-    };
-    let names = match (needs.sound, needs.blender) {
-        (true, true) => "Âm thanh mp3 và so hình Blender",
-        (true, false) => "Âm thanh mp3",
-        _ => "So hình Blender",
-    };
+    let names = names.join(", ");
+    let t = &mut tasks[write];
     for a in t.acceptance.iter_mut().filter(|a| *a == SCOPE_AC) {
-        *a = format!("{SCOPE_AC}. {names} nêu dưới đây LÀ một phần của yêu cầu, dù người dùng không nhắc tới; không được bỏ với lý do \"người dùng không yêu cầu\"");
+        *a = format!("{SCOPE_AC}. Phần {names} nêu dưới đây LÀ một phần của yêu cầu, dù người dùng không nhắc tới; không được bỏ với lý do \"người dùng không yêu cầu\"");
     }
     if needs.sound {
         t.acceptance.push(format!("BẮT BUỘC có âm thanh: đọc `pxh skills show game-audio`, có ít nhất {MIN_SOUNDS} file `.mp3` thật (nhạc nền, môi trường, hành động chính, giao diện) và game phát chúng đúng lúc. Chưa có file thì dùng tiếng CC0 hoặc tiếng tổng hợp của skill đó"));
@@ -260,8 +362,23 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
     }
     if needs.blender {
         let dir = compare_dir(run);
-        t.acceptance.push(format!("BẮT BUỘC so hình Blender cho phần hình quan trọng nhất: đọc `pxh skills show blender-pipeline`, làm thêm một bản qua Blender headless, chụp hai bản trong game ở cùng góc máy rồi lưu `{dir}/hien-tai.png` và `{dir}/blender.png` (cùng cỡ). MỞ HAI ẢNH RA XEM, sau đó ghi `{dir}/ket-luan.md` có dòng `Chọn: blender` hoặc `Chọn: hiện tại` kèm lý do nhìn thấy trong ảnh. Bản Blender kém hơn thì giữ bản cũ, vẫn đạt"));
-        t.checks.push(Check::BlenderCompare { dir });
+        let shoot = if needs.measured {
+            format!("làm thêm một bản qua Blender headless. Để engine chụp trong game: khi game đang dùng bản hiện tại chạy `pxh engine shot hien-tai`, đổi đường dẫn model sang file từ Blender rồi chạy `pxh engine shot blender` (cần góc riêng thì thêm `--path \"?...\"`, cùng một góc gần vật đó cho cả hai lần). Ảnh lưu ở `{dir}/`; ảnh tự dựng bằng Blender, ảnh chưa đổi model hoặc hai ảnh gần như giống nhau đều bị từ chối")
+        } else {
+            format!("làm thêm một bản qua Blender headless, chụp hai bản trong game ở cùng góc máy rồi lưu `{dir}/hien-tai.png` và `{dir}/blender.png` (cùng cỡ)")
+        };
+        t.acceptance.push(format!("BẮT BUỘC so hình Blender cho phần hình quan trọng nhất: đọc `pxh skills show blender-pipeline`, {shoot}. MỞ HAI ẢNH RA XEM, sau đó ghi `{dir}/ket-luan.md` có dòng `Chọn: blender` hoặc `Chọn: hiện tại` kèm lý do nhìn thấy trong ảnh. Bản Blender kém hơn thì giữ bản cũ, vẫn đạt"));
+        t.checks.push(Check::BlenderCompare {
+            dir,
+            measured: needs.measured,
+        });
+    }
+    if let Some(max) = needs.triangles {
+        t.acceptance.push(format!("Khung nặng nhất tối đa {max} tam giác, TÍNH CẢ BÓNG ĐỔ. Engine tự mở game và đo khi verify; muốn xem trước thì chạy `pxh engine shot do`. Báo cáo dùng số engine đo, không dùng số ước tính hay `renderer.info` mặc định"));
+        t.checks.push(Check::GameTriangles {
+            dir: compare_dir(run),
+            max,
+        });
     }
 }
 
@@ -393,7 +510,7 @@ mod tests {
 
     fn ask(d: &Path, prompt: &str) -> (bool, bool) {
         let pt = crate::services::project::detect_project_context(d).project_type;
-        let n = needs(prompt, &classify(prompt, &pt), &pt, d, true);
+        let n = needs(prompt, &classify(prompt, &pt), &pt, d, true, &|| true);
         (n.sound, n.blender)
     }
 
@@ -467,7 +584,7 @@ mod tests {
             (true, false)
         );
         let p = "thêm cảnh hang động";
-        assert!(!needs(p, &classify(p, "game"), "game", &d, false).blender);
+        assert!(!needs(p, &classify(p, "game"), "game", &d, false, &|| true).blender);
         for f in ["a.ogg", "b.ogg"] {
             fs::write(d.join(f), "x").unwrap();
         }
@@ -483,6 +600,9 @@ mod tests {
         let all = Needs {
             sound: true,
             blender: true,
+            measured: true,
+            triangles: Some(300_000),
+            skills: vec!["free-3d-assets"],
         };
         apply(&mut tasks, &Needs::default(), "r1");
         assert_eq!(tasks.len(), plain.len());
@@ -490,8 +610,19 @@ mod tests {
         let t = tasks.iter().find(|t| is_write_step(&t.title)).unwrap();
         assert!(t.checks.contains(&Check::GameAudio));
         assert!(t.checks.contains(&Check::BlenderCompare {
-            dir: ".pxh/runs/r1-so-hinh".into()
+            dir: ".pxh/runs/r1-so-hinh".into(),
+            measured: true,
         }));
+        assert!(t.checks.contains(&Check::GameTriangles {
+            dir: ".pxh/runs/r1-so-hinh".into(),
+            max: 300_000,
+        }));
+        assert!(!t
+            .checks
+            .iter()
+            .any(|c| matches!(c, Check::SkillsRead { .. })));
+        let plan = tasks.iter().find(|t| t.title.contains("Plan")).unwrap();
+        assert!(matches!(&plan.checks[..], [Check::SkillsRead { run, .. }] if run == "r1"));
         let text = t.acceptance.join("\n");
         assert!(text.contains("LÀ một phần của yêu cầu"), "{text}");
         assert!(text.contains("game-audio") && text.contains("blender-pipeline"));
@@ -499,6 +630,47 @@ mod tests {
         assert!(others
             .zip(&plain)
             .all(|(a, _)| !a.checks.contains(&Check::GameAudio)));
+    }
+
+    #[test]
+    fn triangle_limits_and_skills_follow_the_request() {
+        let d = project(THREE_GAME);
+        let get = |p: &str, can: bool| needs(p, &classify(p, "game"), "game", &d, true, &|| can);
+        let n = get("thêm cảnh khu rừng có ngôi nhà", true);
+        assert_eq!(n.triangles, Some(300_000));
+        assert_eq!(n.skills, ["free-3d-assets", "game-trees"]);
+        assert_eq!(get("thêm nhân vật mới", true).skills, ["free-3d-assets"]);
+        assert!(get("thêm vật phẩm hồi máu", true).skills.is_empty());
+        for (p, max) in [
+            (
+                "thêm cảnh hang động, tối đa 500 nghìn tam giác",
+                Some(500_000),
+            ),
+            ("thêm cảnh hang động dưới 400.000 tam giác", Some(400_000)),
+            ("add a cave scene, max 250k triangles", Some(250_000)),
+            ("thêm cảnh hang động gồm 1 triệu tam giác", Some(1_000_000)),
+            ("thêm cảnh hang động có hình tam giác", Some(300_000)),
+            ("thêm cảnh hang động cho bản máy tính", None),
+            (
+                "thêm cảnh hang động cho máy tính và điện thoại",
+                Some(300_000),
+            ),
+            ("thêm cảnh hang động trong Unity", None),
+        ] {
+            assert_eq!(get(p, true).triangles, max, "{p}");
+        }
+        // Máy không mở được game: vẫn đòi so hình như cũ, không đòi số đo.
+        let n = get("thêm cảnh hang động", false);
+        assert_eq!((n.blender, n.measured, n.triangles), (true, false, None));
+        fs::create_dir_all(d.join(".pxh")).unwrap();
+        fs::write(
+            d.join(".pxh/config.json"),
+            r#"{"projectType":"game","maxTriangles":800000}"#,
+        )
+        .unwrap();
+        assert_eq!(get("thêm cảnh hang động", true).triangles, Some(800_000));
+        fs::write(d.join("project.godot"), "").unwrap();
+        assert!(!get("thêm cảnh hang động", true).measured);
     }
 
     fn mp3(seed: u8) -> Vec<u8> {

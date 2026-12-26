@@ -567,7 +567,19 @@ impl Run {
                             .is_some_and(|b| baseline::is_preexisting(e, b))
             });
         let all_pass = old_only || results.iter().all(|e| e.passed);
-        let failing = results.iter().find(|e| !e.passed).cloned();
+        let mut failing = results.iter().find(|e| !e.passed).cloned();
+        // Nêu hết phần còn thiếu trong một lần, để không tốn mỗi lượt thử cho một phần.
+        if let Some(f) = &mut failing {
+            let first = results.iter().position(|e| !e.passed).unwrap_or(0);
+            for (e, _) in results
+                .iter()
+                .zip(&checks)
+                .skip(first + 1)
+                .filter(|(e, c)| !e.passed && c.lists_all_problems())
+            {
+                f.excerpt.push_str(&format!("\n{}", e.excerpt));
+            }
+        }
         // Cả bộ đã pass thì không còn gì phải ghi chú.
         if results
             .iter()
@@ -668,6 +680,12 @@ impl Run {
                     t.verified = false;
                     t.fingerprint = None;
                     msg = format!("{task_id}: DONE (attested - không có gì để kiểm)");
+                } else if checks.iter().all(|c| matches!(c, Check::SkillsRead { .. })) {
+                    // Mở tài liệu ra đọc không chứng minh được bước này làm đúng.
+                    t.status = Status::Done;
+                    t.verified = false;
+                    t.fingerprint = None;
+                    msg = format!("{task_id}: DONE (attested - đã mở đủ skill cần đọc)");
                 } else {
                     t.status = Status::Done;
                     t.verified = true;
@@ -692,6 +710,14 @@ impl Run {
                 let mut action =
                     baseline::adjust(action, &f, before.as_ref().filter(|_| known), debug);
                 t.last_signature = Some(sig);
+                if let Action::Retry { focus } = &mut action {
+                    if t.checks
+                        .iter()
+                        .any(|c| c.lists_all_problems() && c.label() == f.check)
+                    {
+                        *focus = f.excerpt.clone();
+                    }
+                }
                 // Viết test trước rồi chạy là đúng quy trình: lần FAIL đó không phải do sửa hỏng.
                 if let Action::Retry { focus } = &mut action {
                     if (t.attempts == 1 || unreproduced_before)
@@ -930,6 +956,16 @@ fn skills_file(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.skills"))
 }
 
+/// Các skill đã được mở bằng `pxh skills show` kể từ lúc tạo run.
+pub fn skills_opened(project_root: &Path, id: &str) -> Vec<String> {
+    if !valid_id(id) {
+        return vec![];
+    }
+    fs::read_to_string(skills_file(&runs_dir(project_root), id))
+        .map(|t| t.lines().map(String::from).collect())
+        .unwrap_or_default()
+}
+
 /// Ghi nhận skill vừa được mở cho run mới nhất. Ghi nối vào file riêng thay vì state: lệnh này hay
 /// chạy song song với lệnh `engine` khác và không được ghi đè kết quả của lệnh đó. Lỗi thì bỏ qua,
 /// vì đọc skill vẫn phải chạy được khi chưa có run hay thư mục chỉ đọc.
@@ -979,9 +1015,7 @@ pub fn load(project_root: &Path, id: Option<&str>) -> Result<Run> {
     for t in run.tasks.iter_mut().filter(|t| is_review_title(&t.title)) {
         t.verified = false;
     }
-    run.skills_read = fs::read_to_string(skills_file(&dir, &id))
-        .map(|t| t.lines().map(String::from).collect())
-        .unwrap_or_default();
+    run.skills_read = skills_opened(project_root, &id);
     run.refresh_staleness(project_root);
     Ok(run)
 }
@@ -1151,6 +1185,50 @@ mod tests {
             escalations: 0,
             events: vec![],
         }
+    }
+
+    #[test]
+    fn opening_skills_is_required_but_never_counts_as_verified() {
+        let d = tmp("skills");
+        let mut r = make_run(&d);
+        save(&d, &mut r).unwrap();
+        let id = r.tasks[0].id.clone();
+        r.tasks[0].checks = vec![Check::SkillsRead {
+            run: r.id.clone(),
+            ids: vec!["free-3d-assets".into(), "game-trees".into()],
+        }];
+        note_skill_read(&d, "free-3d-assets");
+        let msg = r.verify_task(&d, &id).unwrap();
+        assert!(
+            msg.contains("game-trees") && !msg.contains("show free"),
+            "{msg}"
+        );
+        note_skill_read(&d, "game-trees");
+        let msg = r.verify_task(&d, &id).unwrap();
+        assert!(msg.contains("attested"), "{msg}");
+        assert_eq!(r.tasks[0].status, Status::Done);
+        assert!(!r.tasks[0].verified);
+        assert!(skills_opened(&d, "../x").is_empty());
+    }
+
+    #[test]
+    fn missing_game_parts_are_listed_together() {
+        let d = tmp("game-parts");
+        let mut r = make_run(&d);
+        let t = &mut r.tasks[0];
+        let id = t.id.clone();
+        // Dạng ghi trong run của bản trước, chưa có `measured`.
+        let old = r#"{"kind":"blender_compare","dir":".pxh/runs/r1-so-hinh"}"#;
+        t.checks = vec![Check::GameAudio, serde_json::from_str(old).unwrap()];
+        let msg = r.verify_task(&d, &id).unwrap();
+        assert!(msg.contains("FAIL [game_audio]"), "{msg}");
+        let Some(Action::Retry { focus }) = &r.tasks[0].next_action else {
+            panic!("{:?}", r.tasks[0].next_action)
+        };
+        assert!(
+            focus.contains(".mp3") && focus.contains("ket-luan.md"),
+            "{focus}"
+        );
     }
 
     #[test]

@@ -2612,3 +2612,34 @@ fn test_doctor_lists_what_the_project_still_needs() {
         "{out}"
     );
 }
+
+/// Mở trình duyệt thật nên không chạy trong CI: `cargo test --test cli_integration -- --ignored`.
+#[test]
+#[ignore = "cần Node 22 và Edge hoặc Chrome"]
+fn test_shot_counts_every_draw_call_of_a_real_page() {
+    use pxh::engine::shot;
+    assert!(
+        shot::available(),
+        "máy này không có Node 22 hoặc trình duyệt"
+    );
+    let proj = TempDir::new("pxh-shot");
+    // Mỗi khung: 5 tam giác, một dải 4 đỉnh (2 tam giác), và 7 tam giác nhân 3 bản sao.
+    fs::write(
+        proj.0.join("index.html"),
+        "<!doctype html><button id=b>Bắt đầu</button><canvas id=c></canvas><script>\
+         const g=c.getContext('webgl2');b.onclick=()=>{const f=()=>{g.drawArrays(4,0,15);\
+         g.drawArrays(5,0,4);g.drawArraysInstanced(4,0,21,3);requestAnimationFrame(f)};f()}</script>",
+    )
+    .unwrap();
+    let dir = ".pxh/runs/r1-so-hinh";
+    let m = shot::measure(&proj.0, dir, shot::TRIANGLES, None, None).unwrap();
+    assert_eq!((m.peak, m.still), (28, 28), "{m:?}");
+    assert!(shot::triangles(&proj.0, dir, 28).is_ok());
+    assert!(shot::triangles(&proj.0, dir, 27).is_err());
+    shot::measure(&proj.0, dir, shot::CURRENT, None, None).unwrap();
+    let left: Vec<String> = fs::read_dir(proj.0.join(dir))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left.len(), 2, "chỉ còn do.json và ảnh: {left:?}");
+}

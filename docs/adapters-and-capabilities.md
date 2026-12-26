@@ -41,11 +41,15 @@ Hai skill cho phần server không được chép vào project:
 `pxh skills show <id>` ưu tiên bản riêng của project ở `.pxh/skills/<id>/SKILL.md`, rồi tới bản có sẵn trong `pxh`.
 
 ### Phần bắt buộc khi làm game
-Khi đề là làm game mới, thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Bước này không khai báo xong bằng lời được.
+Khi đề là làm game mới, thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Bước này không khai báo xong bằng lời được. Riêng `skills_read` gắn vào bước lập kế hoạch.
 - `game_audio`: có ít nhất 4 file `.mp3` thật, khác nhau, và mã của game có nạp chúng. Không gắn khi project đã dùng `.ogg`, `.wav`, `.m4a`.
-- `blender_compare`: chỉ với hình 3D và khi máy có Blender. Cần hai ảnh cùng cỡ `hien-tai.png`, `blender.png` và `ket-luan.md` trong `.pxh/runs/<run>-so-hinh/`. Giữ bản cũ vì đẹp hơn vẫn đạt.
+- `skills_read`: chỉ với hình 3D. Phải mở `free-3d-assets` (và `game-trees` khi đề có cây, rừng) bằng `pxh skills show` trước khi viết code. Bước này chỉ tính là attested, vì mở ra không có nghĩa là làm theo.
+- `blender_compare`: chỉ với hình 3D và khi máy có Blender. Cần hai ảnh cùng cỡ `hien-tai.png`, `blender.png` và `ket-luan.md` trong `.pxh/runs/<run>-so-hinh/`. Với game web, ảnh phải do `pxh engine shot` chụp, bản Blender phải nạp file model hoặc texture mới, và hai ảnh phải khác nhau từ 3% trở lên (bỏ qua chỗ tự chuyển động như lá cây). Giữ bản cũ vì đẹp hơn vẫn đạt.
+- `game_triangles`: chỉ với game web 3D. Engine tự mở game, đi một vòng và đếm tam giác từ lệnh vẽ, tính cả bóng đổ và hậu kỳ; đổi code thì đo lại. Mức mặc định 300.000; đổi bằng cách ghi trong đề ("tối đa 500 nghìn tam giác") hoặc `"maxTriangles"` trong `.pxh/config.json`. Đề nói chỉ chạy trên máy tính thì không gắn.
 
-Không áp dụng cho việc chỉnh nhỏ (đổi màu, sửa lỗi, giảm tốc độ, thêm nút). Người dùng bỏ được bằng cách ghi trong đề "không cần âm thanh" hoặc "không dùng Blender". Hai check này chỉ chứng minh file có thật: tiếng hay, hình đẹp vẫn phải do người dùng duyệt.
+Engine cần Node 22 và Edge hoặc Chrome để mở game (đặt `PXH_BROWSER` nếu trình duyệt nằm chỗ khác). Máy thiếu, hoặc project dùng Godot, Unity, Unreal: `game_triangles` không được gắn và `blender_compare` chỉ kiểm file như trước. Trình duyệt chạy ẩn với hồ sơ tạm riêng, xóa ngay sau khi đo; chỉ mở địa chỉ trên máy này.
+
+Không áp dụng cho việc chỉnh nhỏ (đổi màu, sửa lỗi, giảm tốc độ, thêm nút). Người dùng bỏ được bằng cách ghi trong đề "không cần âm thanh" hoặc "không dùng Blender". Các check này không chấm được cái đẹp: tiếng hay, hình đẹp vẫn phải do người dùng duyệt.
 
 ## Capability Evidence
 `pxh tools` / `pxh hmc` không tin riêng registry: mỗi capability kèm mức bằng chứng của provider đang active.

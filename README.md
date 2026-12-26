@@ -32,11 +32,11 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.1.52`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.1.53`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.1.52-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.1.53-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH (chỉ của bạn, không chép PATH của hệ thống):
   $dir = "C:\Tools\pxh"
   $old = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -45,7 +45,7 @@ Tải bản phát hành mới nhất (`v1.1.52`) từ [GitHub Releases](https://
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.1.52` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.1.53` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ### Nâng cấp từ phiên bản cũ
 
@@ -78,6 +78,7 @@ pxh engine plan "mô tả task"      # classify + compile context + phân rã ta
 pxh engine resume                 # task sẵn sàng tiếp theo (kể cả sau khi mất phiên)
 pxh engine add-check <task> exists <path>   # gắn check deterministic
 pxh engine verify <task>          # chạy check, ghi evidence, retry/escalate theo policy
+pxh engine shot do                # game web 3D: tự mở game, đếm tam giác tính cả bóng đổ
 pxh engine report --all           # số liệu đo được để so sánh model
 pxh bench run                     # benchmark oracle đo chính engine (không cần model)
 pxh bench prepare <dir> && pxh bench grade <dir>   # tạo bài / chấm bài cho model bất kỳ

@@ -25,7 +25,10 @@ Có Blender không có nghĩa là hình sẽ đẹp hơn. Với mỗi phần hì
 
 1. Kiểm tra Blender bằng `pxh tools`. **Chưa cài mà việc này cần tới nó thì nói người dùng cài**: nêu Blender giúp được gì cho đúng việc đang làm, link https://www.blender.org/download/ (miễn phí, chọn bản LTS), và nhờ báo lại khi xong. Không tự cài. Cài xong chạy lại `pxh tools` để xác nhận. Người dùng không muốn cài thì làm bằng cách khác và ghi rõ phần nào kém đi.
 2. Làm **hai bản**: bản hiện tại (Three.js hoặc model tải về) và bản qua Blender.
-3. Chụp cả hai ở **cùng góc máy chơi, cùng ánh sáng**, đặt cạnh nhau và mở ảnh ra xem. So viền, chi tiết bề mặt, khe kẽ, vệt lỗi; so thêm dung lượng và số tam giác. Engine có in thư mục `...-so-hinh/` thì lưu `hien-tai.png`, `blender.png` và `ket-luan.md` vào đó.
+3. Chụp cả hai ở **cùng góc máy chơi, cùng ánh sáng**, đặt cạnh nhau và mở ảnh ra xem. So viền, chi tiết bề mặt, khe kẽ, vệt lỗi; so thêm dung lượng và số tam giác. Đang làm theo `pxh engine` thì để engine chụp, ảnh tự lưu đúng chỗ:
+   - Game đang dùng bản hiện tại: `pxh engine shot hien-tai`. Đổi đường dẫn model sang file từ Blender: `pxh engine shot blender`. Rồi ghi `ket-luan.md` cạnh hai ảnh.
+   - Vật ở xa thì thêm một góc camera gần cho game, ví dụ đọc `?goc=nha`, và dùng `--path "?goc=nha"` cho cả hai lần. Hai ảnh khác nhau dưới 3% thì bị từ chối.
+   - Ảnh render bằng Cycles hay EEVEE không tính: ánh sáng đó không có trong game.
 4. Bản Blender đẹp hơn rõ và trong ngân sách thì dùng. Bằng hoặc kém thì giữ bản cũ và ghi lý do. Không chắc thì đưa hai ảnh cho người dùng chọn.
 
 | Blender thường thắng | Blender không giúp nhiều |
@@ -42,7 +45,7 @@ Có Blender không có nghĩa là hình sẽ đẹp hơn. Với mỗi phần hì
 
 ### Bóng khe kẽ
 
-Thêm chiều sâu cho nhà, đá, đạo cụ mà không thêm tam giác hay texture: bóng nằm trong màu đỉnh, Three.js tự đọc. Đã so trên nhà gỗ: khe gỗ, mái hiên, chân tường rõ khối hơn; mất khoảng 10 giây mỗi model. Chạy `blender -b --factory-startup -P bake-ao.py -- vao.glb ra.glb 0.6` (số cuối 0-1 là độ đậm). Cần model đủ đỉnh (vài nghìn trở lên); chạy sau khi giảm lưới; không dùng cho nhân vật cử động.
+Thêm chiều sâu cho nhà, đá, đạo cụ mà không thêm tam giác hay texture: bóng nằm trong màu đỉnh, Three.js tự đọc. Đã so trên nhà gỗ: khe gỗ, mái hiên, chân tường rõ khối hơn; mất khoảng 10 giây mỗi model. Chạy `blender -b --factory-startup --python-exit-code 1 -P bake-ao.py -- vao.glb ra.glb 0.6` (số cuối 0-1 là độ đậm). Model đã tô màu đỉnh thì bóng được nhân vào màu đó. Script tự mở lại file ra để kiểm; in `HỎNG` hoặc thoát mã khác 0 là chưa có bóng, không được dùng. Cần model đủ đỉnh (vài nghìn trở lên); chạy sau khi giảm lưới; không dùng cho nhân vật cử động.
 
 ```python
 # file: bake-ao.py
@@ -64,26 +67,71 @@ scene.render.engine = "CYCLES"
 scene.cycles.samples = 64
 scene.world = bpy.data.worlds.new("w")
 scene.world.light_settings.distance = size * 0.25
+def linear(layer):
+    c = np.empty(len(layer.data) * 4, np.float32)
+    layer.data.foreach_get("color", c)
+    return c.reshape(-1, 4)
+
+
+def average(objects):
+    """Màu đỉnh trung bình, mỗi góc tam giác tính một lần: không đổi khi file ra tách thêm đỉnh."""
+    total, count = 0.0, 0
+    for mesh in {o.data.name: o.data for o in objects}.values():
+        layer = mesh.color_attributes[mesh.color_attributes.render_color_index] if len(mesh.color_attributes) else None
+        corner = np.empty(len(mesh.loops), np.int32)
+        mesh.loops.foreach_get("vertex_index", corner)
+        c = np.ones((len(corner), 4)) if layer is None else linear(layer)
+        c = c[corner] if layer is not None and layer.domain == "POINT" else c
+        total, count = total + float(c[:, :3].mean(axis=1).sum()), count + len(corner)
+    return total / max(1, count)
+
+
+before = average(meshes)
 done = set()
 for o in meshes:
     if o.data.name in done:
         continue
     done.add(o.data.name)
-    layer = o.data.color_attributes.new("AO", "BYTE_COLOR", "POINT")
-    o.data.color_attributes.active_color = layer
+    colors = o.data.color_attributes
+    old = colors[colors.render_color_index].name if len(colors) else None  # model đã tô màu đỉnh
+    name = colors.new("AO", "FLOAT_COLOR", "POINT").name
+    colors.active_color = colors[name]
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)
     bpy.context.view_layer.objects.active = o
     bpy.ops.object.bake(type="AO", target="VERTEX_COLORS")
-    c = np.empty(len(layer.data) * 4, np.float32)
-    layer.data.foreach_get("color", c)
-    c = c.reshape(-1, 4)
+    layer = o.data.color_attributes[name]
+    c = linear(layer)
     c[:, :3] = 1 - strength * (1 - np.clip(c[:, :3] * 1.1, 0.12, 1))
     c[:, 3] = 1
-    layer.data.foreach_set("color", c.ravel())
+    if old:  # nhân bóng vào màu có sẵn, không thay màu đó
+        keep = o.data.color_attributes[old]
+        shade = c[:, :3]
+        if keep.domain == "CORNER":
+            corner = np.empty(len(o.data.loops), np.int32)
+            o.data.loops.foreach_get("vertex_index", corner)
+            shade = shade[corner]
+        c = linear(keep)
+        c[:, :3] *= shade
+        keep.data.foreach_set("color", c.ravel())
+        o.data.color_attributes.remove(layer)
+    else:
+        layer.data.foreach_set("color", c.ravel())
+    colors = o.data.color_attributes
+    colors.active_color = colors[old or name]
+    colors.render_color_index = colors.find(old or name)
 bpy.data.objects.remove(ground)
+want = average(meshes)
 bpy.ops.export_scene.gltf(filepath=os.path.abspath(dst), export_format="GLB", export_image_format="WEBP", export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_active_vertex_color_when_no_material=True)
-print("NƯỚNG XONG", dst)
+# Mở lại file vừa ghi: không có bước này thì bóng bị mất lúc xuất mà vẫn tưởng là xong.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=os.path.abspath(dst))
+got = average([o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.startswith("Icosphere")])
+if abs(got - want) > 0.02 * before or want > 0.995 * before:
+    print(f"HỎNG: màu đỉnh trước {before:.3f}, cần {want:.3f}, trong file ra {got:.3f}. Không dùng file này: {dst}")
+    os.remove(dst)
+    sys.exit(1)
+print(f"NƯỚNG XONG {dst}: màu đỉnh trung bình {before:.3f} -> {got:.3f}")
 ```
 
 **Đừng nướng cả ánh sáng vào một ảnh chung** cho model nhiều chi tiết nhỏ: đã thử với ảnh 1024 px, khe gạch và mái nhà thành vệt đen, xấu hơn hẳn đèn thường.

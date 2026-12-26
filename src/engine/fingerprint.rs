@@ -146,6 +146,8 @@ pub fn tree(root: &Path) -> String {
 fn scoped_files(checks: &[Check]) -> Option<Vec<&str>> {
     checks
         .iter()
+        // Việc đã mở skill không phụ thuộc file nào của project.
+        .filter(|c| !matches!(c, Check::SkillsRead { .. }))
         .map(|c| match c {
             Check::FileExists { path }
             | Check::FileContains { path, .. }

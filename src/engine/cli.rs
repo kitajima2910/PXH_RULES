@@ -10,6 +10,7 @@ use crate::engine::game;
 use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
+use crate::engine::shot;
 use crate::engine::state::{
     is_missing_step, load, new_run_id, render_status, save, ContextSummary, Run, STATE_VERSION,
 };
@@ -89,6 +90,20 @@ pub enum EngineAction {
         task: String,
         #[arg(long)]
         note: String,
+        #[arg(long)]
+        run: Option<String>,
+    },
+    /// Mở game web bằng trình duyệt chạy ẩn để chụp và đếm tam giác tính cả bóng đổ: `hien-tai` và
+    /// `blender` để so hai bản hình, `do` để đi một vòng tìm khung nặng nhất
+    Shot {
+        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES])]
+        name: String,
+        /// Phần thêm vào địa chỉ game, ví dụ "?goc=nha"
+        #[arg(long, allow_hyphen_values = true)]
+        path: Option<String>,
+        /// Game đang tự chạy sẵn trên máy này; bỏ trống thì engine tự mở (Vite hoặc index.html)
+        #[arg(long)]
+        url: Option<String>,
         #[arg(long)]
         run: Option<String>,
     },
@@ -767,7 +782,7 @@ pub fn handle_engine(
             let blender = caps.iter().any(|c| {
                 c.id == "game_3d" && c.active_provider.as_deref() == Some("blender") && c.verified()
             });
-            let needs = game::needs(&p, &class, &pt, project_root, blender);
+            let needs = game::needs(&p, &class, &pt, project_root, blender, &shot::available);
             game::apply(&mut tasks, &needs, &id);
             validate_dag(&tasks).map_err(PxhError::Validation)?;
             let mut run = Run {
@@ -899,6 +914,22 @@ pub fn handle_engine(
             let msg = r.complete_task(project_root, &task, &note)?;
             save(project_root, &mut r)?;
             Ok(format!("{msg}{}", then_next(&r)))
+        }
+        EngineAction::Shot {
+            name,
+            path,
+            url,
+            run,
+        } => {
+            let r = load(project_root, run.as_deref())?;
+            let dir = game::compare_dir(&r.id);
+            let m = shot::measure(project_root, &dir, &name, path.as_deref(), url.as_deref())
+                .map_err(PxhError::Validation)?;
+            let mut text = shot::describe(&m);
+            if name != shot::TRIANGLES {
+                text.push_str(&format!("\nĐã chụp: {dir}/{name}.png. Mở ảnh ra xem."));
+            }
+            Ok(text)
         }
         EngineAction::Report { run, all, json } => {
             let runs: Vec<Run> = if all {

@@ -23,6 +23,7 @@ pub mod plan;
 pub mod plan_doc;
 pub mod recovery;
 pub mod repo;
+pub mod shot;
 pub mod state;
 pub mod symbols;
 pub mod testcount;

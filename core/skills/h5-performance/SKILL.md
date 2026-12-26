@@ -16,6 +16,8 @@ description: >-
 
 ## Đo khung nặng nhất
 
+Game web: `pxh engine shot do` mở game, đi một vòng và đếm tam giác ngay từ lệnh vẽ, tính cả bóng đổ, không cần sửa code. Cần Node 22 và Edge hoặc Chrome, và một run của `pxh engine plan`. Vòng đi này chỉ quanh điểm xuất phát; muốn biết chỗ đông vật nhất trong màn thì dùng thêm `frame-budget.js` dưới đây.
+
 `renderer.info` mặc định **không tính lượt vẽ bóng** (Three.js xóa số liệu ngay sau khi vẽ bóng), và khi có hậu kỳ thì chỉ còn số của lượt cuối: cảnh 100 nghìn tam giác có thể báo 1. Hàm này cộng đủ mọi lượt trong một khung và giữ mức cao nhất:
 
 ```js

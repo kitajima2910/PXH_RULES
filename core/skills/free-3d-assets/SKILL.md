@@ -33,7 +33,7 @@ Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Tr�
 ## 2. Cổng giấy phép: kiểm tra trước khi tải
 
 - **Dùng được:** CC0, MIT (giữ kèm file giấy phép), QAL (dùng trong game bán được, không phát tán file gốc thành bộ asset).
-- **Tránh, chọn CC0 thay thế:** CC BY. Giấy phép bắt ghi tên tác giả công khai, nên game sẽ phải có chỗ ghi công. Chỉ dùng khi người dùng đồng ý; xem mục "Không hiện CREDITS trong game".
+- **Dùng được nếu ghi công:** CC BY. Phải ghi tên tác giả trong màn hình CREDITS của game; xem mục "Hiện CREDITS trong game".
 - **Hỏi người dùng:** CC BY-SA, GPL, "royalty free" không có văn bản, QAL khi repo game công khai file gốc.
 - **Không dùng:** có chữ NC, "personal use", "editorial", "research only"; model không ghi giấy phép; model rip từ game hoặc phim.
 - Giấy phép model **không** bao gồm quyền thương hiệu và hình ảnh cá nhân: tránh logo, nhân vật nổi tiếng, người thật nhận ra được.
@@ -47,15 +47,18 @@ Mỗi model đưa vào project phải có một dòng trong `ASSETS_LICENSE.md` 
 
 Cột "Có nội dung AI" lấy từ nguồn (Grab3D: trường `origin.aiContent`). Steam và một số cửa hàng bắt khai báo, nên báo cho người dùng khi có.
 
-### Không hiện CREDITS trong game
+### Hiện CREDITS trong game
 
-Mặc định game **không có** màn hình, nút hay dòng chữ CREDITS, và không để lộ nguồn model, nhạc, tên công cụ hay chữ "AI tạo" ở menu, cài đặt, màn hình kết thúc, `console` hay chú thích HTML. Chỉ thêm khi người dùng yêu cầu.
+Game có dùng model, nhạc, font hay thư viện của người khác thì có nút **CREDITS** ở menu hoặc cài đặt, mở một màn hình cuộn được. Không cần hiện lúc đang chơi. Chỉ bỏ khi người dùng yêu cầu.
 
-- **Chọn từ đầu nguồn không bắt ghi công:** CC0, Pixabay, tiếng tự tổng hợp. Khi đó không cần ghi gì cho người chơi.
-- `ASSETS_LICENSE.md` là hồ sơ riêng của người làm game: để ở gốc project, không đặt trong `public/`, không link tới, không chép vào bản build.
-- **Đã lỡ dùng CC BY:** đổi sang model CC0. Không đổi được thì hỏi người dùng chọn chỗ ghi công ngoài game (trang giới thiệu, mô tả trên cửa hàng). Không được lẳng lặng bỏ: thiếu ghi công là vi phạm giấy phép.
-- **MIT, Apache, OFL** (Rocketbox, EZ-Tree, Three.js, font): không cần hiện trong game, nhưng bản phát hành phải kèm văn bản giấy phép. Đặt một file `licenses.txt` trong bản build, không cần nút mở; giữ nguyên chú thích `@license` trong file JavaScript.
-- Cửa hàng hỏi về nội dung do AI tạo (Steam) thì vẫn khai đúng trong biểu mẫu của họ; đó không phải là chữ hiện trong game.
+- Mỗi thứ một dòng: tên, tác giả, giấy phép, link nguồn. Lấy đúng từ `ASSETS_LICENSE.md`, không đoán tên tác giả; thứ nào không còn trong game thì bỏ khỏi danh sách.
+- **CC BY bắt buộc:** đủ tên tác phẩm, tác giả, link nguồn, link giấy phép, và ghi "đã chỉnh sửa" nếu có sửa. Thiếu là vi phạm giấy phép.
+- **CC0, Pixabay:** không bắt buộc, vẫn ghi để cảm ơn. Không viết như thể tác giả bảo trợ cho game.
+- **MIT, Apache, OFL** (Rocketbox, EZ-Tree, Three.js, font): bản phát hành phải kèm toàn văn giấy phép. Đặt trong `licenses.txt` ở bản build, có link từ màn hình CREDITS; giữ nguyên chú thích `@license` trong file JavaScript.
+- Chữ đưa vào màn hình bằng `textContent`, không dùng `innerHTML`; link mở tab mới với `rel="noopener"`.
+- Không ghi đường dẫn trên máy, email hay thông tin riêng của người làm game nếu họ chưa đưa để công khai.
+- Người dùng yêu cầu bỏ CREDITS: đổi mọi thứ CC BY sang CC0, hoặc hỏi chỗ ghi công ngoài game. Không lẳng lặng bỏ.
+- Cửa hàng hỏi về nội dung do AI tạo (Steam) thì khai đúng trong biểu mẫu của họ.
 
 ## 3. Tìm và tải tự động
 

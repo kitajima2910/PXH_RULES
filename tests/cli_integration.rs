@@ -421,6 +421,7 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "img.scale(",
         "MAX_TRIS = 200000, MAX_MB = 30",
         "to.startsWith(root + path.sep)",
+        "### Hiện CREDITS trong game",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
     }

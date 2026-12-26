@@ -153,7 +153,24 @@ fn feature_request(lower: &str) -> Request {
             .filter_map(|k| s.strip_prefix(k))
             .find(|r| r.starts_with(' '))
     };
-    let (rest, found) = match (after(CLEAR_REQUESTS), after(REQUESTS)) {
+    // "hiện" đứng một mình thường là "hiện tại"; chỉ khi có lời nhờ hay "hãy" đứng trước mới chắc là
+    // bảo làm. Nói "cho tôi" là muốn xem, không phải sửa game.
+    let show = || {
+        if s.len() == lower.len() {
+            return None;
+        }
+        let r = ["hiện", "hiển thị"]
+            .iter()
+            .find_map(|k| s.strip_prefix(k))?;
+        let not_work = ["cho tôi", "cho mình", "tôi xem"]
+            .iter()
+            .any(|w| r.contains(w))
+            || [" tại ", " nay ", " giờ ", " đang "]
+                .iter()
+                .any(|w| r.starts_with(w));
+        (r.starts_with(' ') && !not_work).then_some(r)
+    };
+    let (rest, found) = match (after(CLEAR_REQUESTS), after(REQUESTS).or_else(show)) {
         (Some(r), _) => (r, Request::Clear),
         (None, Some(r)) => (r, Request::Likely),
         (None, None) => return Request::None,
@@ -1258,6 +1275,12 @@ mod tests {
             "nén ảnh trong public",
             "đừng hiện CREDITS trên game",
             "hide the credits screen",
+            "hãy hiện CREDITS trong game, lúc nãy gõ nhầm",
+            "hãy hiển thị điểm số ở góc màn hình",
+            "bạn hãy hiện tên người chơi",
+            "Hãy HIỆN bảng xếp hạng.",
+            "hãy giúp tôi hiện nút thoát",
+            "hãy  hiện mức âm lượng",
         ] {
             let c = classify(p, "game");
             assert_eq!((c.intent, c.read_only), ("Build", false), "{p}");
@@ -1267,6 +1290,14 @@ mod tests {
             "mã hóa file để làm gì",
             "đừng sửa code, chỉ giải thích giúp tôi",
             "nén ảnh có làm mờ không",
+            "hiện tại game dùng model nào",
+            "hãy hiện cho tôi danh sách file",
+            "hãy hiển thị cấu trúc project cho tôi xem",
+            "hãy hiện",
+            "hiện nay có bao nhiêu skill",
+            "giúp tôi hiện tại game nặng bao nhiêu MB",
+            "hãy hiện credits có đúng luật không",
+            "hãy hiện tôi xem file nào nặng nhất",
         ] {
             assert!(classify(p, "game").read_only, "{p}");
         }

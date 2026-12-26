@@ -175,9 +175,8 @@ process.exit(failed || !passed ? 1 : 0)
 
 ## 5. Nghiệm thu
 
-- Menu, cài đặt và màn hình kết thúc không có CREDITS hay nguồn model, nhạc, trừ khi người dùng yêu cầu. Cách làm đúng giấy phép: mục "Không hiện CREDITS trong game" trong `free-3d-assets`.
-
 1. Test của `save.js` đạt với mọi dữ liệu hỏng ở mục 1.
 2. `test-browsers.mjs` không còn `LỖI`; liệt kê trình duyệt đã bỏ qua.
 3. Đang chơi dở, tải lại trang: vào lại đúng chỗ.
-4. Người dùng thử trên một điện thoại thật.
+4. Mở được CREDITS từ menu hoặc cài đặt, cuộn hết được trên điện thoại, đóng lại vào đúng chỗ cũ. Nội dung: mục "Hiện CREDITS trong game" trong `free-3d-assets`.
+5. Người dùng thử trên một điện thoại thật.

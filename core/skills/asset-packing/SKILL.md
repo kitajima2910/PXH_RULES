@@ -14,7 +14,7 @@ Mỗi lần build, file `.glb`, `.mp3` và `sounds.json` được nén, trộn d
 - **Không chặn được:** người biết lập trình. Trình duyệt phải giải mã được thì khóa phải nằm trong mã game, và dữ liệu đã giải mã nằm trong bộ nhớ. Không web nào giấu tuyệt đối được. Không gọi đây là "bảo mật" hay "mã hóa an toàn".
 - Tab Network **vẫn hiện một dòng cho mỗi lần tải**, chỉ là không biết đó là gì. Đường dẫn gốc vẫn còn trong mã JavaScript đã build (tab Sources).
 - Không đặt bí mật thật (khóa API, đáp án có thưởng) vào file kiểu này; để ở máy chủ.
-- Không thay cho giấy phép: model CC BY vẫn phải ghi công, model cấm phát tán vẫn phải đọc điều kiện. Không muốn hiện CREDITS thì chọn CC0, xem `free-3d-assets`.
+- Không thay cho giấy phép: model CC BY vẫn phải ghi công, model cấm phát tán vẫn phải đọc điều kiện. Giấu file không có nghĩa là giấu nguồn: màn hình CREDITS vẫn giữ, xem `free-3d-assets`.
 
 ## 1. Ba file
 

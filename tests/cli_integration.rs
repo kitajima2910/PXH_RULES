@@ -2727,3 +2727,95 @@ fn test_shot_recovers_from_a_hung_page() {
     let e = always.unwrap_err();
     assert!(e.contains("kẹt ở bước") && e.contains("tải trang"), "{e}");
 }
+
+/// Mở skill rồi bỏ nội dung đi thì không được tính là đã đọc.
+#[test]
+fn test_discarded_skill_output_does_not_count_as_read() {
+    use std::process::{Command, Stdio};
+    let proj = TempDir::new("pxh-skill-null");
+    let runs = proj.0.join(".pxh/runs");
+    fs::create_dir_all(&runs).unwrap();
+    fs::write(runs.join("r1.json"), "{}").unwrap();
+    let show = |out: Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_pxh"))
+            .args(["skills", "show", "game-trees"])
+            .current_dir(&proj.0)
+            .stdout(out)
+            .output()
+            .unwrap()
+    };
+    let read = || pxh::engine::state::skills_opened(&proj.0, "r1");
+    let r = show(Stdio::null());
+    assert!(r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("CHƯA TÍNH LÀ ĐÃ ĐỌC"));
+    assert!(read().is_empty());
+    let r = show(Stdio::piped());
+    assert!(r.stderr.is_empty() && !r.stdout.is_empty());
+    assert_eq!(read(), ["game-trees"]);
+    // Ghi ra file để đọc dần vẫn là đọc.
+    show(fs::File::create(proj.0.join("skill.md")).unwrap().into());
+    assert_eq!(read(), ["game-trees", "game-trees"]);
+}
+
+/// Cần Blender: `cargo test --test cli_integration -- --ignored`.
+#[test]
+#[ignore = "cần Blender"]
+fn test_blender_tells_closed_houses_from_leaky_ones() {
+    use pxh::engine::house;
+    const MAKE: &str = r#"
+import bpy, os, sys
+out = sys.argv[-1]
+def box(a, b):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=[(p + q) / 2 for p, q in zip(a, b)], scale=[q - p for p, q in zip(a, b)])
+def mesh(v, f):
+    m = bpy.data.meshes.new("m"); m.from_pydata(v, [], f); bpy.context.collection.objects.link(bpy.data.objects.new("m", m))
+def house(name, lift=0, gable=True, wall=True, chimney=False, porch=False):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    W, L, H, R, t = 2, 2.6, 2.4, 3.8, .2
+    box((-W, L - t, 0), (W, L, H)); box((-W, -L, 0), (-.5, -L + t, H)); box((.5, -L, 0), (W, -L + t, H)); box((-.5, -L, 2), (.5, -L + t, H))
+    box((-W, -L, 0), (-W + t, L, H))
+    if wall: box((W - t, -L, 0), (W, L, H))
+    if gable:
+        for y in (-L, L): mesh([(-W, y, H), (W, y, H), (0, y, R)], [(0, 1, 2)])
+    k, o = (R - H) / W, .4
+    mesh([(s * (W + o), y, H - o * k + lift) for s in (-1, 1) for y in (-L - o, L + o)] + [(0, y, R + lift) for y in (-L - o, L + o)], [(0, 4, 5, 1), (2, 3, 5, 4)])
+    if chimney: box((-.3, -.3, 0), (.3, .3, 5))
+    if porch: box((-W, -L - 3, 0), (W, -L, .1)); box((-W, -L - 3, 2.2), (W, -L, 2.3))
+    bpy.ops.export_scene.gltf(filepath=os.path.join(out, name))
+house("kin/house.glb"); house("ongkhoi/house.glb", chimney=True); house("hien/house.glb", porch=True)
+house("lolung/house.glb", lift=.5); house("dauhoi/house.glb", gable=False); house("tuong/house.glb", wall=False); house("lolung2/house.glb", lift=.5, chimney=True)
+"#;
+    let proj = TempDir::new("pxh-house");
+    let cases = [
+        ("kin", true),
+        ("ongkhoi", true),
+        ("hien", true),
+        ("lolung", false),
+        ("dauhoi", false),
+        ("tuong", false),
+        ("lolung2", false),
+    ];
+    for (n, _) in cases {
+        fs::create_dir_all(proj.0.join(n)).unwrap();
+    }
+    fs::write(proj.0.join("mk.py"), MAKE).unwrap();
+    let blender = pxh::services::tools::blender_program().expect("máy này không có Blender");
+    let full = std::path::absolute(&proj.0).unwrap();
+    let r = std::process::Command::new(blender)
+        .args(["-b", "--factory-startup", "--python-exit-code", "1", "-P"])
+        .arg(full.join("mk.py"))
+        .arg("--")
+        .arg(&full)
+        .output()
+        .unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stdout));
+    std::thread::scope(|s| {
+        for (n, closed) in cases {
+            let root = full.join(n);
+            s.spawn(move || {
+                let got = house::check(&root, ".pxh/runs/r1-so-hinh");
+                assert_eq!(got.is_ok(), closed, "{n}: {got:?}");
+            });
+        }
+    });
+}

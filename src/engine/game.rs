@@ -195,6 +195,35 @@ const TREES: &[&str] = &[
     "woods",
 ];
 
+/// Không dùng riêng từ "nhà": "nhà thám hiểm" là người.
+const HOUSES: &[&str] = &[
+    "ngôi nhà",
+    "căn nhà",
+    "nhà gỗ",
+    "nhà cửa",
+    "nhà tranh",
+    "nhà ngói",
+    "nhà sàn",
+    "house",
+    "houses",
+    "cabin",
+    "cabins",
+    "cottage",
+];
+/// Công trình vốn để hở.
+const OPEN_HOUSES: &[&str] = &[
+    "nhà hoang",
+    "hoang tàn",
+    "đổ nát",
+    "sập",
+    "nhà cháy",
+    "ruin",
+    "ruins",
+    "ruined",
+    "abandoned",
+    "destroyed",
+];
+
 const OTHER_ENGINES: &[&str] = &["godot", "unity", "unreal"];
 const DESKTOP: &[&str] = &["máy tính", "desktop", "pc", "laptop"];
 const MOBILE: &[&str] = &["điện thoại", "mobile", "phone", "android", "ios", "di động"];
@@ -207,6 +236,8 @@ pub struct Needs {
     /// Engine mở được game để tự chụp và đo.
     pub measured: bool,
     pub triangles: Option<u64>,
+    /// Đề có nhà và máy có Blender để kiểm nhà kín mái.
+    pub house: bool,
     /// Skill phải mở trước khi thiết kế.
     pub skills: Vec<&'static str>,
 }
@@ -398,6 +429,7 @@ pub fn needs(
         triangles: limit
             .or((!desktop_only).then_some(MAX_TRIANGLES))
             .filter(|_| measured),
+        house: blender && shows && find(&p, HOUSES).is_some() && find(&p, OPEN_HOUSES).is_none(),
         skills,
     }
 }
@@ -434,6 +466,7 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
         (needs.sound, "âm thanh mp3"),
         (needs.blender, "so hình Blender"),
         (needs.triangles.is_some(), "giới hạn tam giác"),
+        (needs.house, "nhà kín mái"),
     ]
     .iter()
     .filter_map(|(on, n)| on.then_some(*n))
@@ -461,6 +494,12 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
         t.checks.push(Check::BlenderCompare {
             dir,
             measured: needs.measured,
+        });
+    }
+    if needs.house {
+        t.acceptance.push("Nhà phải kín: mái chạm tường, đủ bốn tường, hai đầu có tường tam giác. Lưu nhà thành file GLB có tên chứa `house`, `cabin` hoặc `nha`; engine tự chạy Blender kiểm file đó khi verify. Cách tính mái từ tường: `pxh skills show blender-pipeline`".into());
+        t.checks.push(Check::HouseClosed {
+            dir: compare_dir(run),
         });
     }
     if let Some(max) = needs.triangles {
@@ -724,6 +763,7 @@ mod tests {
             blender: true,
             measured: true,
             triangles: Some(300_000),
+            house: true,
             skills: vec!["free-3d-assets"],
         };
         apply(&mut tasks, &Needs::default(), "r1");
@@ -781,6 +821,30 @@ mod tests {
         ] {
             assert_eq!(get(p, true).triangles, max, "{p}");
         }
+        // Nhà: chỉ khi đề có nhà thật, và không phải nhà cố ý để hở.
+        for (p, want) in [
+            (
+                "dựng cảnh rừng có một căn nhà gỗ và một nhà thám hiểm",
+                true,
+            ),
+            ("add a forest scene with a cabin", true),
+            ("thêm nhân vật nhà thám hiểm", false),
+            ("thêm cảnh ngôi nhà đổ nát trong rừng", false),
+            ("sửa mái ngôi nhà bị hở", false),
+        ] {
+            assert_eq!(get(p, true).house, want, "{p}");
+        }
+        assert!(
+            !needs(
+                "thêm cảnh ngôi nhà",
+                &classify("thêm cảnh ngôi nhà", "game"),
+                "game",
+                &d,
+                false,
+                &|| true
+            )
+            .house
+        );
         // Máy không mở được game: vẫn đòi so hình như cũ, không đòi số đo.
         let n = get("thêm cảnh hang động", false);
         assert_eq!((n.blender, n.measured, n.triangles), (true, false, None));

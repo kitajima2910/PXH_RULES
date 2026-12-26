@@ -72,6 +72,21 @@ const REQUESTS: &[&str] = &[
     "convert",
     "dùng",
     "sử dụng",
+    "auto",
+    "encode",
+    "encrypt",
+    "compress",
+    "hide",
+    "mã hóa",
+    "mã hoá",
+    "ma hoa",
+    "nén",
+    "giấu",
+    "đóng gói",
+    "đừng hiện",
+    "đừng hiển thị",
+    "đừng để",
+    "không hiện",
 ];
 /// Các mở đầu đủ rõ để thắng cả từ khóa read-only phía sau ("cho phép người dùng kiểm tra đơn hàng").
 const CLEAR_REQUESTS: &[&str] = &[
@@ -126,7 +141,11 @@ fn feature_request(lower: &str) -> Request {
         s = s.strip_prefix(polite).unwrap_or(s).trim_start();
     }
     let end = s.trim_end_matches(['.', '!', ' ']);
-    if end.ends_with('?') || [" không", " chưa", " ko"].iter().any(|q| end.ends_with(q)) {
+    if end.ends_with('?')
+        || [" không", " chưa", " ko", " gì", " sao"]
+            .iter()
+            .any(|q| end.ends_with(q))
+    {
         return Request::None;
     }
     let after = |list: &[&str]| {
@@ -1228,5 +1247,28 @@ mod tests {
         assert!(c.confidence < 0.5);
         // Prompt rỗng không phải là "không nhận diện được".
         assert!(classify("", "tools").recognized);
+    }
+
+    #[test]
+    fn packing_and_hiding_are_work_not_questions() {
+        for p in [
+            "hãy auto encode files model .glb, files sound .mp3, để mở tab Network không thấy, encode cả name files và đuôi files",
+            "encode model .glb khi build",
+            "mã hóa tên file âm thanh",
+            "nén ảnh trong public",
+            "đừng hiện CREDITS trên game",
+            "hide the credits screen",
+        ] {
+            let c = classify(p, "game");
+            assert_eq!((c.intent, c.read_only), ("Build", false), "{p}");
+        }
+        for p in [
+            "encode là gì?",
+            "mã hóa file để làm gì",
+            "đừng sửa code, chỉ giải thích giúp tôi",
+            "nén ảnh có làm mờ không",
+        ] {
+            assert!(classify(p, "game").read_only, "{p}");
+        }
     }
 }

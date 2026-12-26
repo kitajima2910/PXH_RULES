@@ -140,6 +140,37 @@ pub enum SkillsAction {
     },
 }
 
+/// Đầu ra đang trỏ vào `/dev/null` hoặc `NUL`.
+fn output_is_discarded() -> bool {
+    use std::io::IsTerminal;
+    let out = std::io::stdout();
+    if out.is_terminal() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        // Đo trên Windows: chỉ `NUL` từ chối hỏi thông tin với mã 1 (ERROR_INVALID_FUNCTION); pipe và file thì trả lời.
+        out.as_handle().try_clone_to_owned().is_ok_and(|h| {
+            fs::File::from(h)
+                .metadata()
+                .is_err_and(|e| e.raw_os_error() == Some(1))
+        })
+    }
+    #[cfg(unix)]
+    {
+        use std::os::{fd::AsFd, unix::fs::MetadataExt};
+        let null = fs::metadata("/dev/null").map(|m| m.rdev());
+        out.as_fd().try_clone_to_owned().is_ok_and(|h| {
+            fs::File::from(h)
+                .metadata()
+                .is_ok_and(|m| m.rdev() != 0 && null.is_ok_and(|n| n == m.rdev()))
+        })
+    }
+    #[cfg(not(any(windows, unix)))]
+    false
+}
+
 fn write_embedded_file(base_dir: &Path, rel_path: &str, content: &str) -> Result<()> {
     let dest = base_dir.join(rel_path);
     if let Some(parent) = dest.parent() {
@@ -431,7 +462,11 @@ pub fn handle_skills(
         }
         Some(SkillsAction::Show { id }) => {
             let text = read_skill(project_root, global_dir, &id)?;
-            crate::engine::state::note_skill_read(project_root, &id);
+            if output_is_discarded() {
+                eprintln!("CHƯA TÍNH LÀ ĐÃ ĐỌC `{id}`: nội dung bị bỏ đi (`> /dev/null`). Chạy lại không chuyển hướng rồi đọc.");
+            } else {
+                crate::engine::state::note_skill_read(project_root, &id);
+            }
             Ok(text)
         }
         _ => {

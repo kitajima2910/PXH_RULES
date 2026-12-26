@@ -3,7 +3,7 @@
 //! Đo trên model nhỏ: khi chỉ đòi có file, model nộp ảnh dựng sẵn trong Blender, hai ảnh gần như giống
 //! nhau, hoặc số tam giác "ước tính" thấp hơn thực tế.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -120,6 +120,14 @@ fn load(root: &Path, dir: &str) -> BTreeMap<String, Measure> {
         .and_then(|d| fs::read_to_string(d.join(RECORD)).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
+}
+
+/// Đường dẫn model và texture mà game đã nạp ở các lần mở gần nhất.
+pub fn loaded_assets(root: &Path, dir: &str) -> BTreeSet<String> {
+    load(root, dir)
+        .into_values()
+        .flat_map(|m| m.assets.into_keys())
+        .collect()
 }
 
 /// Mở game thật và ghi kết quả vào `<dir>/do.json`; hai lượt chụp còn ghi `<dir>/<name>.png`.

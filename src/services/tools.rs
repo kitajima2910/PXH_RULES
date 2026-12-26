@@ -118,6 +118,14 @@ fn cli_evidence(cmd: &str) -> (&'static str, Option<PathBuf>) {
     (evidence, location)
 }
 
+/// Lệnh gọi Blender trên máy này.
+pub fn blender_program() -> Option<String> {
+    if is_cli_available("blender") {
+        return Some("blender".into());
+    }
+    find_blender().map(|p| p.display().to_string())
+}
+
 /// Bộ cài Blender trên Windows không thêm nó vào PATH.
 fn find_blender() -> Option<PathBuf> {
     if !cfg!(windows) {

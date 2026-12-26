@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::baseline::{failing_names, line_hashes};
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
 use crate::engine::game;
+use crate::engine::house;
 use crate::engine::jvm;
 use crate::engine::plan_doc;
 use crate::engine::repo::Stamps;
@@ -68,6 +69,10 @@ pub enum Check {
         dir: String,
         max: u64,
     },
+    /// Engine tự chạy Blender để xem nhà trong game có kín mái không.
+    HouseClosed {
+        dir: String,
+    },
     /// Skill phải được mở bằng `pxh skills show` trước khi viết code.
     SkillsRead {
         run: String,
@@ -108,6 +113,7 @@ impl Check {
             | Check::GameAudio
             | Check::BlenderCompare { .. }
             | Check::GameTriangles { .. }
+            | Check::HouseClosed { .. }
             | Check::SkillsRead { .. } => false,
         }
     }
@@ -116,7 +122,10 @@ impl Check {
     pub fn lists_all_problems(&self) -> bool {
         matches!(
             self,
-            Check::GameAudio | Check::BlenderCompare { .. } | Check::GameTriangles { .. }
+            Check::GameAudio
+                | Check::BlenderCompare { .. }
+                | Check::GameTriangles { .. }
+                | Check::HouseClosed { .. }
         )
     }
 
@@ -130,6 +139,7 @@ impl Check {
             Check::GameAudio => "game_audio".into(),
             Check::BlenderCompare { .. } => "blender_compare".into(),
             Check::GameTriangles { max, .. } => format!("game_triangles:{max}"),
+            Check::HouseClosed { .. } => "house_closed".into(),
             Check::SkillsRead { ids, .. } => format!("skills_read:{}", ids.join(",")),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
         }
@@ -388,13 +398,17 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             Ok(good) => listed_evidence(check, vec![], &good),
             Err(problems) => listed_evidence(check, problems, ""),
         },
+        Check::HouseClosed { dir } => match house::check(project_root, dir) {
+            Ok(good) => listed_evidence(check, vec![], &good),
+            Err(problems) => listed_evidence(check, problems, ""),
+        },
         Check::SkillsRead { run, ids } => {
             let opened = skills_opened(project_root, run);
             let missing = ids.iter().filter(|id| !opened.contains(id));
             listed_evidence(
                 check,
                 missing
-                    .map(|id| format!("chưa mở skill `{id}`: chạy `pxh skills show {id}` và đọc trước khi thiết kế"))
+                    .map(|id| format!("chưa mở skill `{id}`: chạy `pxh skills show {id}` và đọc trước khi thiết kế (bỏ nội dung đi bằng `> /dev/null` thì không tính)"))
                     .collect(),
                 "đã mở đủ skill; engine không biết nội dung có được làm theo hay không",
             )

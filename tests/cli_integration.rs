@@ -268,6 +268,9 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "microsoft-store",
         "puzzle-levels",
         "game-video",
+        "game-shell",
+        "scene-clarity",
+        "game-landing-page",
         "web-game-gameplay",
         "stylized-vfx",
     ];
@@ -440,6 +443,26 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         (
             "puzzle-levels",
             &["gaveUp", "Một lần vuốt là đúng một ô"][..],
+        ),
+        (
+            "game-shell",
+            &[
+                "if (readOnly) return false",
+                "e.preventDefault()",
+                "`BỎ QUA` nghĩa là **chưa thử**",
+            ][..],
+        ),
+        (
+            "scene-clarity",
+            &["stencil: true", "NotEqualStencilFunc", "isContextLost()"][..],
+        ),
+        (
+            "game-landing-page",
+            &[
+                "preload=\"none\"",
+                "x.type === 'co64'",
+                "Không tự đặt điểm đánh giá",
+            ][..],
         ),
         (
             "game-video",

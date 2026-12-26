@@ -173,6 +173,18 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         include_str!("../core/skills/game-video/SKILL.md"),
     ),
     (
+        "game-shell",
+        include_str!("../core/skills/game-shell/SKILL.md"),
+    ),
+    (
+        "scene-clarity",
+        include_str!("../core/skills/scene-clarity/SKILL.md"),
+    ),
+    (
+        "game-landing-page",
+        include_str!("../core/skills/game-landing-page/SKILL.md"),
+    ),
+    (
         "web-game-gameplay",
         include_str!("../core/skills/web-game-gameplay/SKILL.md"),
     ),

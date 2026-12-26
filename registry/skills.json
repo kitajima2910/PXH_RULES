@@ -139,6 +139,42 @@
       "trusted": true
     },
     {
+      "id": "game-shell",
+      "name": "Game Shell",
+      "version": "1.0.0",
+      "description": "Vỏ game web: lưu tiến độ không hỏng, cài đặt, giảm chuyển động, ký hiệu cho người mù màu, nối lại card đồ họa, bài thử trên nhiều trình duyệt.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "scene-clarity",
+      "name": "Scene Clarity",
+      "version": "1.0.0",
+      "description": "Cảnh Three.js dễ đọc: thấy vật bị che, ô sáng đúng theo luật chơi mà không thêm đèn, ảnh thu nhỏ chụp từ chính model.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "game-landing-page",
+      "name": "Game Landing Page",
+      "version": "1.0.0",
+      "description": "Trang giới thiệu và SEO cho game web: dữ liệu có cấu trúc, thẻ chia sẻ, video chỉ tải khi bấm, script kiểm tra trước khi đăng.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "game-video",
       "name": "Game Video",
       "version": "1.0.0",

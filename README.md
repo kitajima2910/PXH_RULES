@@ -7,7 +7,7 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 | Thành phần | Vai trò |
 | :--- | :--- |
 | [PXH_HMC.md](PXH_HMC.md) | Quy tắc trung tâm (Single Source of Truth) cho toàn bộ dự án. |
-| `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules, shared 3D Game Art skills (`threejs-game-artist`, `blender-pipeline`, `threejs-visual-qa`, `h5-performance`, `free-3d-assets`, `game-trees`, `game-audio`, `offline-pwa`, `microsoft-store`, `puzzle-levels`, `game-video`, `web-game-gameplay`, `stylized-vfx`), skill server (`cloudflare-neon-api`, `spring-supabase-api`), doc templates (`SPEC`, `ROADMAP`, `TASKS`, `DECISIONS`) và JSON Schemas. |
+| `core/` & `schemas/` | Security Policy Lock (Global bất biến), modular rules, shared 3D Game Art skills (`threejs-game-artist`, `blender-pipeline`, `threejs-visual-qa`, `h5-performance`, `free-3d-assets`, `game-trees`, `game-audio`, `offline-pwa`, `microsoft-store`, `puzzle-levels`, `game-video`, `game-shell`, `scene-clarity`, `game-landing-page`, `web-game-gameplay`, `stylized-vfx`), skill server (`cloudflare-neon-api`, `spring-supabase-api`), doc templates (`SPEC`, `ROADMAP`, `TASKS`, `DECISIONS`) và JSON Schemas. |
 | `src/config/` | Configuration Resolver (`~/.pxh/` + `.pxh/`), versioning, migration an toàn. |
 | `src/services/` | Tool Capability Registry (probe thực tế + fallback), Skill Discovery, Agent Adapters, Project Detector, Engineering Docs / Review / Test Runner. |
 | `src/commands/` | CLI handlers: `install`, `init`, `update`, `sync`, `doctor`, `skills`, `tools`, `validate`, `hmc`, `spec`, `roadmap`, `tasks`, `review`, `test`. |
@@ -32,11 +32,11 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.1.53`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.1.54`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.1.53-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.1.54-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH (chỉ của bạn, không chép PATH của hệ thống):
   $dir = "C:\Tools\pxh"
   $old = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -45,7 +45,7 @@ Tải bản phát hành mới nhất (`v1.1.53`) từ [GitHub Releases](https://
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.1.53` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.1.54` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ### Nâng cấp từ phiên bản cũ
 

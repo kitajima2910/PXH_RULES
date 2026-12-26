@@ -100,6 +100,28 @@ const PICKS: &[Pick] = &[
         ],
     },
     Pick {
+        id: "game-landing-page",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+        ],
+        stack_name: "game web",
+        named: &["landing page game", "trang giới thiệu game", "seo cho game"],
+        topics: &[
+            "landing page",
+            "trang giới thiệu",
+            "seo",
+            "open graph",
+            "ảnh chia sẻ",
+            "json ld",
+            "dữ liệu có cấu trúc",
+            "sitemap",
+            "lên google",
+        ],
+    },
+    Pick {
         id: "game-video",
         stack: &[
             "\"three\"",
@@ -143,6 +165,51 @@ const PICKS: &[Pick] = &[
             "sinh màn",
             "tạo màn",
             "gợi ý nước đi",
+        ],
+    },
+    Pick {
+        id: "scene-clarity",
+        stack: &["\"three\""],
+        stack_name: "three.js",
+        named: &[],
+        topics: &[
+            "bị che",
+            "che khuất",
+            "ô sáng",
+            "tô sáng ô",
+            "vùng tấn công",
+            "tầm nhìn",
+            "ảnh thu nhỏ",
+            "thumbnail",
+            "thumbnails",
+        ],
+    },
+    Pick {
+        id: "game-shell",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+        ],
+        stack_name: "game web",
+        named: &["save game", "lưu game"],
+        topics: &[
+            "lưu tiến độ",
+            "tiến độ chơi",
+            "mất tiến độ",
+            "chọn màn",
+            "màn hình cài đặt",
+            "menu cài đặt",
+            "chấm sao",
+            "giảm chuyển động",
+            "mù màu",
+            "màn hình đen",
+            "mất card đồ họa",
+            "context lost",
+            "firefox",
+            "safari",
+            "nhiều trình duyệt",
         ],
     },
     Pick {
@@ -398,6 +465,27 @@ mod tests {
             ids(&[THREE], "hiệu ứng khi trúng kẻ địch"),
             ["stylized-vfx", "web-game-gameplay"]
         );
+    }
+
+    #[test]
+    fn saves_clarity_and_landing_pages_have_their_own_skill() {
+        for (prompt, id) in [
+            (
+                "làm trang giới thiệu có video cho game",
+                "game-landing-page",
+            ),
+            ("thêm lưu tiến độ và màn hình cài đặt", "game-shell"),
+            ("game bị màn hình đen trên Safari", "game-shell"),
+            ("nhân vật bị che khi đứng sau nhà", "scene-clarity"),
+        ] {
+            assert_eq!(ids(&[THREE], prompt).first(), Some(&id), "{prompt}");
+        }
+        assert_eq!(ids(&[], "thêm phần lưu game"), ["game-shell"]);
+        assert_eq!(ids(&[THREE], "dựng video giới thiệu game")[0], "game-video");
+        // Cùng từ nhưng không phải game.
+        let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
+        assert!(ids(&[vite], "làm trang giới thiệu công ty").is_empty());
+        assert!(ids(&[vite], "tạo ảnh thu nhỏ cho bài viết").is_empty());
     }
 
     #[test]

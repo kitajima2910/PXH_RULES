@@ -29,7 +29,9 @@ Tải bản dựng phù hợp với hệ điều hành từ trang **GitHub Relea
   1. Giải nén `pxh.exe` vào thư mục cố định (ví dụ `C:\Tools\pxh\pxh.exe`).
   2. Mở PowerShell mới và chạy:
      ```powershell
-     [Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:\Tools\pxh", "User")
+     $dir = "C:\Tools\pxh"
+     $old = [Environment]::GetEnvironmentVariable("Path", "User")
+     if (("$old" -split ";") -notcontains $dir) { [Environment]::SetEnvironmentVariable("Path", "$old;$dir".Trim(";"), "User") }
      ```
   3. Mở lại terminal và kiểm tra `pxh --version`.
 - **Linux / macOS**:

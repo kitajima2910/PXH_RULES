@@ -578,6 +578,71 @@ fn test_engine_points_to_the_right_skill_and_show_prints_it() {
 }
 
 #[test]
+fn test_game_work_cannot_be_finished_without_sound() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+    let global = TempDir::new("pxh-game-sound-global");
+    let proj = TempDir::new("pxh-game-sound");
+    fs::write(
+        proj.0.join("package.json"),
+        r#"{"name":"game-hang","dependencies":{"phaser":"3"}}"#,
+    )
+    .unwrap();
+    let run = |action| handle_engine(&proj.0, &global.0, action);
+    let plan = run(EngineAction::Plan {
+        prompt: vec!["thêm màn chơi trong hang".into()],
+        budget: 6000,
+        no_baseline: true,
+    })
+    .unwrap();
+    assert!(plan.contains("BẮT BUỘC có âm thanh"), "{plan}");
+    assert!(!plan.contains("BẮT BUỘC so hình"), "game 2D: {plan}");
+    let complete = |task: &str| {
+        run(EngineAction::Complete {
+            task: task.into(),
+            note: "xong".into(),
+            run: None,
+        })
+    };
+    // Qua mọi bước tới bước viết code: khai báo suông không được, phải có file thật.
+    let write = plan
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .find(|w| w.ends_with("-implement"))
+        .unwrap()
+        .to_string();
+    for l in plan.lines().filter(|l| l.starts_with('[')) {
+        let id = l.split_whitespace().nth(1).unwrap();
+        if id == write {
+            break;
+        }
+        complete(id).unwrap();
+    }
+    assert!(complete(&write).is_err());
+    let verify = || {
+        run(EngineAction::Verify {
+            task: write.clone(),
+            spec: vec![],
+            run: None,
+        })
+        .unwrap()
+    };
+    let out = verify();
+    assert!(
+        out.contains("FAIL") && out.contains("mới có 0 file .mp3"),
+        "{out}"
+    );
+    fs::create_dir_all(proj.0.join("src")).unwrap();
+    fs::write(proj.0.join("src/a.js"), "fetch('/audio/sounds.json')").unwrap();
+    for i in 0..4u8 {
+        let mut b = vec![i; 500];
+        b[..3].copy_from_slice(b"ID3");
+        fs::write(proj.0.join(format!("src/{i}.mp3")), b).unwrap();
+    }
+    let out = verify();
+    assert!(out.contains("PASS"), "{out}");
+}
+
+#[test]
 fn test_shared_skills_carry_no_private_project_details() {
     // Các skill này rút từ dự án riêng: repo này công khai nên không được lộ tên hay địa chỉ.
     for (id, content) in pxh::assets::SHARED_SPECIALIST_SKILLS {

@@ -40,6 +40,13 @@ Hai skill cho phần server không được chép vào project:
 
 `pxh skills show <id>` ưu tiên bản riêng của project ở `.pxh/skills/<id>/SKILL.md`, rồi tới bản có sẵn trong `pxh`.
 
+### Phần bắt buộc khi làm game
+Khi đề là làm game mới, thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Bước này không khai báo xong bằng lời được.
+- `game_audio`: có ít nhất 4 file `.mp3` thật, khác nhau, và mã của game có nạp chúng. Không gắn khi project đã dùng `.ogg`, `.wav`, `.m4a`.
+- `blender_compare`: chỉ với hình 3D và khi máy có Blender. Cần hai ảnh cùng cỡ `hien-tai.png`, `blender.png` và `ket-luan.md` trong `.pxh/runs/<run>-so-hinh/`. Giữ bản cũ vì đẹp hơn vẫn đạt.
+
+Không áp dụng cho việc chỉnh nhỏ (đổi màu, sửa lỗi, giảm tốc độ, thêm nút). Người dùng bỏ được bằng cách ghi trong đề "không cần âm thanh" hoặc "không dùng Blender". Hai check này chỉ chứng minh file có thật: tiếng hay, hình đẹp vẫn phải do người dùng duyệt.
+
 ## Capability Evidence
 `pxh tools` / `pxh hmc` không tin riêng registry: mỗi capability kèm mức bằng chứng của provider đang active.
 - `executed`: CLI có trên PATH và `--version` chạy thành công (timeout 5s).

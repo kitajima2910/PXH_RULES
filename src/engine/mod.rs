@@ -13,6 +13,7 @@ pub mod cli;
 pub mod context;
 pub mod exec;
 pub mod fingerprint;
+pub mod game;
 pub mod intent;
 pub mod js_focus;
 pub mod jvm;

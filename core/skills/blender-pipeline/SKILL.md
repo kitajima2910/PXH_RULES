@@ -25,7 +25,7 @@ Có Blender không có nghĩa là hình sẽ đẹp hơn. Với mỗi phần hì
 
 1. Kiểm tra Blender bằng `pxh tools`. **Chưa cài mà việc này cần tới nó thì nói người dùng cài**: nêu Blender giúp được gì cho đúng việc đang làm, link https://www.blender.org/download/ (miễn phí, chọn bản LTS), và nhờ báo lại khi xong. Không tự cài. Cài xong chạy lại `pxh tools` để xác nhận. Người dùng không muốn cài thì làm bằng cách khác và ghi rõ phần nào kém đi.
 2. Làm **hai bản**: bản hiện tại (Three.js hoặc model tải về) và bản qua Blender.
-3. Chụp cả hai ở **cùng góc máy chơi, cùng ánh sáng**, đặt cạnh nhau và mở ảnh ra xem. So viền, chi tiết bề mặt, khe kẽ, vệt lỗi; so thêm dung lượng và số tam giác.
+3. Chụp cả hai ở **cùng góc máy chơi, cùng ánh sáng**, đặt cạnh nhau và mở ảnh ra xem. So viền, chi tiết bề mặt, khe kẽ, vệt lỗi; so thêm dung lượng và số tam giác. Engine có in thư mục `...-so-hinh/` thì lưu `hien-tai.png`, `blender.png` và `ket-luan.md` vào đó.
 4. Bản Blender đẹp hơn rõ và trong ngân sách thì dùng. Bằng hoặc kém thì giữ bản cũ và ghi lý do. Không chắc thì đưa hai ảnh cho người dùng chọn.
 
 | Blender thường thắng | Blender không giúp nhiều |

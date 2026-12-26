@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::baseline::{failing_names, line_hashes};
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
+use crate::engine::game;
 use crate::engine::jvm;
 use crate::engine::plan_doc;
 use crate::engine::repo::Stamps;
@@ -51,6 +52,12 @@ pub enum Check {
     PlanFile {
         path: String,
     },
+    /// Game có đủ file mp3 thật và có mã phát chúng.
+    GameAudio,
+    /// Hai ảnh chụp và kết luận so bản hiện tại với bản qua Blender.
+    BlenderCompare {
+        dir: String,
+    },
     Command {
         program: String,
         args: Vec<String>,
@@ -82,7 +89,9 @@ impl Check {
             Check::DocSync
             | Check::FileExists { .. }
             | Check::FileContains { .. }
-            | Check::PlanFile { .. } => false,
+            | Check::PlanFile { .. }
+            | Check::GameAudio
+            | Check::BlenderCompare { .. } => false,
         }
     }
 
@@ -93,6 +102,8 @@ impl Check {
             Check::FileExists { path } => format!("file_exists:{path}"),
             Check::FileContains { path, needle } => format!("file_contains:{path}:{needle}"),
             Check::PlanFile { path } => format!("plan_file:{path}"),
+            Check::GameAudio => "game_audio".into(),
+            Check::BlenderCompare { .. } => "blender_compare".into(),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
         }
     }
@@ -225,12 +236,20 @@ fn fail(check: &Check, msg: String) -> Evidence {
 
 /// Kết quả của check file kế hoạch từ danh sách điều còn thiếu.
 pub fn plan_evidence(check: &Check, problems: Vec<String>) -> Evidence {
+    listed_evidence(
+        check,
+        problems,
+        "đủ mục, đã điền, đường dẫn nêu ra đều có thật",
+    )
+}
+
+fn listed_evidence(check: &Check, problems: Vec<String>, good: &str) -> Evidence {
     let mut e = fail(check, problems.join("\n"));
     // Có mã thoát: lời mô tả ở trên không bị nhận nhầm thành lỗi môi trường.
     e.exit_code = Some(i32::from(!problems.is_empty()));
     if problems.is_empty() {
         e.passed = true;
-        e.excerpt = "đủ mục, đã điền, đường dẫn nêu ra đều có thật".into();
+        e.excerpt = good.into();
     }
     e
 }
@@ -318,6 +337,16 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             }
         }
         Check::PlanFile { path } => plan_evidence(check, plan_doc::problems(project_root, path)),
+        Check::GameAudio => listed_evidence(
+            check,
+            game::audio_problems(project_root),
+            "đủ file mp3 thật và mã có nạp; tiếng hay hay dở thì người dùng phải nghe",
+        ),
+        Check::BlenderCompare { dir } => listed_evidence(
+            check,
+            game::compare_problems(project_root, dir),
+            "có hai ảnh cùng cỡ và kết luận; engine không tự đánh giá được ảnh nào đẹp hơn",
+        ),
         Check::Command { program, args } => {
             exec_evidence(check, project_root, program, args, COMMAND_TIMEOUT)
         }

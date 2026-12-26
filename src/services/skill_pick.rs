@@ -294,7 +294,7 @@ fn manifests(dir: &Path, depth: usize, out: &mut String) {
 }
 
 /// Chữ thường, mỗi từ cách nhau một dấu cách, có dấu cách ở hai đầu để khớp nguyên từ.
-fn padded(text: &str) -> String {
+pub(crate) fn padded(text: &str) -> String {
     let words: Vec<String> = text
         .to_lowercase()
         .split(|c: char| !(c.is_alphanumeric() || c == '.'))
@@ -325,7 +325,7 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
-fn find<'a>(prompt: &str, words: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn find<'a>(prompt: &str, words: &[&'a str]) -> Option<&'a str> {
     // Model nhỏ hay viết lại đề không dấu. Chỉ so không dấu khi cả đề không có dấu, và chỉ với cụm từ:
     // một từ bỏ dấu dễ trùng nghĩa khác.
     let ascii = prompt.is_ascii();

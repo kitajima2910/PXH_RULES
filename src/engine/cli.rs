@@ -6,6 +6,7 @@ use std::time::Duration;
 use clap::Subcommand;
 
 use crate::engine::context::{compile, large_note, render as render_context, DEFAULT_TOKEN_BUDGET};
+use crate::engine::game;
 use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
@@ -761,11 +762,17 @@ pub fn handle_engine(
             let skills = discover_skills(project_root, global_dir)?;
             let ctx = compile(&p, project_root, &pt, &class, &skills, budget);
             let caps = probe_capabilities(project_root, global_dir)?;
-            let tasks = decompose(&class, project_root);
+            let id = new_run_id(project_root);
+            let mut tasks = decompose(&class, project_root);
+            let blender = caps.iter().any(|c| {
+                c.id == "game_3d" && c.active_provider.as_deref() == Some("blender") && c.verified()
+            });
+            let needs = game::needs(&p, &class, &pt, project_root, blender);
+            game::apply(&mut tasks, &needs, &id);
             validate_dag(&tasks).map_err(PxhError::Validation)?;
             let mut run = Run {
                 version: STATE_VERSION,
-                id: new_run_id(project_root),
+                id,
                 prompt: p,
                 created_at: now_secs(),
                 updated_at: now_secs(),

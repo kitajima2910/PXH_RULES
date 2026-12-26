@@ -45,3 +45,11 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-targets
+
+      # Trước khi gắn tag phát hành đã biết exe có chạy được trên Windows mới cài hay không.
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Check that no Visual C++ runtime is needed
+        shell: pwsh
+        run: ./.github/check-exe.ps1 "target/release/pxh.exe"

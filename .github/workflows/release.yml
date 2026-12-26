@@ -55,6 +55,10 @@ jobs:
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
 
+      - name: Check that no Visual C++ runtime is needed
+        shell: pwsh
+        run: ./.github/check-exe.ps1 "target/${{ matrix.target }}/release/pxh.exe"
+
       - name: Package Windows binary
         shell: pwsh
         run: |

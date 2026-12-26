@@ -26,6 +26,27 @@ description: >-
 - Tìm bằng `LIKE`: escape `\`, `%` và `_` trong chữ người dùng gõ.
 - Trả danh sách kèm phần con: lấy con bằng một truy vấn `IN (...)` cho cả trang, tránh N+1. Đặt `spring.jpa.open-in-view=false` để lộ lỗi này sớm.
 - Giới hạn số bản ghi mỗi người dùng và `max-page-size`.
+- Mọi chuỗi từ người dùng (body, query) qua `Text.of()` trước khi vào SQL. Postgres không nhận ký tự NUL: gửi `"a\u0000b"` là câu lệnh lỗi và API trả 500; `@NotBlank` và `@Size` không chặn được. `@ControllerAdvice` đổi `IllegalArgumentException` này thành 400.
+
+```java
+// file: Text.java
+public final class Text {
+    private Text() {}
+
+    /** Trả lại chuỗi hợp lệ, không thì ném lỗi để trả 400. */
+    public static String of(String v, int min, int max) {
+        if (v == null || v.length() < min || v.length() > max || v.indexOf('\0') >= 0)
+            throw new IllegalArgumentException("invalid_text");
+        return v;
+    }
+}
+```
+
+**Giới hạn số lần thử** (nhập mã quà, mã mời; đăng nhập đã có Supabase Auth lo): dùng câu `hit.sql` trong skill `cloudflare-neon-api`, cũng là Postgres.
+
+- Tăng bộ đếm TRƯỚC khi tìm mã, rồi xét con số câu lệnh trả về. Đọc trước, sai mới tăng thì nhiều request gửi cùng lúc đều lọt.
+- Chỉ tính lần sai: mã có thật thì trừ lại lượt vừa tăng, nếu không khách nhập nhiều mã đúng sẽ bị chặn nhầm.
+- Tăng bộ đếm trong giao dịch riêng, xong mới mở `@Transactional` của việc chính. Để chung thì lúc ném lỗi "mã sai", rollback xóa luôn lần đếm và giới hạn không bao giờ tới.
 
 ## 2. Kiểm tra token Supabase
 
@@ -93,7 +114,7 @@ ALTER TABLE public.flyway_schema_history ENABLE ROW LEVEL SECURITY;
 
 ## 5. Kiểm thử
 
-- MockMvc + H2: 401 khi thiếu token; CRUD; người B đọc/sửa/xóa của người A đều 404; dữ liệu sai 400; CORS; `sort` lạ. H2 không giống hẳn Postgres: SQL riêng của Postgres phải thử trên database thật.
+- MockMvc + H2: 401 khi thiếu token; CRUD; người B đọc/sửa/xóa của người A đều 404; dữ liệu sai 400, gồm chuỗi có `\u0000`; nhập 30 mã đúng liên tiếp không bị chặn; CORS; `sort` lạ. H2 không giống hẳn Postgres: SQL riêng của Postgres phải thử trên database thật.
 - Test riêng bộ kiểm token: sai issuer, sai audience, hết hạn.
 - Một script E2E chạy luồng thật (đăng ký hai người → token → API → Postgres), dùng email của chính bạn dạng `ten+e2e-a@...` và in ra tài khoản cần xóa.
 

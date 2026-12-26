@@ -29,6 +29,12 @@ const CELL_DIFF: u8 = 12;
 /// Phần ảnh phải khác. Đo trên 6 cặp ảnh thật: cặp không nhìn ra khác biệt lệch dưới 2%, cặp thay hẳn
 /// ngôi nhà ở xa lệch 6%.
 const MIN_CHANGED: f64 = 0.03;
+/// Vật nhỏ nhưng thấy rõ (thêm ống khói): các ô liền nhau đều lệch mạnh. Đo trên 12 cặp ảnh thật với mức
+/// 30: ống khói được 24 ô liền nhau, bốn cặp không nhìn ra khác biệt được 0 ô.
+const STRONG_DIFF: u8 = 30;
+const MIN_SPOT: usize = 12;
+/// Số ô mỗi hàng; phải khớp `COLS` trong measure-game.mjs.
+const COLS: usize = 80;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -50,6 +56,8 @@ pub struct Measure {
     /// Màu trung bình từng ô (hex) của ảnh, và của khung hình chụp sau đó gần một giây.
     pub grid: String,
     pub moved: String,
+    /// Lần mở đầu bị kẹt ở đâu, nếu phải mở lại trình duyệt.
+    pub retried: String,
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -150,10 +158,14 @@ pub fn measure(
         TIMEOUT,
     );
     let found = fs::read_to_string(&out);
+    let stage = fs::read_to_string(work.join("buoc.txt")).unwrap_or_default();
     let _ = fs::remove_dir_all(&work);
     if !r.success {
         return Err(if r.timed_out {
-            format!("mở game quá {} giây chưa xong", TIMEOUT.as_secs())
+            format!(
+                "mở game quá {} giây chưa xong, đang ở bước \"{stage}\"",
+                TIMEOUT.as_secs()
+            )
         } else {
             format!("không đo được game: {}", r.output.trim())
         });
@@ -200,6 +212,12 @@ pub fn describe(m: &Measure) -> String {
     if m.peak == 0 {
         l.push(format!("CHÚ Ý: {NOTHING_DRAWN}"));
     }
+    if !m.retried.is_empty() {
+        l.push(format!(
+            "Lần mở đầu bị kẹt, đã tự mở lại trình duyệt và đo được. Kẹt ở {}",
+            m.retried
+        ));
+    }
     if !m.errors.is_empty() {
         l.push(format!("Lỗi trong trang: {}", m.errors.join("; ")));
     }
@@ -242,8 +260,9 @@ fn judge(m: &Measure, max: u64) -> Result<String, Vec<String>> {
     ))
 }
 
-/// Phần ảnh khác nhau giữa hai bản, bỏ qua chỗ tự chuyển động (lá cây, nước).
-fn changed(a: &Measure, b: &Measure) -> Option<f64> {
+/// Phần ảnh khác nhau giữa hai bản và cụm ô liền nhau lớn nhất khác hẳn nhau; bỏ qua chỗ tự chuyển động
+/// (lá cây, nước).
+fn changed(a: &Measure, b: &Measure) -> Option<(f64, usize)> {
     let cells = |s: &str| -> Option<Vec<[u8; 3]>> {
         let v: Option<Vec<u8>> = (0..s.len() / 2)
             .map(|i| u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok())
@@ -261,13 +280,41 @@ fn changed(a: &Measure, b: &Measure) -> Option<f64> {
     if n == 0 || [&a2, &b1, &b2].iter().any(|v| v.len() != n) {
         return None;
     }
-    let count = (0..n)
-        .filter(|&i| {
-            let noise = gap(&a1[i], &a2[i]).max(gap(&b1[i], &b2[i]));
-            gap(&a1[i], &b1[i]) > CELL_DIFF.max(noise.saturating_mul(2))
-        })
-        .count();
-    Some(count as f64 / n as f64)
+    let differs = |i: usize, least: u8| {
+        let noise = gap(&a1[i], &a2[i]).max(gap(&b1[i], &b2[i]));
+        gap(&a1[i], &b1[i]) > least.max(noise.saturating_mul(2))
+    };
+    let count = (0..n).filter(|&i| differs(i, CELL_DIFF)).count();
+    let mut strong: Vec<bool> = (0..n).map(|i| differs(i, STRONG_DIFF)).collect();
+    Some((count as f64 / n as f64, largest_spot(&mut strong)))
+}
+
+/// Số ô của cụm liền nhau (trên, dưới, trái, phải) lớn nhất. Xóa dần các ô đã đếm.
+fn largest_spot(on: &mut [bool]) -> usize {
+    let mut best = 0;
+    for first in 0..on.len() {
+        let (mut size, mut todo) = (0, vec![first]);
+        while let Some(i) = todo.pop() {
+            if !std::mem::take(&mut on[i]) {
+                continue;
+            }
+            size += 1;
+            if i % COLS > 0 {
+                todo.push(i - 1);
+            }
+            if i % COLS + 1 < COLS && i + 1 < on.len() {
+                todo.push(i + 1);
+            }
+            if i >= COLS {
+                todo.push(i - COLS);
+            }
+            if i + COLS < on.len() {
+                todo.push(i + COLS);
+            }
+        }
+        best = best.max(size);
+    }
+    best
 }
 
 /// Hai ảnh có phải chụp trong game, từ hai bản khác nhau, và nhìn ra khác nhau hay không.
@@ -299,8 +346,8 @@ pub fn pair_problems(root: &Path, dir: &str) -> Vec<String> {
         return l;
     }
     match changed(a, b) {
-        Some(share) if share < MIN_CHANGED => l.push(format!(
-            "hai ảnh gần như giống nhau: chỉ {:.1}% ảnh khác nhau nhìn thấy được, cần từ {:.0}%. Đưa camera lại gần vật đang so (cùng một góc cho cả hai lần), hoặc làm bản Blender khác hẳn: thêm chi tiết, bo cạnh, texture; rồi chụp lại cả hai",
+        Some((share, spot)) if share < MIN_CHANGED && spot < MIN_SPOT => l.push(format!(
+            "hai ảnh gần như giống nhau: chỉ {:.1}% ảnh khác nhau nhìn thấy được, cần từ {:.0}%, hoặc một chỗ nhỏ nhưng khác hẳn. Đưa camera lại gần vật đang so (cùng một góc cho cả hai lần), hoặc làm bản Blender khác hẳn: thêm chi tiết, bo cạnh, texture; rồi chụp lại cả hai",
             share * 100.0,
             MIN_CHANGED * 100.0
         )),
@@ -357,12 +404,15 @@ mod tests {
             pair_problems(&d, DIR)
         );
         // Khác ít quá, hoặc khác quá nhẹ.
-        for g in [grid(20, 160), grid(900, 108)] {
+        for g in [grid(8, 160), grid(20, 125), grid(900, 108)] {
             put(&d, &a, &shot("moi", g));
             assert!(pair_problems(&d, DIR)
                 .join("")
                 .contains("gần như giống nhau"));
         }
+        // Vật nhỏ nhưng thấy rõ: 20 ô trong 1000 là 2%, dưới mức 3%.
+        put(&d, &a, &shot("moi", grid(20, 160)));
+        assert!(pair_problems(&d, DIR).is_empty());
         // Khác vì xoay camera mà không đổi model.
         put(&d, &a, &shot("cu", grid(500, 160)));
         assert!(pair_problems(&d, DIR)
@@ -395,9 +445,29 @@ mod tests {
             ..shot("cu", grid(0, 0))
         };
         let b = shot("moi", grid(300, 160));
-        assert_eq!(changed(&a, &b), Some(0.0));
-        assert_eq!(changed(&shot("cu", grid(0, 0)), &b), Some(0.3));
+        assert_eq!(changed(&a, &b), Some((0.0, 0)));
+        assert_eq!(changed(&shot("cu", grid(0, 0)), &b), Some((0.3, 300)));
         assert_eq!(changed(&a, &shot("moi", String::new())), None);
+    }
+
+    #[test]
+    fn only_touching_cells_make_a_spot() {
+        let spot = |at: &[usize]| {
+            let mut on = vec![false; COLS * 45];
+            at.iter().for_each(|&i| on[i] = true);
+            largest_spot(&mut on)
+        };
+        assert_eq!(spot(&[]), 0);
+        // Hai ô chéo nhau, và ô cuối hàng với ô đầu hàng sau: không liền nhau.
+        assert_eq!(spot(&[0, COLS + 1]), 1);
+        assert_eq!(spot(&[COLS - 1, COLS]), 1);
+        // Khối 2x2 và một dải dọc 3 ô ở góc cuối.
+        let end = COLS * 45 - 1;
+        assert_eq!(spot(&[5, 6, 85, 86, end, end - COLS, end - 2 * COLS]), 4);
+        // Nhiễu rải rác nhiều ô vẫn không phải một vật.
+        let dots: Vec<usize> = (0..COLS * 45).step_by(3).collect();
+        assert!(spot(&dots[..20]) < MIN_SPOT);
+        assert!(SCRIPT.contains(&format!("COLS = {COLS},")));
     }
 
     #[test]

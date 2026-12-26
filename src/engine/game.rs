@@ -13,7 +13,7 @@ use crate::engine::fingerprint::list;
 use crate::engine::intent::Classification;
 use crate::engine::plan::{is_write_step, Task};
 use crate::engine::verify::{safe_join, Check};
-use crate::services::skill_pick::{find, padded};
+use crate::services::skill_pick::{find, padded, plain};
 
 /// Mức chung cho game chạy trên điện thoại.
 const MAX_TRIANGLES: u64 = 300_000;
@@ -104,6 +104,59 @@ const TWEAK: &[&str] = &[
     "sửa", "đổi", "chỉnh", "giảm", "tăng", "xóa", "xoá", "bỏ", "gỡ", "tối", "tách", "refactor",
     "fix", "rename", "remove", "delete", "optimize", "tweak", "adjust", "test", "sua", "doi",
     "chinh", "giam", "tang", "xoa",
+];
+
+/// Động từ làm ra thứ mới, ngoài `MAKE`.
+const ADD: &[&str] = &[
+    "thêm",
+    "them",
+    "vẽ",
+    "ve",
+    "thay",
+    "bổ sung",
+    "thiết kế",
+    "nâng cấp",
+    "add",
+    "draw",
+    "design",
+    "replace",
+];
+
+/// Việc không làm ra hình hay cách chơi mới: "lưu tiến độ để nhân vật vẫn ở chỗ cũ" chỉ nhắc tới nhân vật.
+const PLUMBING: &[&str] = &[
+    "lưu",
+    "tiến độ",
+    "vị trí",
+    "tải lại",
+    "cài đặt",
+    "menu",
+    "nút",
+    "giao diện",
+    "thanh máu",
+    "bảng điểm",
+    "điểm số",
+    "xếp hạng",
+    "đăng nhập",
+    "ngôn ngữ",
+    "tốc độ",
+    "điều khiển",
+    "tạm dừng",
+    "thông báo",
+    "save",
+    "saves",
+    "saving",
+    "progress",
+    "position",
+    "reload",
+    "settings",
+    "button",
+    "hud",
+    "score",
+    "leaderboard",
+    "login",
+    "speed",
+    "controls",
+    "pause",
 ];
 
 const NO_SOUND: &[&str] = &[
@@ -204,6 +257,43 @@ fn whole_game(prompt: &str) -> bool {
     })
 }
 
+/// Đề có làm ra một trong các thứ này không. Đề chỉ nói về hình và cách chơi thì nhắc tới là đủ; đề có
+/// việc khác (lưu, cài đặt, menu...) thì thứ đó phải đứng sau một động từ "làm", "thêm" trong cùng câu, và
+/// ở giữa không phải là việc khác.
+fn asks_for(prompt: &str, things: &[&str]) -> bool {
+    let whole = padded(prompt);
+    if find(&whole, PLUMBING).is_none() {
+        return find(&whole, things).is_some();
+    }
+    let ascii = whole.is_ascii();
+    prompt
+        .split_inclusive(['.', ';', ':', '!', '?', '\n'])
+        // "three.js", "1.5": dấu chấm giữa từ không kết thúc câu; tách nhầm chỉ làm mất phần sau nó.
+        .map(padded)
+        .any(|clause| {
+            things
+                .iter()
+                .flat_map(|t| {
+                    [
+                        Some(t.to_string()),
+                        (ascii && t.contains(' ')).then(|| plain(t)),
+                    ]
+                })
+                .flatten()
+                .any(|t| {
+                    clause.match_indices(&format!(" {t} ")).any(|(at, _)| {
+                        let before = format!("{} ", &clause[..at]);
+                        let verb = MAKE
+                            .iter()
+                            .chain(ADD)
+                            .filter_map(|v| before.rfind(&format!(" {v} ")))
+                            .max();
+                        verb.is_some_and(|v| find(&before[v..], PLUMBING).is_none())
+                    })
+                })
+        })
+}
+
 fn is_tweak(prompt: &str) -> bool {
     prompt
         .split_whitespace()
@@ -271,8 +361,8 @@ pub fn needs(
     }
     let pkg = read_json(&root.join("package.json"));
     let whole = whole_game(&p);
-    let looks = whole || find(&p, LOOKS).is_some();
-    if !(looks || find(&p, PLAY).is_some()) || !is_game(&p, project_type, root, &pkg) {
+    let looks = whole || asks_for(prompt, LOOKS);
+    if !(looks || asks_for(prompt, PLAY)) || !is_game(&p, project_type, root, &pkg) {
         return Needs::default();
     }
     // Project đang dùng định dạng khác thì giữ nguyên, không bắt đổi sang mp3.
@@ -534,6 +624,38 @@ mod tests {
         let phaser = project(r#"{"dependencies":{"phaser":"3"}}"#);
         assert_eq!(ask(&phaser, "thêm màn chơi trong hang"), (true, false));
         assert_eq!(ask(&empty, "tạo game 2D xếp hình"), (true, false));
+    }
+
+    #[test]
+    fn mentioning_a_character_is_not_making_one() {
+        let d = project(THREE_GAME);
+        for p in [
+            // Đề thật đã bị gắn nhầm.
+            "Thêm lưu tiến độ và màn hình cài đặt cho game này: tải lại trang thì nhân vật vẫn ở chỗ cũ; cài đặt có chỉnh tốc độ xoay camera và bật tắt giảm chuyển động.",
+            "them luu tien do va man hinh cai dat: tai lai trang thi nhan vat van o cho cu",
+            "thêm lưu vị trí nhân vật trong khu rừng",
+            "làm menu chọn vũ khí",
+            "thêm thanh máu cho kẻ địch",
+            "lưu level đã mở khi tải lại trang",
+            "add saving so the character stays in the forest after a reload",
+        ] {
+            assert_eq!(ask(&d, p), (false, false), "{p}");
+        }
+        // Vừa làm hình mới vừa có việc khác thì vẫn đủ yêu cầu.
+        for p in [
+            "thêm nhân vật mới và lưu tiến độ",
+            "thêm menu cài đặt; dựng thêm khu rừng phía bắc",
+            "Lưu tiến độ. Thêm hai kẻ địch và một boss",
+            "them nhan vat moi va luu tien do",
+            "add a cave scene with a pause button",
+            "làm game 3D trong rừng có lưu tiến độ và cài đặt",
+        ] {
+            assert_eq!(ask(&d, p), (true, true), "{p}");
+        }
+        assert_eq!(
+            ask(&d, "thêm vật phẩm hồi máu và nút dùng nhanh"),
+            (true, false)
+        );
     }
 
     #[test]

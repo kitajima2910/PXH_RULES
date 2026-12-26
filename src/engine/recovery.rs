@@ -78,7 +78,13 @@ pub fn classify_failure(e: &Evidence) -> FailureKind {
 
 /// Chữ ký lỗi ổn định (bỏ số/dòng) để phát hiện lặp lại cùng một lỗi. So cả phần trích: dòng lỗi cuối
 /// thường giống nhau ở mọi lỗi (`error: test failed, to rerun pass...`, `could not compile...`).
-pub fn signature(e: &Evidence) -> String {
+///
+/// `measured`: lời báo lỗi chứa số đo của chính bài làm ("2,2% ảnh khác nhau", "366.000 tam giác"). Số
+/// đổi nghĩa là bài đã đổi, nên phải giữ số; vẫn bị chặn bởi giới hạn số lần thử.
+pub fn signature(e: &Evidence, measured: bool) -> String {
+    if measured {
+        return e.excerpt.clone();
+    }
     e.excerpt
         .lines()
         .map(str::trim)
@@ -238,9 +244,13 @@ mod tests {
     #[test]
     fn signature_ignores_numbers() {
         assert_eq!(
-            signature(&ev("error at line 12")),
-            signature(&ev("error at line 99"))
+            signature(&ev("error at line 12"), false),
+            signature(&ev("error at line 99"), false)
         );
+        // Số đo thì khác: 0,7% lên 2,2% là có tiến bộ, đo ra y như cũ mới là lặp lại.
+        let s = |n: &str| signature(&ev(&format!("chỉ {n}% ảnh khác nhau")), true);
+        assert_ne!(s("0.7"), s("2.2"));
+        assert_eq!(s("0.7"), s("0.7"));
     }
 
     #[test]
@@ -288,14 +298,15 @@ mod tests {
         let s = |t: &str| {
             signature(&ev(&format!(
                 "   Compiling a v0.1.0\ntest {t} ... FAILED\nerror: test failed, to rerun pass `--lib`"
-            )))
+            )), false)
         };
         assert_ne!(s("a"), s("b"));
         assert_eq!(
             s("a"),
-            signature(&ev(
-                "test a ... FAILED\nerror: test failed, to rerun pass `--lib`"
-            ))
+            signature(
+                &ev("test a ... FAILED\nerror: test failed, to rerun pass `--lib`"),
+                false
+            )
         );
     }
 
@@ -304,7 +315,7 @@ mod tests {
         let s = |t: &str, v: &str| {
             signature(&ev(&format!(
                 "Tests: 1 failed, 1 total\n● {t}\n    expect(received).toBe(expected)\n    Received: {v}"
-            )))
+            )), false)
         };
         assert_eq!(s("a", "x"), s("a", "x"));
         assert_ne!(s("a", "x"), s("b", "x"));

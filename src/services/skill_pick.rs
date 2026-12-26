@@ -372,7 +372,7 @@ pub(crate) fn padded(text: &str) -> String {
 }
 
 /// Bỏ dấu tiếng Việt của chữ thường.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     const GROUPS: &[(&str, char)] = &[
         ("àáảãạăằắẳẵặâầấẩẫậ", 'a'),
         ("èéẻẽẹêềếểễệ", 'e'),

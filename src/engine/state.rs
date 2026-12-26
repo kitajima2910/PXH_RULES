@@ -696,7 +696,11 @@ impl Run {
                 let f = failing.expect("có check fail");
                 t.status = Status::Failed;
                 t.verified = false;
-                let sig = signature(&f);
+                let measured = t
+                    .checks
+                    .iter()
+                    .any(|c| c.lists_all_problems() && c.label() == f.check);
+                let sig = signature(&f, measured);
                 let kind = classify_failure(&f);
                 let action = decide(
                     kind,
@@ -711,10 +715,7 @@ impl Run {
                     baseline::adjust(action, &f, before.as_ref().filter(|_| known), debug);
                 t.last_signature = Some(sig);
                 if let Action::Retry { focus } = &mut action {
-                    if t.checks
-                        .iter()
-                        .any(|c| c.lists_all_problems() && c.label() == f.check)
-                    {
+                    if measured {
                         *focus = f.excerpt.clone();
                     }
                 }
@@ -1209,6 +1210,31 @@ mod tests {
         assert_eq!(r.tasks[0].status, Status::Done);
         assert!(!r.tasks[0].verified);
         assert!(skills_opened(&d, "../x").is_empty());
+    }
+
+    #[test]
+    fn a_better_measurement_is_not_a_repeated_failure() {
+        let d = tmp("progress");
+        let mut r = make_run(&d);
+        let t = &mut r.tasks[0];
+        let id = t.id.clone();
+        t.tier = "premium".into();
+        t.checks = vec![Check::GameAudio];
+        let sound = |n: u8| {
+            let mut b = vec![n; 600];
+            b[..3].copy_from_slice(b"ID3");
+            fs::write(d.join(format!("{n}.mp3")), b).unwrap();
+        };
+        let mut verify = || {
+            r.verify_task(&d, &id).unwrap();
+            r.tasks[0].next_action.clone().unwrap()
+        };
+        assert!(matches!(verify(), Action::Retry { .. }));
+        // Từ 0 lên 1 file: có tiến bộ, được làm tiếp.
+        sound(1);
+        assert!(matches!(verify(), Action::Retry { .. }));
+        // Không đổi gì: vẫn là lỗi lặp lại.
+        assert!(matches!(verify(), Action::AskHuman { reason } if reason.contains("lặp lại")));
     }
 
     #[test]

@@ -186,5 +186,6 @@ bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB", export_image_format
 2. Đúng tỉ lệ (người khoảng 1,5–1,9 m), chân chạm đất, quay đúng hướng của game.
 3. Nhân vật: chạy thử từng hoạt ảnh. Đa số nhân vật Grab3D chỉ có `walk` và `run`, không có `idle` và không cử động được mặt; cần mặt cử động thì dùng Rocketbox.
 4. Game điện thoại: `asset-size.mjs` báo Đạt, và khung nặng nhất không quá 300 nghìn tam giác (`frame-budget.js` trong `h5-performance`).
-5. Mọi model trong project đều có dòng trong `ASSETS_LICENSE.md`.
-6. Kiểm tra trong game thật theo `threejs-visual-qa` và `h5-performance`.
+5. Nhà tự dựng hoặc tự ghép: mái chạm tường, hai đầu có tường tam giác, không nhìn xuyên thấy trời. Kiểm bằng `check-house.py` trong `blender-pipeline`.
+6. Mọi model trong project đều có dòng trong `ASSETS_LICENSE.md`.
+7. Kiểm tra trong game thật theo `threejs-visual-qa` và `h5-performance`.

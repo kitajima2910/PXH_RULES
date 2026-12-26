@@ -27,7 +27,7 @@ Có Blender không có nghĩa là hình sẽ đẹp hơn. Với mỗi phần hì
 2. Làm **hai bản**: bản hiện tại (Three.js hoặc model tải về) và bản qua Blender.
 3. Chụp cả hai ở **cùng góc máy chơi, cùng ánh sáng**, đặt cạnh nhau và mở ảnh ra xem. So viền, chi tiết bề mặt, khe kẽ, vệt lỗi; so thêm dung lượng và số tam giác. Đang làm theo `pxh engine` thì để engine chụp, ảnh tự lưu đúng chỗ:
    - Game đang dùng bản hiện tại: `pxh engine shot hien-tai`. Đổi đường dẫn model sang file từ Blender: `pxh engine shot blender`. Rồi ghi `ket-luan.md` cạnh hai ảnh.
-   - Vật ở xa thì thêm một góc camera gần cho game, ví dụ đọc `?goc=nha`, và dùng `--path "?goc=nha"` cho cả hai lần. Hai ảnh khác nhau dưới 3% thì bị từ chối.
+   - Vật ở xa thì thêm một góc camera gần cho game, ví dụ đọc `?goc=nha`, và dùng `--path "?goc=nha"` cho cả hai lần. Hai ảnh gần như giống nhau (khác dưới 3% và không có chỗ nào khác hẳn) thì bị từ chối.
    - Ảnh render bằng Cycles hay EEVEE không tính: ánh sáng đó không có trong game.
 4. Bản Blender đẹp hơn rõ và trong ngân sách thì dùng. Bằng hoặc kém thì giữ bản cũ và ghi lý do. Không chắc thì đưa hai ảnh cho người dùng chọn.
 
@@ -132,6 +132,42 @@ if abs(got - want) > 0.02 * before or want > 0.995 * before:
     os.remove(dst)
     sys.exit(1)
 print(f"NƯỚNG XONG {dst}: màu đỉnh trung bình {before:.3f} -> {got:.3f}")
+```
+
+### Nhà tự dựng phải kín
+
+Lỗi hay gặp: mái lơ lửng trên tường, hoặc hai đầu nhà thiếu tường tam giác nên nhìn thấy trời. Tính mái **từ** tường, không đặt hai số riêng. Tường cao `H`, nửa bề rộng `W`, nóc cao `R`, mái đua ra `d`:
+
+- Độ dốc `k = (R - H) / W`. Mặt dưới mái đi đúng qua mép trên tường `(W, H)`; mép mái đua ở độ cao `H - k * d`, thấp hơn đỉnh tường.
+- Hai đầu nhà có tường tam giác `(-W, H)`, `(W, H)`, `(0, R)`, cùng vật liệu với tường. Nhà gỗ tròn thì xếp cây ngắn dần lên tới nóc.
+- Đổi chiều cao tường thì tính lại mái, không kéo riêng từng phần.
+
+Xuất GLB rồi chạy `blender -b --factory-startup --python-exit-code 1 -P check-house.py -- nha.glb`. Script đứng giữa nhà nhìn ra mọi hướng ở nhiều độ cao; in `HỎNG` thì sửa trước khi đưa vào game. Chỉ dùng cho nhà kín có mái, không dùng cho chòi, lều. Khe hẹp nấp sau mép mái đua thì script không thấy, vẫn phải mở ảnh ra xem. Không có Blender thì chụp từ phía trước, phía đầu hồi và từ dưới nhìn lên mái hiên.
+
+```python
+# file: check-house.py
+import bpy, math, os, sys
+from mathutils import Vector
+src = sys.argv[sys.argv.index("--") + 1]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=os.path.abspath(src))
+scene, deps = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
+pts = [o.matrix_world @ Vector(c) for o in scene.objects if o.type == "MESH" and not o.name.startswith("Icosphere") for c in o.bound_box]
+lo, hi = ([f(p[i] for p in pts) for i in range(3)] for f in (min, max))
+x, y, far = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, 2 * max(hi[i] - lo[i] for i in range(3))
+hit = lambda p, d: scene.ray_cast(deps, p, d, distance=far)
+ok, top, *_ = hit(Vector((x, y, hi[2] + 0.01 * far)), Vector((0, 0, -1)))
+if not ok or top.z < lo[2] + 0.3 * (hi[2] - lo[2]):
+    sys.exit("HỎNG: giữa nhà không có mái")
+bad = []
+for i in range(240):
+    z = lo[2] + (top.z - lo[2]) * (0.1 + 0.86 * i / 239)
+    out = sum(not hit(Vector((x, y, z)), Vector((math.cos(a), math.sin(a), 0)))[0] for a in (math.tau * k / 90 for k in range(90))) / 90
+    if out > 0.3:
+        bad.append((z - lo[2], out))
+if bad:
+    sys.exit(f"HỎNG: từ độ cao {bad[0][0]:.2f} tới {bad[-1][0]:.2f} nhìn xuyên ra ngoài ở {max(b[1] for b in bad):.0%} hướng: mái hở khỏi tường hoặc thiếu tường tam giác hai đầu")
+print("ĐẠT: mái và tường khép kín, chỉ có cửa")
 ```
 
 **Đừng nướng cả ánh sáng vào một ảnh chung** cho model nhiều chi tiết nhỏ: đã thử với ảnh 1024 px, khe gạch và mái nhà thành vệt đen, xấu hơn hẳn đèn thường.

@@ -2666,3 +2666,54 @@ fn test_shot_counts_every_draw_call_of_a_real_page() {
         .collect();
     assert_eq!(left.len(), 2, "chỉ còn do.json và ảnh: {left:?}");
 }
+
+/// Trang treo ở lần mở đầu thì tự mở lại; treo mãi thì phải nói kẹt ở bước nào.
+#[test]
+#[ignore = "cần Node 22 và Edge hoặc Chrome"]
+fn test_shot_recovers_from_a_hung_page() {
+    use pxh::engine::shot;
+    use std::io::{Read, Write};
+    const GOOD: &str =
+        "<!doctype html><canvas id=c></canvas><script>const g=c.getContext('webgl2');\
+        const f=()=>{g.drawArrays(4,0,15);requestAnimationFrame(f)};f()</script>";
+    const HANGS: &str = "<!doctype html><script>onload=()=>{for(;;);}</script>";
+    // Trả trang treo cho `bad` lần mở đầu, sau đó trả trang tốt.
+    let serve = |bad: usize| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut opened = 0;
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut b = [0; 4096];
+                let n = s.read(&mut b).unwrap_or(0);
+                let page = b[..n].starts_with(b"GET / ");
+                opened += usize::from(page);
+                let body = match page {
+                    true if opened <= bad => HANGS,
+                    true => GOOD,
+                    false => "",
+                };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        url
+    };
+    let dir = ".pxh/runs/r1-so-hinh";
+    let (once, always) = std::thread::scope(|s| {
+        let run = |bad: usize| {
+            let url = serve(bad);
+            s.spawn(move || {
+                let proj = TempDir::new(&format!("pxh-shot-hang{bad}"));
+                shot::measure(&proj.0, dir, shot::CURRENT, None, Some(&url))
+            })
+        };
+        let (a, b) = (run(1), run(usize::MAX));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let once = once.unwrap();
+    assert_eq!(once.peak, 5, "{once:?}");
+    assert!(shot::describe(&once).contains("tự mở lại trình duyệt"));
+    let e = always.unwrap_err();
+    assert!(e.contains("kẹt ở bước") && e.contains("tải trang"), "{e}");
+}

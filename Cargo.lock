@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "pxh"
-version = "1.1.54"
+version = "1.1.55"
 dependencies = [
  "clap",
  "serde",

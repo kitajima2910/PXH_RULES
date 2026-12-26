@@ -11,6 +11,12 @@ import { inflateSync } from 'node:zlib'
 const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const stop = []
+const begin = Date.now()
+let stage = ''
+/** Ghi lại đang làm tới đâu, để khi bị ngắt giữa chừng vẫn biết kẹt ở bước nào. */
+const step = (s) => { stage = s; writeFileSync(join(o.work, 'buoc.txt'), s) }
+/** Lỗi của trình duyệt, không phải của game: mở lại trình duyệt thì có thể hết. */
+const again = (message) => Object.assign(Error(message), { again: true })
 const COLS = 80, ROWS = 45, W = 1280, H = 720
 
 /** Chạy trong trang trước mã của game. Mọi lượt vẽ đều được cộng: bóng đổ, hậu kỳ, bản sao. */
@@ -98,8 +104,8 @@ async function openGame() {
   return `http://127.0.0.1:${server.address().port}/`
 }
 
-async function openBrowser() {
-  const profile = join(o.work, 'trinh-duyet')
+async function openBrowser(turn) {
+  const profile = join(o.work, 'trinh-duyet-' + turn), limit = turn === 1 ? 20000 : 45000
   rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   mkdirSync(profile, { recursive: true })
   const gpu = process.platform === 'win32' ? ['--use-angle=d3d11'] : []
@@ -116,17 +122,26 @@ async function openBrowser() {
   const file = join(profile, 'DevToolsActivePort')
   let at = []
   for (let i = 0; i < 150 && at.length < 2; i++) { await wait(100); if (existsSync(file)) at = readFileSync(file, 'utf8').trim().split('\n') }
-  if (at.length < 2) throw Error('trình duyệt không khởi động được: ' + o.browser)
+  if (at.length < 2) throw again('trình duyệt không khởi động được: ' + o.browser)
   ws = new WebSocket(`ws://127.0.0.1:${at[0].trim()}${at[1].trim()}`)
-  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(Error('không nối được với trình duyệt')) })
-  let n = 0
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(again('không nối được với trình duyệt')) })
+  let n = 0, dead
   const calls = new Map(), on = {}
+  // Trình duyệt tắt ngang hoặc trang bị sập thì không còn câu trả lời nào tới: báo ngay, không chờ hết giờ.
+  const die = (message) => { dead ??= again(message); for (const c of calls.values()) c.no(dead); calls.clear() }
+  on['Inspector.targetCrashed'] = () => die('trang bị sập (thường do hết bộ nhớ)')
+  ws.onclose = () => die('trình duyệt tắt giữa chừng')
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data)
     if (m.id) { const c = calls.get(m.id); calls.delete(m.id); return m.error ? c?.no(Error(m.error.message)) : c?.ok(m.result) }
     on[m.method]?.(m.params)
   }
-  const raw = (method, params = {}, sessionId) => new Promise((ok, no) => { calls.set(++n, { ok, no }); ws.send(JSON.stringify({ id: n, method, params, sessionId })) })
+  const raw = (method, params = {}, sessionId) => new Promise((ok, no) => {
+    if (dead) return no(dead)
+    const id = ++n, timer = setTimeout(() => { calls.delete(id); no(again(`trình duyệt không trả lời sau ${limit / 1000} giây; thường do trang bị treo (vòng lặp không dừng, nạp quá nặng)`)) }, limit)
+    calls.set(id, { ok: (v) => { clearTimeout(timer); ok(v) }, no: (e) => { clearTimeout(timer); no(e) } })
+    ws.send(JSON.stringify({ id, method, params, sessionId }))
+  })
   const { targetId } = await raw('Target.createTarget', { url: 'about:blank' })
   const { sessionId } = await raw('Target.attachToTarget', { targetId, flatten: true })
   return { send: (method, params) => raw(method, params, sessionId), on }
@@ -160,8 +175,9 @@ function grid(png) {
   return Buffer.from(sum.map((v, i) => Math.round(v / num[Math.floor(i / 3)]))).toString('hex')
 }
 
-async function main() {
-  const base = await openGame(), { send, on } = await openBrowser()
+async function main(base, turn) {
+  step('mở trình duyệt')
+  const { send, on } = await openBrowser(turn)
   const url = new URL(o.path || '', base).href
   if (new URL(url).origin !== new URL(base).origin) throw Error('--path phải là đường dẫn trong game')
   const assets = new Map(), open = new Map(), jobs = [], errors = []
@@ -181,6 +197,7 @@ async function main() {
     }).catch(() => {}))
   }
   on['Runtime.exceptionThrown'] = ({ exceptionDetails: e }) => errors.push((e.exception?.description ?? e.text).split('\n')[0])
+  await send('Inspector.enable')
   await send('Network.enable', { maxTotalBufferSize: 3e8, maxResourceBufferSize: 1e8 })
   await send('Network.setCacheDisabled', { cacheDisabled: true })
   await send('Network.setBypassServiceWorker', { bypass: true })
@@ -192,10 +209,12 @@ async function main() {
   const mouse = (type, x, y, buttons = 0) => send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
   const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y, 1); await mouse('mouseReleased', x, y) }
   const settle = async (max) => { const end = Date.now() + max; do await wait(200); while (Date.now() < end && Date.now() - quiet < 2000) }
+  step('tải trang ' + url)
   const nav = await send('Page.navigate', { url })
   if (nav.errorText) throw Error(`không mở được ${url}: ${nav.errorText}`)
   await settle(40000)
   const start = await js(`(() => { for (const b of document.querySelectorAll('button, a, [role=button], input[type=button]')) { const r = b.getBoundingClientRect(); if (r.width && r.height && getComputedStyle(b).visibility !== 'hidden' && /chơi|bắt đầu|vào game|play|start|begin/i.test(b.innerText || b.value || '')) return [r.x + r.width / 2, r.y + r.height / 2] } })()`)
+  step(start ? 'bấm nút bắt đầu rồi chờ nạp' : 'chờ game vẽ')
   if (start) { await click(...start); quiet = Date.now(); await settle(20000) }
   const drawing = async () => { for (let i = 0; i < 25; i++) { if (await js('window.__pxh?.frames > 3')) return true; await wait(200) } }
   // Màn hình chờ vẽ bằng canvas, không có nút HTML: thử bấm giữa màn hình rồi phím Enter.
@@ -208,6 +227,7 @@ async function main() {
   const still = Math.round(await js('window.__pxh?.last ?? 0'))
   const result = { url, still, start: !!start }
   if (o.png) {
+    step('chụp ảnh')
     const shot = async () => Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')
     const first = await shot()
     await wait(900)
@@ -216,6 +236,7 @@ async function main() {
     writeFileSync(o.png, first)
   }
   if (o.walk) {
+    step('đi và xoay camera')
     // Đi bốn hướng và xoay nhìn quanh: một góc máy không cho biết khung nặng nhất.
     if (!start) await click(W / 2, H / 2)
     const key = (type, code) => send('Input.dispatchKeyEvent', { type, code, key: code.startsWith('Key') ? code[3].toLowerCase() : code, windowsVirtualKeyCode: { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[code] ?? code.charCodeAt(3) })
@@ -228,13 +249,26 @@ async function main() {
       for (const c of pair) await key('keyUp', c)
     }
   }
+  step('lấy số đo')
   await Promise.race([Promise.all(jobs), wait(5000)])
   const m = (await js('window.__pxh && { peak: window.__pxh.peak, frames: window.__pxh.frames }')) ?? { peak: 0, frames: 0 }
   Object.assign(result, { peak: Math.round(m.peak), frames: m.frames, bytes, assets: Object.fromEntries(assets), errors: [...new Set(errors)].slice(0, 5) })
-  writeFileSync(o.out, JSON.stringify(result))
+  return result
 }
 
 let code = 0
-try { await main() } catch (e) { code = 1; console.error(e.message) }
+try {
+  step('khởi động game')
+  const base = await openGame(), keep = stop.length
+  let result, retried = ''
+  try { result = await main(base, 1) } catch (e) {
+    // Thử lại đúng một lần, khi còn đủ giờ; game đang chạy thì giữ nguyên, chỉ mở lại trình duyệt.
+    if (!e.again || Date.now() - begin > 60000) throw e
+    retried = `${stage}: ${e.message}`
+    for (const f of stop.splice(keep).reverse()) await f()
+    try { result = await main(base, 2) } catch (e) { e.message += '. Đã tự mở lại trình duyệt một lần, vẫn hỏng'; throw e }
+  }
+  writeFileSync(o.out, JSON.stringify({ ...result, retried }))
+} catch (e) { code = 1; console.error(`kẹt ở bước "${stage}": ${e.message}`) }
 for (const f of stop.reverse()) await f()
 process.exit(code)

@@ -269,6 +269,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "puzzle-levels",
         "game-video",
         "game-shell",
+        "asset-packing",
         "scene-clarity",
         "game-landing-page",
         "web-game-gameplay",
@@ -450,6 +451,15 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
                 "if (readOnly) return false",
                 "e.preventDefault()",
                 "`BỎ QUA` nghĩa là **chưa thử**",
+            ][..],
+        ),
+        (
+            "asset-packing",
+            &[
+                "import './packed-fetch.js'",
+                "KEY.length < 16",
+                "blobs.has(url.href)",
+                "Không gọi đây là \"bảo mật\"",
             ][..],
         ),
         (

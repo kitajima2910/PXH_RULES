@@ -168,6 +168,45 @@ const PICKS: &[Pick] = &[
         ],
     },
     Pick {
+        id: "asset-packing",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+            "\"vite\"",
+        ],
+        stack_name: "game web",
+        named: &["encode glb", "encode mp3", "mã hóa glb", "mã hóa mp3"],
+        topics: &[
+            "tab network",
+            "network tab",
+            "encode file",
+            "encode files",
+            "encode model",
+            "encode sound",
+            "encode assets",
+            "mã hóa file",
+            "mã hoá file",
+            "mã hóa model",
+            "mã hoá model",
+            "mã hóa âm thanh",
+            "mã hóa tên file",
+            "giấu file",
+            "giấu model",
+            "giấu tên file",
+            "ẩn file",
+            "ẩn tên file",
+            "tải trộm",
+            "lấy trộm",
+            "lấy cắp",
+            "chống tải",
+            "bảo vệ model",
+            "đóng gói model",
+            "obfuscate",
+        ],
+    },
+    Pick {
         id: "scene-clarity",
         stack: &["\"three\""],
         stack_name: "three.js",
@@ -486,6 +525,26 @@ mod tests {
         let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
         assert!(ids(&[vite], "làm trang giới thiệu công ty").is_empty());
         assert!(ids(&[vite], "tạo ảnh thu nhỏ cho bài viết").is_empty());
+    }
+
+    #[test]
+    fn hiding_assets_has_its_own_skill() {
+        for prompt in [
+            "auto encode files model .glb, files sound .mp3, để mở tab Network không thấy",
+            "giấu file nhạc và nhân vật, chống tải trộm",
+            "ma hoa model cho game",
+        ] {
+            assert_eq!(
+                ids(&[THREE], prompt).first(),
+                Some(&"asset-packing"),
+                "{prompt}"
+            );
+        }
+        assert_eq!(ids(&[], "encode .glb trong bản build"), ["asset-packing"]);
+        // Mã hóa thật ở server là việc khác.
+        assert!(!ids(&[THREE], "mã hóa mật khẩu người chơi").contains(&"asset-packing"));
+        let api = ("package.json", r#"{"dependencies":{"express":"5"}}"#);
+        assert!(ids(&[api], "mã hóa file upload của khách").is_empty());
     }
 
     #[test]

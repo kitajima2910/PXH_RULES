@@ -151,6 +151,18 @@
       "trusted": true
     },
     {
+      "id": "asset-packing",
+      "name": "Asset Packing",
+      "version": "1.0.0",
+      "description": "Tự đóng gói .glb và .mp3 lúc build game web: tab Network chỉ còn tên mã hóa không đuôi, tải về không mở được, game tự giải mã.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "scene-clarity",
       "name": "Scene Clarity",
       "version": "1.0.0",

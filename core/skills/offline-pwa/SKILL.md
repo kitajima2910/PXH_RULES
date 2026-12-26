@@ -31,7 +31,7 @@ Dành cho trang tĩnh (Vite, HTML thường). Lỗi nặng nhất của service 
 
 ## 2. Service worker sinh lúc build
 
-Chạy sau lệnh build: `"build": "vite build && node tools/make-sw.mjs dist ten-game"`. Tên thứ hai là tên bộ nhớ, **mỗi ứng dụng một tên riêng**. Đuôi file nặng chỉ tải khi dùng tới (mặc định `mp3,mp4,webm,ogg`) đặt ở tham số thứ ba.
+Chạy sau lệnh build: `"build": "vite build && node tools/make-sw.mjs dist ten-game"`. Tên thứ hai là tên bộ nhớ, **mỗi ứng dụng một tên riêng**. Đuôi file nặng chỉ tải khi dùng tới (mặc định `mp3,mp4,webm,ogg`) đặt ở tham số thứ ba; ghi `a/` là cả thư mục `a`.
 
 ```js
 // file: make-sw.mjs
@@ -39,7 +39,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
-const [dir = 'dist', name = 'game', later = 'mp3,mp4,webm,ogg'] = process.argv.slice(2), CORE = [], LATER = [], heavy = new RegExp(`\\.(${later.replaceAll(',', '|')})$`, 'i')
+const [dir = 'dist', name = 'game', later = 'mp3,mp4,webm,ogg'] = process.argv.slice(2), CORE = [], LATER = [], heavy = new RegExp(later.split(',').map((x) => (x.endsWith('/') ? `^\\./${x}` : `\\.${x}$`)).join('|'), 'i')
 for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
   if (!e.isFile()) continue
   const full = join(e.parentPath, e.name), path = './' + relative(dir, full).replaceAll('\\', '/')

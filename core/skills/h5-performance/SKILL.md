@@ -35,4 +35,10 @@ export function frameBudget(renderer, maxTriangles = 300000) {
 }
 ```
 
+**Đo FPS trong cửa sổ thật, không phải trình duyệt chạy ẩn**: bản ẩn cho số cao hơn. Máy tính xách tay thì đo cả lúc máy nóng, sau vài phút chơi. Ghi kèm độ nét khung 3D lúc đo; "60 FPS" ở nửa độ nét không phải là 60 FPS ở đủ nét.
+
+**Cảnh ít chuyển động** (giải đố, theo lượt): đặt `renderer.shadowMap.autoUpdate = false` và chỉ bật `renderer.shadowMap.needsUpdate = true` ở khung có vật đổ bóng di chuyển. Bỏ được cả lượt vẽ bóng khi đứng yên.
+
+**Lần đầu mở chậm**: chụp ảnh thu nhỏ, sinh texture hay tính âm thanh thì làm trong Web Worker hoặc trong màn hình tải, không làm xen lúc đang chơi.
+
 Một góc máy không đủ: đứng ở điểm xuất phát và chỗ đông vật nhất, xoay camera một vòng ở mỗi chỗ rồi mới đọc `report()`. `over` là `true` thì chưa được báo xong.

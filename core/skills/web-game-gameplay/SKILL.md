@@ -6,7 +6,7 @@ description: >-
 
 # Gameplay cho game web
 
-Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứng theo `stylized-vfx`, âm thanh theo `game-audio`. Skill này lo phần chơi được, đã tay và ổn định.
+Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứng theo `stylized-vfx`, âm thanh theo `game-audio`. Game giải đố đọc thêm `puzzle-levels`; cài được và chơi khi mất mạng: `offline-pwa`; lên Microsoft Store: `microsoft-store`; trailer: `game-video`. Skill này lo phần chơi được, đã tay và ổn định.
 
 ## 1. Thứ tự làm
 
@@ -94,23 +94,39 @@ Nghẽn thường ở số điểm ảnh, không phải số vật thể: hạ �
 
 ```js
 // file: quality.js
-export const SCALES = [1, 0.85, 0.72, 0.62]
+export const SCALES = [1, 0.85, 0.72, 0.62, 0.5]
 
 /** Đưa thời gian từng khung hình (giây) vào frame(); trả true khi `scale` vừa đổi. */
-export function createQuality({ low = 55, high = 58, level = 0, warmup = 2 } = {}) {
-  let warm = warmup, time = 0, frames = 0, calm = 0, wait = 20, raised = false
+export function createQuality({ low = 52, high = 58, level = 0, warmup = 1.5 } = {}) {
+  const last = SCALES.length - 1
+  let warm = warmup, time = 0, frames = 0, calm = 0, wait = 20, raised = false, long = 0, before = null, held = 0
+  level = Math.min(last, Math.max(0, Math.floor(level) || 0))
   return {
     get level() { return level },
     get scale() { return SCALES[level] },
     frame(dt) {
-      if (dt > 0.09) { time = frames = 0; return false } // đổi tab hoặc đang tải, không phải do card đồ họa
+      if (dt > 0.09) { // một khung dài là đổi tab hoặc đang tải; nhiều khung dài liền nhau là máy chậm thật
+        if (dt > 0.5 || ++long < 6) { time = frames = 0; if (dt > 0.5) long = 0; return false }
+      } else long = 0
       if (warm > 0) { warm -= dt; return false }
       time += dt; frames++
       if (time < 1) return false
       const fps = frames / time
       time = frames = 0
-      if (fps < low && level < SCALES.length - 1) {
-        level++; calm = 0
+      if (held) { if (fps < held * 0.8 || fps >= low) held = 0; else return false }
+      if (fps >= low) before = null
+      else {
+        calm = 0
+        if (before && Math.abs(fps - before.fps) > before.fps * 0.03) before.steady = false
+        if (before?.steady && (level - before.level >= 2 || level === last)) { // hạ mãi mà tốc độ không đổi: máy tự khóa 30 FPS để tiết kiệm pin, trả lại độ nét
+          held = fps
+          const back = before.level, moved = back !== level
+          before = null; level = back
+          return moved
+        }
+        if (level === last) return false
+        before ??= { level, fps, steady: true }
+        level++
         if (raised) wait *= 8 // vừa nâng đã tụt: lần sau chờ lâu hơn, không nhấp nhô
         raised = false
         return true
@@ -142,4 +158,5 @@ So sánh trước và sau bằng cách đo **xen kẽ** hai bản; tốc độ m
 - Dữ liệu lưu có số phiên bản; đọc bản hỏng thì về mặc định, không sập.
 - Ghi giấy phép mọi model, âm thanh, font **và thư viện nằm trong bản build**.
 - Bot đi trọn màn trên bản build thật, console không lỗi, không 404. Ghi sẵn cách quay về bản trước.
+- Tốc độ đi phải do người thật duyệt trên điện thoại thật: vừa trên máy tính có thể là quá nhanh trên màn hình nhỏ.
 - Chưa thử trên điện thoại thật, Safari hay tay cầm thật thì ghi rõ là chưa thử; giả lập không thay được.

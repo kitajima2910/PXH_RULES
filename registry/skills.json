@@ -103,6 +103,54 @@
       "trusted": true
     },
     {
+      "id": "offline-pwa",
+      "name": "Offline PWA",
+      "version": "1.0.0",
+      "description": "PWA cài được và chạy khi mất mạng: manifest, service worker sinh lúc build, cập nhật không kẹt bản cũ, bài kiểm tra ngắt mạng thật.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website", "app"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "microsoft-store",
+      "name": "Microsoft Store",
+      "version": "1.0.0",
+      "description": "Đưa game hoặc web app lên Microsoft Store: loại sản phẩm, đóng gói MSIX, kiểm tra ảnh và mã nhận dạng, phiếu nộp, cập nhật sau khi lên Store.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website", "app"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "puzzle-levels",
+      "name": "Puzzle Levels",
+      "version": "1.0.0",
+      "description": "Màn chơi giải đố chắc chắn giải được: luật thuần, bộ giải ngắn nhất, gợi ý, máy tìm màn, test cơ chế bắt buộc, vuốt một lần đi một ô.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "game-video",
+      "name": "Game Video",
+      "version": "1.0.0",
+      "description": "Video giới thiệu dựng từ game web thật: vẽ từng khung hình, nhạc và tiếng khớp hình, xuất MP4 ngang và dọc bằng Blender.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game", "website"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "web-game-gameplay",
       "name": "Web Game Gameplay",
       "version": "1.0.0",

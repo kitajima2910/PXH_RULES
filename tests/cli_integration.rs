@@ -264,6 +264,10 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "free-3d-assets",
         "game-trees",
         "game-audio",
+        "offline-pwa",
+        "microsoft-store",
+        "puzzle-levels",
+        "game-video",
         "web-game-gameplay",
         "stylized-vfx",
     ];
@@ -280,7 +284,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         assert!(skills_out.contains(id), "Missing {id} in skills output");
     }
 
-    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive all 7 game skills
+    // 2. Sync all 7 adapters for a "game" project -> skills-capable agents receive every game skill
     let all_agents: Vec<String> = [
         "claude-code",
         "codex",
@@ -415,6 +419,45 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "to.startsWith(root + path.sep)",
     ] {
         assert!(assets.contains(guard), "Skill mất chốt: {guard}");
+    }
+
+    // Bỏ một chốt là lặp lại lỗi đã gặp thật: kẹt bản cũ, xóa dữ liệu trang khác, chọn nhầm loại sản phẩm,
+    // màn không giải được, máy yếu không được hạ độ nét.
+    for (id, guards) in [
+        (
+            "offline-pwa",
+            &[
+                "LATER = ${JSON.stringify(LATER.sort())};",
+                "!mine.has(r.url)",
+                "status: 206",
+                "không xóa `sw.js`",
+            ][..],
+        ),
+        (
+            "microsoft-store",
+            &["MSIX or PWA game", "người dùng đọc và tự xác nhận"][..],
+        ),
+        (
+            "puzzle-levels",
+            &["gaveUp", "Một lần vuốt là đúng một ô"][..],
+        ),
+        (
+            "game-video",
+            &["--look", "người dùng xem cả hai bản có tiếng rồi mới đăng"][..],
+        ),
+        (
+            "threejs-visual-qa",
+            &["smooth-check.mjs", "\"Mịn\" chưa phải là đạt"][..],
+        ),
+        ("web-game-gameplay", &["++long < 6"][..]),
+    ] {
+        let (_, text) = SHARED_SPECIALIST_SKILLS
+            .iter()
+            .find(|(s, _)| *s == id)
+            .unwrap();
+        for guard in guards {
+            assert!(text.contains(guard), "{id} mất chốt: {guard}");
+        }
     }
 
     // Mỗi chốt là một lỗi đã gặp thật khi cho AI làm API theo skill này.

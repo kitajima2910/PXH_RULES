@@ -16,7 +16,7 @@ Mọi file trên đều mở đầu bằng cùng một chỉ dẫn: khi được
 
 Các file dùng chung (như `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) được đồng bộ bằng block `<!-- PXH-HMC:START --> ... <!-- PXH-HMC:END -->` nên `pxh sync` không ghi đè nội dung riêng của người dùng.
 
-Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code`, `codex`, `opencode`, `cursor`, `antigravity`) tự động kế thừa 7 specialist skills dùng chung từ `core/skills/`:
+Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code`, `codex`, `opencode`, `cursor`, `antigravity`) tự động kế thừa các specialist skill dùng chung từ `core/skills/`:
 - `threejs-game-artist`
 - `blender-pipeline`
 - `threejs-visual-qa`
@@ -24,6 +24,10 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, cổng giấy phép, cách giảm lưới)
 - `game-trees` (cây, bụi tả thực mà nhẹ: sinh GLB có vỏ và lá thật, rải thành rừng)
 - `game-audio` (âm thanh mp3: tìm tiếng CC0, tổng hợp, chuẩn hóa, phát trong trình duyệt)
+- `offline-pwa` (cài được như ứng dụng, chạy khi mất mạng, bài kiểm tra ngắt mạng thật)
+- `microsoft-store` (đóng gói, kiểm tra và nộp web app lên Microsoft Store)
+- `puzzle-levels` (màn giải đố chắc chắn giải được: bộ giải, gợi ý, máy tìm màn)
+- `game-video` (trailer MP4 dựng từ chính game, bản ngang và dọc)
 - `web-game-gameplay` (bước cố định, luật tách khỏi hình, bot tự chơi để kiểm thử, camera, cảm ứng, tự chỉnh đồ họa, cổng từng mốc)
 - `stylized-vfx` (hiệu ứng nhiều lớp cho Three.js, kèm mẫu chạy được)
 
@@ -32,7 +36,7 @@ Hai skill cho phần server không được chép vào project:
 - `spring-supabase-api` (REST API Spring Boot với Supabase)
 
 ### Tự chọn skill
-`pxh engine plan` tự chọn trong bốn skill `web-game-gameplay`, `stylized-vfx`, `cloudflare-neon-api`, `spring-supabase-api`, nhiều nhất hai skill mỗi lần. Một skill được chọn khi project dùng đúng công nghệ (đọc từ `package.json`, `pom.xml`, `build.gradle`, `wrangler.*`, sâu tối đa 2 cấp thư mục) **và** đề nói về việc skill đó giúp được, hoặc khi đề nêu thẳng tên công nghệ ("Spring Boot", "Cloudflare Pages"). Engine in lệnh `pxh skills show <id>` để AI đọc; lệnh này chạy được với mọi agent, kể cả agent không hỗ trợ thư mục skill và project chưa sync. Tới bước viết code mà skill chưa được mở bằng lệnh này, engine nhắc lại ngay đầu bước (chỉ nhắc, không chặn); việc đã mở được ghi ở `.pxh/runs/<run>.skills`. Mức `fix` (một lỗi đơn lẻ) không in gợi ý này để giữ quy trình ngắn.
+`pxh engine plan` tự chọn trong tám skill `microsoft-store`, `offline-pwa`, `game-video`, `puzzle-levels`, `web-game-gameplay`, `stylized-vfx`, `cloudflare-neon-api`, `spring-supabase-api`, nhiều nhất hai skill mỗi lần. Một skill được chọn khi project dùng đúng công nghệ (đọc từ `package.json`, `pom.xml`, `build.gradle`, `wrangler.*`, sâu tối đa 2 cấp thư mục) **và** đề nói về việc skill đó giúp được, hoặc khi đề nêu thẳng tên công nghệ ("Spring Boot", "Cloudflare Pages"). Engine in lệnh `pxh skills show <id>` để AI đọc; lệnh này chạy được với mọi agent, kể cả agent không hỗ trợ thư mục skill và project chưa sync. Tới bước viết code mà skill chưa được mở bằng lệnh này, engine nhắc lại ngay đầu bước (chỉ nhắc, không chặn); việc đã mở được ghi ở `.pxh/runs/<run>.skills`. Mức `fix` (một lỗi đơn lẻ) không in gợi ý này để giữ quy trình ngắn.
 
 `pxh skills show <id>` ưu tiên bản riêng của project ở `.pxh/skills/<id>/SKILL.md`, rồi tới bản có sẵn trong `pxh`.
 

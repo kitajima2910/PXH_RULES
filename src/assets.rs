@@ -157,6 +157,22 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         include_str!("../core/skills/game-trees/SKILL.md"),
     ),
     (
+        "offline-pwa",
+        include_str!("../core/skills/offline-pwa/SKILL.md"),
+    ),
+    (
+        "microsoft-store",
+        include_str!("../core/skills/microsoft-store/SKILL.md"),
+    ),
+    (
+        "puzzle-levels",
+        include_str!("../core/skills/puzzle-levels/SKILL.md"),
+    ),
+    (
+        "game-video",
+        include_str!("../core/skills/game-video/SKILL.md"),
+    ),
+    (
         "web-game-gameplay",
         include_str!("../core/skills/web-game-gameplay/SKILL.md"),
     ),

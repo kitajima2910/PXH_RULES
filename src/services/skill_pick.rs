@@ -56,6 +56,95 @@ const API_TOPICS: &[&str] = &[
 ];
 
 const PICKS: &[Pick] = &[
+    // Việc hẹp đứng trước việc rộng: mỗi lần chỉ lấy hai skill.
+    Pick {
+        id: "microsoft-store",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+            "\"vite\"",
+            "\"react\"",
+        ],
+        stack_name: "web",
+        named: &[
+            "microsoft store",
+            "partner center",
+            "pwabuilder",
+            "cửa hàng microsoft",
+        ],
+        topics: &["msix", "windows store", "lên store"],
+    },
+    Pick {
+        id: "offline-pwa",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+            "\"vite\"",
+            "\"react\"",
+        ],
+        stack_name: "web",
+        named: &["pwa", "service worker", "progressive web app"],
+        topics: &[
+            "offline",
+            "mất mạng",
+            "ngoại tuyến",
+            "không có mạng",
+            "không cần mạng",
+            "cài như ứng dụng",
+            "cài đặt như ứng dụng",
+            "kẹt bản cũ",
+        ],
+    },
+    Pick {
+        id: "game-video",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+        ],
+        stack_name: "game web",
+        named: &[
+            "game trailer",
+            "trailer game",
+            "video quảng cáo game",
+            "video giới thiệu game",
+        ],
+        topics: &[
+            "trailer",
+            "video quảng cáo",
+            "video giới thiệu",
+            "quay video",
+            "dựng video",
+            "làm video",
+        ],
+    },
+    Pick {
+        id: "puzzle-levels",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+            "\"vite\"",
+        ],
+        stack_name: "game web",
+        named: &["game giải đố", "puzzle game", "sokoban", "game đẩy hộp"],
+        topics: &[
+            "giải đố",
+            "câu đố",
+            "puzzle",
+            "đẩy hộp",
+            "bộ giải",
+            "sinh màn",
+            "tạo màn",
+            "gợi ý nước đi",
+        ],
+    },
     Pick {
         id: "cloudflare-neon-api",
         stack: &[
@@ -309,6 +398,28 @@ mod tests {
             ids(&[THREE], "hiệu ứng khi trúng kẻ địch"),
             ["stylized-vfx", "web-game-gameplay"]
         );
+    }
+
+    #[test]
+    fn narrow_game_jobs_come_before_general_gameplay() {
+        let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
+        assert_eq!(
+            ids(&[THREE], "thêm màn giải đố mới cho game"),
+            ["puzzle-levels", "web-game-gameplay"]
+        );
+        assert_eq!(
+            ids(&[THREE], "làm trailer cho game"),
+            ["game-video", "web-game-gameplay"]
+        );
+        assert_eq!(ids(&[vite], "cho trang chạy khi mất mạng"), ["offline-pwa"]);
+        assert_eq!(
+            ids(&[], "đưa game lên Microsoft Store"),
+            ["microsoft-store"]
+        );
+        assert_eq!(ids(&[], "tạo game giải đố ngày Tết"), ["puzzle-levels"]);
+        // Cùng từ nhưng project không phải web, hoặc việc khác.
+        assert!(ids(&[], "đọc file khi mất mạng").is_empty());
+        assert!(ids(&[vite], "thêm trang phát video").is_empty());
     }
 
     #[test]

@@ -772,6 +772,9 @@ pub fn handle_engine(
             no_baseline,
         } => {
             let p = join(&prompt)?;
+            if crate::services::clean::is_cleanup_request(&p) {
+                return Ok(crate::services::clean::CLEANUP_CARD.into());
+            }
             let pt = detect_project_context(project_root).project_type;
             let class = classify(&p, &pt);
             let skills = discover_skills(project_root, global_dir)?;

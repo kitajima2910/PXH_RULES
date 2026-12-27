@@ -12,7 +12,7 @@
 | `antigravity` | `GEMINI.md`, `AGENTS.md`, `.agents/rules/pxh-hmc.md` | Qua Skill `/pxh-hmc` | `.agents/skills/pxh-hmc/SKILL.md` | Có |
 | `windsurf` | `.windsurf/rules/pxh-hmc.md` | `.windsurf/workflows/pxh-hmc.md` | *(Chưa hỗ trợ)* | Có |
 
-Mọi file trên đều mở đầu bằng cùng một chỉ dẫn: khi được giao sửa lỗi hoặc làm tính năng, chạy `pxh engine plan "<mô tả>"` trước, một mình một lệnh; bị chặn thì chạy lại dạng đơn giản đó. Đây là chỉ dẫn cho AI, không phải cơ chế ép buộc: model vẫn có thể bỏ qua.
+Mọi file trên đều mở đầu bằng cùng một chỉ dẫn: khi được giao sửa lỗi, làm tính năng, dọn hay xóa file, chạy `pxh engine plan "<mô tả>"` trước, một mình một lệnh; bị chặn thì chạy lại dạng đơn giản đó. Đây là chỉ dẫn cho AI, không phải cơ chế ép buộc: model vẫn có thể bỏ qua.
 
 Các file dùng chung (như `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`) được đồng bộ bằng block `<!-- PXH-HMC:START --> ... <!-- PXH-HMC:END -->` nên `pxh sync` không ghi đè nội dung riêng của người dùng.
 

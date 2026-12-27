@@ -32,11 +32,11 @@ Hệ thống kỹ thuật AI dùng chung cho **Website, Game, Tools, App, Androi
 
 ## Cài đặt nhanh từ GitHub Releases (Không cần Rust/Cargo)
 
-Tải bản phát hành mới nhất (`v1.1.59`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
+Tải bản phát hành mới nhất (`v1.1.60`) từ [GitHub Releases](https://github.com/kitajima2910/PXH_RULES/releases):
 
 - **Windows (`x86_64-pc-windows-msvc`, PowerShell)**:
   ```powershell
-  # Giải nén pxh-v1.1.59-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
+  # Giải nén pxh-v1.1.60-x86_64-pc-windows-msvc.zip vào C:\Tools\pxh\
   # Thêm C:\Tools\pxh vào User PATH (chỉ của bạn, không chép PATH của hệ thống):
   $dir = "C:\Tools\pxh"
   $old = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -45,7 +45,7 @@ Tải bản phát hành mới nhất (`v1.1.59`) từ [GitHub Releases](https://
   pxh --version
   ```
 - **Linux / macOS**:
-  - Hiện tại workflow `v1.1.59` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
+  - Hiện tại workflow `v1.1.60` đang cấu hình phát hành cho Windows; trên Linux/macOS có thể build trực tiếp từ source bằng Cargo (`cargo build --release`) hoặc dùng bản binary `v1.0.0` trước đó.
 
 ### Nâng cấp từ phiên bản cũ
 
@@ -72,6 +72,9 @@ pxh roadmap
 pxh tasks
 pxh review
 pxh test
+
+# Dọn máy: đếm đồ tạm AI để lại, xem bảng rồi mới xóa bằng mã in ở cuối
+pxh clean
 
 # 5. Intelligence Engine: context tối thiểu, task có dependency, verify có evidence, resume
 pxh engine plan "mô tả task"      # classify + compile context + phân rã task + checkpoint

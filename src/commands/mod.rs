@@ -11,6 +11,7 @@ use crate::config::{get_global_dir, resolve_config, PXH_VERSION};
 use crate::engine::cli::{handle_engine, verify_with, EngineAction};
 use crate::error::{PxhError, Result};
 use crate::services::adapters::{load_adapters, sync_adapters};
+use crate::services::clean;
 use crate::services::engineering::{
     build_review_report, detect_test_runners, init_project_doc, inspect_project_docs,
     run_detected_tests,
@@ -98,6 +99,24 @@ pub enum Commands {
     Bench {
         #[command(subcommand)]
         action: Option<BenchAction>,
+    },
+    /// Dọn đồ tạm trong Temp và CLAUDE-TEMP: mặc định chỉ đếm, giữ repo chưa lưu và đồ đang mở
+    Clean {
+        /// Thư mục tạm cần xem (lặp lại được); mặc định Temp của hệ thống và CLAUDE_CODE_TMPDIR
+        #[arg(long)]
+        root: Vec<String>,
+        /// Giữ mọi thứ có file mới hơn số ngày này
+        #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(0..=3650))]
+        days: u64,
+        /// Chỉ những tên khớp, cách nhau bằng dấu phẩy, dùng được `*`
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        /// Xóa cả repo còn thay đổi chưa commit hoặc chưa push
+        #[arg(long)]
+        include_repos: bool,
+        /// Xóa đúng danh sách đã cho người dùng xem: đưa mã in ở cuối bảng
+        #[arg(long, value_name = "MÃ")]
+        delete: Option<String>,
     },
     /// Inspect test strategy and optionally run detected project tests
     Test {
@@ -653,6 +672,19 @@ pub fn dispatch(
             (out, false) => Err(PxhError::CheckFailed(out)),
         },
         Commands::Engine { action } => handle_engine(project_root, &global_dir, action),
+        Commands::Clean {
+            root,
+            days,
+            only,
+            include_repos,
+            delete,
+        } => clean::run(&clean::Options {
+            roots: root.into_iter().map(Into::into).collect(),
+            days,
+            only: only.into_iter().filter(|s| !s.is_empty()).collect(),
+            include_repos,
+            delete,
+        }),
         Commands::Test { run } => {
             let (out, ok) = handle_test(project_root, run)?;
             if !ok {

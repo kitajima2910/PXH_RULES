@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod clean;
 pub mod engineering;
 pub mod environment;
 pub mod npm_scripts;

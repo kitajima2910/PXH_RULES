@@ -392,6 +392,12 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
     let claude = fs::read_to_string(tools_proj.0.join("CLAUDE.md")).unwrap();
     assert!(!claude.contains("low-poly") && !claude.contains("8 MB"));
     assert!(claude.contains("Chỉ ghi file bên trong project"));
+    // Quy tắc xóa phải đứng trước mục 1: đo thật thì chỉ khi đó model nhỏ mới làm theo.
+    let rule = claude
+        .find("PHẢI liệt kê và hỏi trước")
+        .expect("thiếu quy tắc xóa");
+    assert!(rule < claude.find("\n1. ").unwrap() && claude.contains("`pxh clean`"));
+    assert!(claude.contains("dọn hay xóa file (kể cả dọn máy, dọn Temp)"));
 }
 
 #[test]
@@ -509,7 +515,11 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         ("free-3d-assets", &["tests/credits.test.mjs"][..]),
         (
             "temp-cleanup",
-            &["được đồng ý → xóa", "-c core.fsmonitor=false", "rd /s /q"][..],
+            &[
+                "được đồng ý → xóa",
+                "pxh clean --delete <mã>",
+                "chỉ dùng `tu-dong` trong lịch",
+            ][..],
         ),
     ] {
         let (_, text) = SHARED_SPECIALIST_SKILLS
@@ -703,30 +713,14 @@ fn test_game_work_cannot_be_finished_without_sound() {
     assert!(out.contains("PASS"), "{out}");
 }
 
-/// Chạy đúng script nằm trong skill trên một thư mục giả: xóa nhầm là mất đồ của người dùng.
+/// Chạy lệnh thật trên một thư mục giả: xóa nhầm là mất đồ của người dùng.
 #[cfg(windows)]
 #[test]
-fn test_temp_cleanup_script_only_deletes_old_unused_items() {
+fn test_clean_only_deletes_old_unused_items_after_the_list_was_shown() {
+    use std::os::windows::fs::OpenOptionsExt;
     use std::process::Command;
-    let (_, text) = pxh::assets::SHARED_SPECIALIST_SKILLS
-        .iter()
-        .find(|(id, _)| *id == "temp-cleanup")
-        .unwrap();
-    let text = text.replace("\r\n", "\n");
-    let start = text.find("# file: clean-temp.ps1").unwrap();
-    let body = &text[start..start + text[start..].find("\n```").unwrap()];
-    assert!(
-        body.is_ascii(),
-        "PowerShell 5.1 đọc sai chữ có dấu khi không có BOM"
-    );
-
     let dir = TempDir::new("pxh-temp-cleanup");
-    let (script, root, real) = (
-        dir.0.join("clean-temp.ps1"),
-        dir.0.join("Thư mục & temp"),
-        dir.0.join("that"),
-    );
-    fs::write(&script, body).unwrap();
+    let (root, real) = (dir.0.join("Thư mục & temp"), dir.0.join("that"));
     fs::create_dir_all(&real).unwrap();
     fs::write(real.join("quan-trong.txt"), "x").unwrap();
     for f in [
@@ -760,22 +754,32 @@ fn test_temp_cleanup_script_only_deletes_old_unused_items() {
     git("repo-chua-push", &["init", "-q"]);
     git("repo-chua-push", &["add", "."]);
     git("repo-chua-push", &["commit", "-qm", "x"]);
-    let ps = |code: &str| {
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code])
-            .env("R", &root)
-            .env("S", &script)
-            .env("T", &real)
+    // Đẩy mọi thứ về 30 ngày trước, chừa vài chỗ mới; junction trỏ ra thư mục thật bên ngoài.
+    let setup = r#"cmd /c mklink /J "$env:R\co-lien-ket\noi" "$env:T" | Out-Null
+        $old = (Get-Date).AddDays(-30)
+        Get-ChildItem -LiteralPath $env:R -Recurse -Force | Where-Object { $_.FullName -notmatch 'moi\\a|moi-ben-trong\\a\\b|phien-moi' } | Sort-Object { -$_.FullName.Length } | ForEach-Object { if ($_ -is [IO.FileInfo]) { $_.IsReadOnly = $false }; if ($_.FullName -notmatch 'giai-nen\\a') { $_.CreationTime = $old }; $_.LastWriteTime = $old }"#;
+    let made = Command::new("powershell")
+        .args(["-NoProfile", "-Command", setup])
+        .env("R", &root)
+        .env("T", &real)
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+
+    let clean = |at: &std::path::Path, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_pxh"))
+            .arg("clean")
+            .arg("--root")
+            .arg(at)
+            .args(args)
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
     };
-    // Đẩy mọi thứ về 30 ngày trước, chừa ba chỗ mới; junction trỏ ra thư mục thật bên ngoài.
-    ps(
-        r#"cmd /c mklink /J "$env:R\co-lien-ket\noi" "$env:T" | Out-Null
-        $old = (Get-Date).AddDays(-30)
-        Get-ChildItem -LiteralPath $env:R -Recurse -Force | Where-Object { $_.FullName -notmatch 'moi\\a|moi-ben-trong\\a\\b|phien-moi' } | Sort-Object { -$_.FullName.Length } | ForEach-Object { if ($_ -is [IO.FileInfo]) { $_.IsReadOnly = $false }; if ($_.FullName -notmatch 'giai-nen\\a') { $_.CreationTime = $old }; $_.LastWriteTime = $old }"#,
-    );
+    let code = |out: &str| {
+        let i = out.find("--delete ").unwrap_or_else(|| panic!("{out}")) + 9;
+        out[i..i + 6].to_string()
+    };
     let left = || {
         let mut v: Vec<String> = fs::read_dir(&root)
             .unwrap()
@@ -787,21 +791,34 @@ fn test_temp_cleanup_script_only_deletes_old_unused_items() {
     };
     let before = left();
 
-    // Chỉ đếm: không được mất gì.
-    let out = ps("& $env:S -Root $env:R");
-    assert!(out.contains("CHUA XOA GI"), "{out}");
-    assert!(out.contains("XOA DUOC: 4 muc"), "{out}");
-    assert_eq!(left(), before, "{out}");
+    // Chỉ đếm, hoặc đưa mã sai: không được mất gì, và nói rõ repo nào được giữ.
+    let out = clean(&root, &[]);
+    assert!(out.contains("CHƯA XÓA GÌ"), "{out}");
+    assert!(out.contains("XÓA ĐƯỢC: 4 mục"), "{out}");
+    assert!(
+        out.contains("temp\\repo-ban") && out.contains("temp\\repo-chua-push"),
+        "{out}"
+    );
+    assert!(clean(&root, &["--delete", "000000"]).contains("MÃ KHÔNG KHỚP"));
     // Không nhận thư mục không phải thư mục tạm, không cho xóa sạch đồ vừa tạo.
-    assert!(ps("& $env:S -Root $env:T -Delete").contains("BO QUA"));
-    assert!(ps("& $env:S -Root $env:R -Days 0 -Delete").contains("LOI"));
+    assert!(clean(&real, &["--delete", "tu-dong"]).contains("không phải thư mục tạm"));
+    assert!(clean(&root, &["--days", "0", "--delete", "tu-dong"]).contains("--only"));
+    assert_eq!(left(), before);
+    // Danh sách đổi sau khi người dùng xem: mã cũ hết hiệu lực.
+    let old_code = code(&out);
+    let out = clean(&root, &["--only", "le.log", "--delete", &old_code]);
+    assert!(out.contains("MÃ KHÔNG KHỚP"), "{out}");
     assert_eq!(left(), before);
 
     // Một thư mục đang bị giữ file: phải còn nguyên.
-    let out = ps(
-        "$f = [IO.File]::Open(\"$env:R\\dang-mo\\a.txt\", 'Open', 'Read', 'None'); & $env:S -Root $env:R -Delete; $f.Close()",
-    );
-    assert!(out.contains("Con bi giu: 1 muc"), "{out}");
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("dang-mo/b.txt"))
+        .unwrap();
+    let out = clean(&root, &["--delete", &old_code]);
+    drop(held);
+    assert!(out.contains("ĐÃ XÓA: 3 mục"), "{out}");
     assert_eq!(
         left(),
         [
@@ -820,16 +837,51 @@ fn test_temp_cleanup_script_only_deletes_old_unused_items() {
     // Thư mục đang mở phải còn đủ file, không bị xóa dở.
     assert!(root.join("dang-mo/a.txt").exists() && root.join("dang-mo/b.txt").exists());
     // Mốc thời gian của chính junction không đẩy lùi được, nên xóa nó theo tên.
-    ps("& $env:S -Root $env:R -Days 0 -Only 'co-lien-*' -Delete");
+    let only = ["--days", "0", "--only", "co-lien-*"];
+    let c = code(&clean(&root, &only));
+    clean(&root, &[&only[..], &["--delete", &c]].concat());
     assert!(!root.join("co-lien-ket").exists());
     assert!(
         real.join("quan-trong.txt").exists(),
         "đi xuyên junction rồi xóa thư mục thật"
     );
+    // Người dùng đã đồng ý bỏ một repo: xóa được cả file chỉ đọc trong `.git`, chỉ đúng repo đó.
+    let only = ["--only", "repo-ban", "--include-repos"];
+    let c = code(&clean(&root, &only));
+    let ro = root.join("repo-ban/.git/config");
+    let mut perm = fs::metadata(&ro).unwrap().permissions();
+    perm.set_readonly(true);
+    fs::set_permissions(&ro, perm).unwrap();
+    clean(&root, &[&only[..], &["--delete", &c]].concat());
+    assert!(!root.join("repo-ban").exists() && root.join("repo-chua-push/a.txt").exists());
+}
 
-    // Đồ vừa tạo hôm nay: chỉ xóa đúng tên được nêu.
-    ps("& $env:S -Root $env:R -Days 0 -Only 'moi-*' -Delete");
-    assert!(root.join("moi/a/b.txt").exists() && !root.join("moi-ben-trong").exists());
+#[test]
+fn test_engine_gives_cleanup_requests_a_short_road_without_a_run() {
+    use pxh::engine::cli::{handle_engine, EngineAction};
+    let (global, proj) = (
+        TempDir::new("pxh-clean-road-g"),
+        TempDir::new("pxh-clean-road"),
+    );
+    let plan = |p: &str| {
+        handle_engine(
+            &proj.0,
+            &global.0,
+            EngineAction::Plan {
+                prompt: vec![p.into()],
+                budget: 6000,
+                no_baseline: true,
+            },
+        )
+        .unwrap()
+    };
+    let out = plan("dọn CLAUDE-TEMP, TEMP cho máy tính nhẹ");
+    assert!(
+        out.contains("Chạy đúng `pxh clean`") && out.contains("DỪNG"),
+        "{out}"
+    );
+    assert!(!proj.0.join(".pxh/runs").exists());
+    assert!(plan("thêm lệnh dọn Temp").contains("Run r"));
 }
 
 #[test]

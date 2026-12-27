@@ -71,11 +71,14 @@ pub fn upsert_marker_block(existing: &str, inner_content: &str) -> String {
 }
 
 /// Dòng đầu tiên của mọi file hướng dẫn. Model nhỏ hay ghép lệnh dò tìm, bị chặn rồi bỏ luôn engine.
-const ENGINE_FIRST: &str = "Khi được giao sửa lỗi hoặc làm tính năng, lệnh ĐẦU TIÊN là `pxh engine plan \"<mô tả>\"`, trước khi đọc hay sửa code. Chạy nó một mình: không ghép `&&`, `|`, `;` hay bọc trong `( )`, không dò `which pxh` trước; mô tả là nguyên câu của người dùng trên một dòng (giữ dấu tiếng Việt và mọi tên file như `Plan.md`, không tóm tắt hay viết lại), chỉ bỏ dấu backtick và `$`. Nếu lệnh bị chặn hoặc lỗi cú pháp thì chạy lại đúng dạng đơn giản này, không bỏ qua engine; chỉ khi máy báo không tìm thấy `pxh` mới làm không có engine, và phải nói rõ với người dùng. Sau đó làm theo từng bước engine in ra.";
+const ENGINE_FIRST: &str = "Khi được giao sửa lỗi, làm tính năng, dọn hay xóa file (kể cả dọn máy, dọn Temp) hoặc việc nào khác có thay đổi file, lệnh ĐẦU TIÊN là `pxh engine plan \"<mô tả>\"`, trước khi đọc, sửa hay xóa gì. Chạy nó một mình: không ghép `&&`, `|`, `;` hay bọc trong `( )`, không dò `which pxh` trước; mô tả là nguyên câu của người dùng trên một dòng (giữ dấu tiếng Việt và mọi tên file như `Plan.md`, không tóm tắt hay viết lại), chỉ bỏ dấu backtick và `$`. Nếu lệnh bị chặn hoặc lỗi cú pháp thì chạy lại đúng dạng đơn giản này, không bỏ qua engine; chỉ khi máy báo không tìm thấy `pxh` mới làm không có engine, và phải nói rõ với người dùng. Sau đó làm theo từng bước engine in ra.";
+
+/// Đứng riêng ở đầu: khi nằm lẫn trong một mục khác, model nhỏ vẫn xóa cả Temp kèm repo chưa commit.
+const DELETE_RULE: &str = "**Dọn máy, dọn Temp, xóa nhiều file không do phiên này tạo ra: PHẢI liệt kê và hỏi trước, chưa được đồng ý thì không xóa gì.** Dọn máy thì chạy `pxh clean` (chỉ đếm), đưa bảng cho người dùng rồi dừng chờ. CẤM tự viết `Remove-Item`, `rm -rf` cho việc này: đã từng xóa mất repo chưa commit.";
 
 /// Hiện trong danh sách lệnh, và là thứ AI đọc để quyết định có tự gọi skill hay không: phải nói rõ
 /// khi nào dùng. Nằm trong YAML và TOML nên không có dấu nháy kép; định dạng skill cấm thẻ `<...>`.
-const HMC_DESCRIPTION: &str = "Sửa lỗi, làm tính năng, lập kế hoạch hoặc review code theo quy trình có kiểm chứng: tự chọn mức phù hợp (từ sửa nhanh đến đầy đủ), viết test, chạy kiểm tra thật rồi mới báo kết quả. Dùng: /pxh-hmc kèm mô tả việc cần làm.";
+const HMC_DESCRIPTION: &str = "Sửa lỗi, làm tính năng, lập kế hoạch, review code hoặc dọn máy theo quy trình có kiểm chứng: tự chọn mức phù hợp (từ sửa nhanh đến đầy đủ), viết test, chạy kiểm tra thật rồi mới báo kết quả. Dùng: /pxh-hmc kèm mô tả việc cần làm.";
 
 /// `core/rules/game.md` không được chép vào project, nên các quy tắc này phải nằm ngay trong file hướng dẫn
 /// mà agent luôn nạp.
@@ -89,6 +92,7 @@ fn render_target_content(target: &AdapterTarget, project_type: &str) -> String {
     };
     let rules_summary = format!(
         "# PXH-HMC Universal AI Engineering System\n\n\
+        {DELETE_RULE}\n\n\
         1. {ENGINE_FIRST}\n\
         2. Đọc `PXH_HMC.md` (Single Source of Truth) và `.pxh/config.json` nếu có. Ngôn ngữ làm việc: Tiếng Việt 100%.\n\
         3. Engineering Workflow: `Understand → Specify → Plan → Test Strategy → Implement → Verify → Review → Report`.\n\

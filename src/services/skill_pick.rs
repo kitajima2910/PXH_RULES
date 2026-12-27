@@ -55,6 +55,56 @@ const API_TOPICS: &[&str] = &[
     "spam",
 ];
 
+/// Thứ cần dọn, khi đề mở đầu bằng "dọn", "xóa".
+pub(crate) const CLEANUP_TARGETS: &[&str] = &[
+    "claude temp",
+    "temp",
+    "tmp",
+    "tmpdir",
+    "thư mục tạm",
+    "file tạm",
+    "đồ tạm",
+];
+
+/// Than máy chậm khi mở: cũng là việc của lệnh dọn.
+pub(crate) const SLOW_COMPUTER: &[&str] = &[
+    "ổ c đầy",
+    "đầy ổ c",
+    "mở máy chậm",
+    "mở máy lâu",
+    "khởi động máy chậm",
+    "máy khởi động chậm",
+    "đăng nhập windows chậm",
+    "đăng nhập windows lâu",
+];
+
+const CLEANUP: &[&str] = &[
+    "claude temp",
+    "dọn temp",
+    "xóa temp",
+    "dọn thư mục temp",
+    "xóa thư mục temp",
+    "dọn thư mục tạm",
+    "dọn file tạm",
+    "xóa file tạm",
+    "dọn đồ tạm",
+    "dọn máy",
+    "dọn laptop",
+    "dọn ổ c",
+    "ổ c đầy",
+    "đầy ổ c",
+    "mở máy chậm",
+    "mở máy lâu",
+    "khởi động máy chậm",
+    "máy khởi động chậm",
+    "đăng nhập windows chậm",
+    "đăng nhập windows lâu",
+    "máy tính chậm",
+    "laptop chậm",
+    "máy tính nhẹ",
+    "laptop nhẹ",
+];
+
 const PICKS: &[Pick] = &[
     // Việc hẹp đứng trước việc rộng: mỗi lần chỉ lấy hai skill.
     Pick {
@@ -62,32 +112,7 @@ const PICKS: &[Pick] = &[
         // Việc của cái máy, không phải của project: chỉ chọn theo lời trong đề.
         stack: &[],
         stack_name: "",
-        named: &[
-            "claude temp",
-            "dọn temp",
-            "xóa temp",
-            "dọn thư mục temp",
-            "xóa thư mục temp",
-            "dọn thư mục tạm",
-            "dọn file tạm",
-            "xóa file tạm",
-            "dọn đồ tạm",
-            "dọn máy",
-            "dọn laptop",
-            "dọn ổ c",
-            "ổ c đầy",
-            "đầy ổ c",
-            "mở máy chậm",
-            "mở máy lâu",
-            "khởi động máy chậm",
-            "máy khởi động chậm",
-            "đăng nhập windows chậm",
-            "đăng nhập windows lâu",
-            "máy tính chậm",
-            "laptop chậm",
-            "máy tính nhẹ",
-            "laptop nhẹ",
-        ],
+        named: CLEANUP,
         topics: &[],
     },
     Pick {

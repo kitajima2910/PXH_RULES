@@ -175,6 +175,18 @@
       "trusted": true
     },
     {
+      "id": "temp-cleanup",
+      "name": "Temp Cleanup",
+      "version": "1.0.0",
+      "description": "Dọn Temp, CLAUDE-TEMP và đồ thử mà AI để lại: script đếm trước, hỏi rồi mới xóa, giữ đồ đang dùng và repo chưa push, không đi theo junction; lịch dọn hằng tuần.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["all"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "game-bots",
       "name": "Game Bots",
       "version": "1.0.0",

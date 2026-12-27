@@ -539,6 +539,9 @@ const ASK_PHRASES: &[&str] = &[
     "tại sao",
     "vì sao",
     "như thế nào",
+    "làm sao để",
+    "có nên",
+    "làm thế nào để",
     "có nghĩa",
     "explain",
     "what is",
@@ -652,6 +655,7 @@ const INTENTS: &[(&str, &[&str])] = &[
             "đổi",
             "thay",
             "xóa",
+            "dọn",
             "loại bỏ",
             "update",
             "remove",
@@ -1309,9 +1313,28 @@ mod tests {
     }
 
     #[test]
+    fn cleaning_up_is_work_but_asking_about_it_is_not() {
+        for p in [
+            "dọn máy giúp tôi",
+            "hãy dọn CLAUDE-TEMP, TEMP cho máy tính nhẹ",
+            "dọn dẹp code trùng lặp",
+        ] {
+            assert_eq!(classify(p, "tools").intent, "Build", "{p}");
+        }
+        for p in [
+            "sao mở máy chậm thế",
+            "làm sao để dọn thư mục Temp?",
+            "làm sao để xóa thư mục cũ?",
+            "có nên dọn cache npm không?",
+        ] {
+            assert_eq!(classify(p, "tools").intent, "Ask", "{p}");
+        }
+    }
+
+    #[test]
     fn looking_first_then_writing_is_work() {
         for p in [
-            "hãy check project D:/x/CUOP-CO này, export skills tốt đưa vào repo giúp tôi để auto chọn giải pháp",
+            "hãy check project D:/x/GAME-A này, export skills tốt đưa vào repo giúp tôi để auto chọn giải pháp",
             "review project này rồi export ra skills để bỏ vào repo",
             "kiểm tra module auth, sau đó thêm test cho phần đăng nhập",
             "xem lại README; đưa phần cài đặt vào docs",

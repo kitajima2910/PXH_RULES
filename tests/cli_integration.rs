@@ -272,6 +272,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "asset-packing",
         "scene-clarity",
         "multiplayer-rooms",
+        "temp-cleanup",
         "game-bots",
         "character-animation",
         "game-landing-page",
@@ -506,6 +507,10 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
             &["gối gập ngược", "const LOWER", "chân khớp đất ở"][..],
         ),
         ("free-3d-assets", &["tests/credits.test.mjs"][..]),
+        (
+            "temp-cleanup",
+            &["được đồng ý → xóa", "-c core.fsmonitor=false", "rd /s /q"][..],
+        ),
     ] {
         let (_, text) = SHARED_SPECIALIST_SKILLS
             .iter()
@@ -696,6 +701,135 @@ fn test_game_work_cannot_be_finished_without_sound() {
     }
     let out = verify();
     assert!(out.contains("PASS"), "{out}");
+}
+
+/// Chạy đúng script nằm trong skill trên một thư mục giả: xóa nhầm là mất đồ của người dùng.
+#[cfg(windows)]
+#[test]
+fn test_temp_cleanup_script_only_deletes_old_unused_items() {
+    use std::process::Command;
+    let (_, text) = pxh::assets::SHARED_SPECIALIST_SKILLS
+        .iter()
+        .find(|(id, _)| *id == "temp-cleanup")
+        .unwrap();
+    let text = text.replace("\r\n", "\n");
+    let start = text.find("# file: clean-temp.ps1").unwrap();
+    let body = &text[start..start + text[start..].find("\n```").unwrap()];
+    assert!(
+        body.is_ascii(),
+        "PowerShell 5.1 đọc sai chữ có dấu khi không có BOM"
+    );
+
+    let dir = TempDir::new("pxh-temp-cleanup");
+    let (script, root, real) = (
+        dir.0.join("clean-temp.ps1"),
+        dir.0.join("Thư mục & temp"),
+        dir.0.join("that"),
+    );
+    fs::write(&script, body).unwrap();
+    fs::create_dir_all(&real).unwrap();
+    fs::write(real.join("quan-trong.txt"), "x").unwrap();
+    for f in [
+        "cu 100% [1]/a/b.txt",
+        "moi/a/b.txt",
+        "moi-ben-trong/a/b.txt",
+        "repo-ban/a.txt",
+        "repo-chua-push/a.txt",
+        "co-lien-ket/a.txt",
+        "dang-mo/a.txt",
+        "dang-mo/b.txt",
+        "giai-nen/a.txt",
+        "claude/nhom/phien-cu/a.txt",
+        "claude/nhom/phien-moi/a.txt",
+        "le.log",
+    ] {
+        let p = root.join(f);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, "x").unwrap();
+    }
+    let git = |repo: &str, args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(root.join(repo))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git("repo-ban", &["init", "-q"]);
+    git("repo-chua-push", &["init", "-q"]);
+    git("repo-chua-push", &["add", "."]);
+    git("repo-chua-push", &["commit", "-qm", "x"]);
+    let ps = |code: &str| {
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", code])
+            .env("R", &root)
+            .env("S", &script)
+            .env("T", &real)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
+    };
+    // Đẩy mọi thứ về 30 ngày trước, chừa ba chỗ mới; junction trỏ ra thư mục thật bên ngoài.
+    ps(
+        r#"cmd /c mklink /J "$env:R\co-lien-ket\noi" "$env:T" | Out-Null
+        $old = (Get-Date).AddDays(-30)
+        Get-ChildItem -LiteralPath $env:R -Recurse -Force | Where-Object { $_.FullName -notmatch 'moi\\a|moi-ben-trong\\a\\b|phien-moi' } | Sort-Object { -$_.FullName.Length } | ForEach-Object { if ($_ -is [IO.FileInfo]) { $_.IsReadOnly = $false }; if ($_.FullName -notmatch 'giai-nen\\a') { $_.CreationTime = $old }; $_.LastWriteTime = $old }"#,
+    );
+    let left = || {
+        let mut v: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .chain(fs::read_dir(root.join("claude/nhom")).unwrap())
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        v.sort();
+        v
+    };
+    let before = left();
+
+    // Chỉ đếm: không được mất gì.
+    let out = ps("& $env:S -Root $env:R");
+    assert!(out.contains("CHUA XOA GI"), "{out}");
+    assert!(out.contains("XOA DUOC: 4 muc"), "{out}");
+    assert_eq!(left(), before, "{out}");
+    // Không nhận thư mục không phải thư mục tạm, không cho xóa sạch đồ vừa tạo.
+    assert!(ps("& $env:S -Root $env:T -Delete").contains("BO QUA"));
+    assert!(ps("& $env:S -Root $env:R -Days 0 -Delete").contains("LOI"));
+    assert_eq!(left(), before);
+
+    // Một thư mục đang bị giữ file: phải còn nguyên.
+    let out = ps(
+        "$f = [IO.File]::Open(\"$env:R\\dang-mo\\a.txt\", 'Open', 'Read', 'None'); & $env:S -Root $env:R -Delete; $f.Close()",
+    );
+    assert!(out.contains("Con bi giu: 1 muc"), "{out}");
+    assert_eq!(
+        left(),
+        [
+            "claude",
+            "co-lien-ket",
+            "dang-mo",
+            "giai-nen",
+            "moi",
+            "moi-ben-trong",
+            "phien-moi",
+            "repo-ban",
+            "repo-chua-push"
+        ],
+        "{out}"
+    );
+    // Thư mục đang mở phải còn đủ file, không bị xóa dở.
+    assert!(root.join("dang-mo/a.txt").exists() && root.join("dang-mo/b.txt").exists());
+    // Mốc thời gian của chính junction không đẩy lùi được, nên xóa nó theo tên.
+    ps("& $env:S -Root $env:R -Days 0 -Only 'co-lien-*' -Delete");
+    assert!(!root.join("co-lien-ket").exists());
+    assert!(
+        real.join("quan-trong.txt").exists(),
+        "đi xuyên junction rồi xóa thư mục thật"
+    );
+
+    // Đồ vừa tạo hôm nay: chỉ xóa đúng tên được nêu.
+    ps("& $env:S -Root $env:R -Days 0 -Only 'moi-*' -Delete");
+    assert!(root.join("moi/a/b.txt").exists() && !root.join("moi-ben-trong").exists());
 }
 
 #[test]

@@ -58,6 +58,39 @@ const API_TOPICS: &[&str] = &[
 const PICKS: &[Pick] = &[
     // Việc hẹp đứng trước việc rộng: mỗi lần chỉ lấy hai skill.
     Pick {
+        id: "temp-cleanup",
+        // Việc của cái máy, không phải của project: chỉ chọn theo lời trong đề.
+        stack: &[],
+        stack_name: "",
+        named: &[
+            "claude temp",
+            "dọn temp",
+            "xóa temp",
+            "dọn thư mục temp",
+            "xóa thư mục temp",
+            "dọn thư mục tạm",
+            "dọn file tạm",
+            "xóa file tạm",
+            "dọn đồ tạm",
+            "dọn máy",
+            "dọn laptop",
+            "dọn ổ c",
+            "ổ c đầy",
+            "đầy ổ c",
+            "mở máy chậm",
+            "mở máy lâu",
+            "khởi động máy chậm",
+            "máy khởi động chậm",
+            "đăng nhập windows chậm",
+            "đăng nhập windows lâu",
+            "máy tính chậm",
+            "laptop chậm",
+            "máy tính nhẹ",
+            "laptop nhẹ",
+        ],
+        topics: &[],
+    },
+    Pick {
         id: "microsoft-store",
         stack: &[
             "\"three\"",
@@ -615,6 +648,34 @@ mod tests {
         let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
         assert!(ids(&[vite], "làm trang giới thiệu công ty").is_empty());
         assert!(ids(&[vite], "tạo ảnh thu nhỏ cho bài viết").is_empty());
+    }
+
+    #[test]
+    fn cleaning_the_computer_has_its_own_skill() {
+        for prompt in [
+            "dọn CLAUDE-TEMP, TEMP do vibe coding để máy tính nhẹ",
+            "hãy dọn máy giúp tôi",
+            "máy khởi động chậm quá, dọn file tạm đi",
+            "don thu muc temp giup toi",
+        ] {
+            assert_eq!(
+                ids(&[THREE], prompt).first(),
+                Some(&"temp-cleanup"),
+                "{prompt}"
+            );
+            assert_eq!(ids(&[], prompt), ["temp-cleanup"], "{prompt}");
+        }
+        // Có từ giống nhưng là việc của code.
+        for prompt in [
+            "làm game dọn rác",
+            "thêm nút xóa mục đã tạm dừng",
+            "game chạy chậm trên máy yếu",
+            "trang này nặng, làm cho nhẹ hơn",
+            "sửa hàm ghi vào thư mục tạm",
+            "hiển thị temperature từ cảm biến",
+        ] {
+            assert!(!ids(&[THREE], prompt).contains(&"temp-cleanup"), "{prompt}");
+        }
     }
 
     #[test]

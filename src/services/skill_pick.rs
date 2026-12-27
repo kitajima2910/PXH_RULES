@@ -207,6 +207,96 @@ const PICKS: &[Pick] = &[
         ],
     },
     Pick {
+        id: "multiplayer-rooms",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+        ],
+        stack_name: "game web",
+        named: &[
+            "game multiplayer",
+            "multiplayer game",
+            "game nhiều người chơi",
+            "game online",
+            "online game",
+        ],
+        topics: &[
+            "multiplayer",
+            "nhiều người chơi",
+            "chơi với bạn",
+            "chơi cùng bạn",
+            "chơi chung",
+            "chơi online",
+            "đấu online",
+            "trực tuyến",
+            "tạo phòng",
+            "phòng chơi",
+            "vào phòng",
+            "mã phòng",
+            "ghép phòng",
+            "ghép trận",
+            "webrtc",
+            "websocket",
+            "netcode",
+            "đồng bộ trận",
+            "độ trễ mạng",
+            "co op",
+            "pvp",
+        ],
+    },
+    Pick {
+        id: "character-animation",
+        stack: &["\"three\"", "\"@babylonjs/core\""],
+        stack_name: "game 3D",
+        named: &["mixamo", "retarget"],
+        topics: &[
+            "hoạt ảnh",
+            "animation",
+            "animations",
+            "động tác",
+            "trượt chân",
+            "chân nhân vật",
+            "tay nhân vật",
+            "cổ tay",
+            "lún đất",
+            "lún xuống đất",
+            "lơ lửng",
+            "gập ngược",
+            "khung xương",
+            "gắn xương",
+            "skinned mesh",
+        ],
+    },
+    Pick {
+        id: "game-bots",
+        stack: &[
+            "\"three\"",
+            "\"phaser\"",
+            "\"pixi.js\"",
+            "\"@babylonjs/core\"",
+        ],
+        stack_name: "game web",
+        named: &["game ai opponent", "ai đối thủ", "bot đối thủ"],
+        topics: &[
+            "bot",
+            "bots",
+            "đấu với máy",
+            "chơi với máy",
+            "máy chơi",
+            "đối thủ máy",
+            "đồng đội máy",
+            "mức khó",
+            "độ khó",
+            "cân bằng",
+            "mất cân bằng",
+            "balance",
+            "tự đấu",
+            "mô phỏng trận",
+        ],
+    },
+    Pick {
         id: "scene-clarity",
         stack: &["\"three\""],
         stack_name: "three.js",
@@ -525,6 +615,35 @@ mod tests {
         let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
         assert!(ids(&[vite], "làm trang giới thiệu công ty").is_empty());
         assert!(ids(&[vite], "tạo ảnh thu nhỏ cho bài viết").is_empty());
+    }
+
+    #[test]
+    fn online_play_bots_and_animation_have_their_own_skill() {
+        for (prompt, id) in [
+            ("thêm chế độ chơi với bạn qua link", "multiplayer-rooms"),
+            ("làm multiplayer 4 người", "multiplayer-rooms"),
+            ("cho hai người chơi chung một phòng", "multiplayer-rooms"),
+            ("thêm bot đối thủ có 3 mức khó", "game-bots"),
+            ("luật đang mất cân bằng, chỉnh lại", "game-bots"),
+            ("chân nhân vật bị trượt khi chạy", "character-animation"),
+            (
+                "thêm hoạt ảnh leo tường cho nhân vật",
+                "character-animation",
+            ),
+            ("tay nhân vật bị lật ngược", "character-animation"),
+        ] {
+            assert_eq!(ids(&[THREE], prompt).first(), Some(&id), "{prompt}");
+        }
+        assert_eq!(ids(&[], "làm game multiplayer")[0], "multiplayer-rooms");
+        assert_eq!(
+            ids(&[THREE], "chơi online với máy có mức khó"),
+            ["multiplayer-rooms", "game-bots"]
+        );
+        // Cùng từ nhưng là việc khác.
+        let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
+        assert!(ids(&[vite], "thêm trang đặt phòng khách sạn online").is_empty());
+        assert!(ids(&[vite], "thêm animation cho nút bấm").is_empty());
+        assert!(!ids(&[THREE], "thêm phòng ngủ vào căn nhà").contains(&"multiplayer-rooms"));
     }
 
     #[test]

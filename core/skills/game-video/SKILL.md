@@ -26,6 +26,14 @@ Chỉ quay cảnh có thật trong game. Tiếng và nhạc phải có giấy ph
 - Máy quay đi một đường cong êm, chậm; mỗi cảnh một chuyển động.
 - Người xem thường tắt tiếng: tắt tiếng vẫn phải hiểu.
 
+### Giọng đọc (không bắt buộc)
+
+- Giọng máy chạy ngay trên máy, không gửi lời ra ngoài: [VieNeu-TTS](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo) đọc tiếng Việt nhiều vùng (kiểm lại giấy phép của đúng phiên bản trước khi dùng trong quảng cáo; tải khoảng 1,4 GB nên hỏi người dùng trước). Không bắt chước giọng người thật.
+- Mỗi câu thu ba lần rồi lấy bản có độ dài ở giữa: bản hỏng thường dài hoặc ngắn hẳn. Cắt khoảng lặng, đưa mọi câu về cùng độ to.
+- Câu dài hơn cảnh thì **viết ngắn lại**, không đọc nhanh lên. Nhạc và tiếng game tự nhỏ đi khi có người đọc.
+- Người dùng nghe thử vài giọng rồi chọn. Nơi đăng có nhãn nội dung AI thì nhắc họ bật.
+- Lời đọc chỉ nói điều có thật trong cảnh: test so lời với sự kiện của trận (chộp cờ, ghi điểm).
+
 ## 2. Trang dựng phim
 
 `tools/video/index.html` nạp game thật và đặt `window.film`. Tool chỉ cần đúng các tên này:

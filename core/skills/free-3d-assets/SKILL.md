@@ -59,6 +59,30 @@ Game có dùng model, nhạc, font hay thư viện của người khác thì có
 - Không ghi đường dẫn trên máy, email hay thông tin riêng của người làm game nếu họ chưa đưa để công khai.
 - Người dùng yêu cầu bỏ CREDITS: đổi mọi thứ CC BY sang CC0, hoặc hỏi chỗ ghi công ngoài game. Không lẳng lặng bỏ.
 - Cửa hàng hỏi về nội dung do AI tạo (Steam) thì khai đúng trong biểu mẫu của họ.
+- Nút phải **bấm được bằng ngón tay**; chỉ mở bằng phím tắt là chưa đạt trên điện thoại.
+
+Danh sách nằm ở một file dữ liệu, `src/credits.js`, xuất `CREDITS`: mỗi dòng `[dùng làm gì, tên tác phẩm, tác giả, giấy phép, link]`. Thêm test này để danh sách không bao giờ lệch với hồ sơ:
+
+```js
+// file: tests/credits.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { CREDITS } from '../src/credits.js'
+const read = (p) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8')
+test('màn hình CREDITS khớp với ASSETS_LICENSE.md', () => {
+  const urls = (t) => new Set([...t.matchAll(/https:\/\/[^\s|)\]>]+/g)].map((m) => m[0].replace(/\/$/, ''))), shown = urls(CREDITS.map((r) => r[4]).join('\n')), kept = urls(read('ASSETS_LICENSE.md'))
+  for (const r of CREDITS) { assert.equal(r.length, 5); assert.ok(r.every(Boolean), r[0]); assert.match(r[4], /^https:\/\//) }
+  assert.deepEqual([...kept].filter((u) => !shown.has(u)), [], 'có trong hồ sơ mà không hiện'); assert.deepEqual([...shown].filter((u) => !kept.has(u)), [], 'hiện mà không có hồ sơ')
+})
+test('licenses.txt có toàn văn giấy phép của mọi thư viện trong bản build', () => {
+  const text = read('public/licenses.txt').replace(/\s+/g, ' ')
+  for (const d of Object.keys(JSON.parse(read('package.json')).dependencies ?? {})) {
+    const dir = `node_modules/${d}/`, file = fs.readdirSync(new URL('../' + dir, import.meta.url)).find((f) => /^licen[sc]e/i.test(f))
+    assert.ok(file, `${d}: không thấy file giấy phép, tự tìm trên trang của thư viện`); assert.ok(text.includes(read(dir + file).replace(/\s+/g, ' ').trim()), `${d}: thiếu trong licenses.txt`)
+  }
+})
+```
 
 ## 3. Tìm và tải tự động
 

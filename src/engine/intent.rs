@@ -242,6 +242,23 @@ fn opens_with_build(lower: &str) -> bool {
     !asks && !PAPERWORK.iter().any(|k| object.contains(&format!(" {k} ")))
 }
 
+/// "Check project này, export skills đưa vào repo": xem chỉ là bước đầu, vế sau mới là việc phải làm.
+fn works_after_looking(lower: &str) -> bool {
+    let text = [" rồi ", " sau đó ", "; "]
+        .iter()
+        .fold(lower.to_string(), |s, k| s.replace(k, ", "));
+    let moves = |s: &str| {
+        let verb = ["export ", "xuất ", "đưa ", "chép ", "bỏ ", "chuyển "]
+            .iter()
+            .any(|v| s.starts_with(v));
+        verb && [" vào ", " sang "].iter().any(|k| s.contains(k)) && !asks(s)
+    };
+    text.split(", ")
+        .skip(1)
+        .map(str::trim)
+        .any(|s| moves(s) || opens_with_build(s))
+}
+
 /// "Tạo kế hoạch nâng cấp hệ thống": thứ phải làm ra là kế hoạch, "nâng cấp" chỉ là nội dung của nó.
 fn asks_for_a_plan(lower: &str) -> bool {
     let words = tokenize(lower);
@@ -560,6 +577,16 @@ const INTENTS: &[(&str, &[&str])] = &[
             "bị treo",
             "bị nhầm",
             "bị lệch",
+            "bị trượt",
+            "bị lún",
+            "bị lật",
+            "bị giật",
+            "bị kẹt",
+            "bị rách",
+            "bị gãy",
+            "bị méo",
+            "bị xuyên",
+            "bị hở",
             "không hiển thị",
             "không được đọc",
             "incorrect",
@@ -842,7 +869,8 @@ pub fn classify(prompt: &str, project_type: &str) -> Classification {
         ("Debug", 0.6, true)
     } else if ask_score == 0
         && (best.1 == 0 || !matches!(best.0, "Debug" | "Build"))
-        && opens_with_build(&lower)
+        && (opens_with_build(&lower)
+            || matches!(best.0, "Review" | "Analyze") && works_after_looking(&lower))
     {
         ("Build", 0.7, true)
     } else if ask_score == 0
@@ -1264,6 +1292,42 @@ mod tests {
         assert!(c.confidence < 0.5);
         // Prompt rỗng không phải là "không nhận diện được".
         assert!(classify("", "tools").recognized);
+    }
+
+    #[test]
+    fn things_that_move_or_look_wrong_are_bugs() {
+        for p in [
+            "chân nhân vật bị trượt khi chạy",
+            "tay nhân vật bị lật ngược",
+            "hai bàn chân bị lún xuống đất lúc nhảy",
+            "áo bị rách sau khi giảm lưới",
+        ] {
+            let c = classify(p, "game");
+            assert_eq!((c.intent, c.read_only), ("Debug", false), "{p}");
+        }
+        assert!(classify("vì sao chân bị trượt?", "game").read_only);
+    }
+
+    #[test]
+    fn looking_first_then_writing_is_work() {
+        for p in [
+            "hãy check project D:/x/CUOP-CO này, export skills tốt đưa vào repo giúp tôi để auto chọn giải pháp",
+            "review project này rồi export ra skills để bỏ vào repo",
+            "kiểm tra module auth, sau đó thêm test cho phần đăng nhập",
+            "xem lại README; đưa phần cài đặt vào docs",
+        ] {
+            let c = classify(p, "tools");
+            assert!(!c.read_only, "{p}: {}", c.intent);
+        }
+        for p in [
+            "review code này, export có đúng không",
+            "check project này, tạo báo cáo cho tôi",
+            "review PR, đừng thêm gì cả",
+            "review module auth, chú ý bảo mật",
+            "check lại API export dữ liệu",
+        ] {
+            assert!(classify(p, "tools").read_only, "{p}");
+        }
     }
 
     #[test]

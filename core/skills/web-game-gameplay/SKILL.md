@@ -6,7 +6,7 @@ description: >-
 
 # Gameplay cho game web
 
-Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứng theo `stylized-vfx`, âm thanh theo `game-audio`. Game giải đố đọc thêm `puzzle-levels`; cài được và chơi khi mất mạng: `offline-pwa`; lên Microsoft Store: `microsoft-store`; trailer: `game-video`. Skill này lo phần chơi được, đã tay và ổn định.
+Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứng theo `stylized-vfx`, âm thanh theo `game-audio`. Đối thủ máy và cân bằng luật: `game-bots`; chơi chung qua mạng: `multiplayer-rooms`; hoạt ảnh nhân vật: `character-animation`. Game giải đố đọc thêm `puzzle-levels`; cài được và chơi khi mất mạng: `offline-pwa`; lên Microsoft Store: `microsoft-store`; trailer: `game-video`. Skill này lo phần chơi được, đã tay và ổn định.
 
 ## 1. Thứ tự làm
 
@@ -55,6 +55,7 @@ export function createClock(update) {
 - Luật quyết định lúc nào trúng đòn; hoạt ảnh chạy theo luật, không ngược lại.
 - Mọi số chỉnh được gom vào một file; bản dev có bảng kéo thông số ngay khi đang chơi.
 - Số ngẫu nhiên có hạt giống, để lỗi lặp lại được.
+- Ghi lại các lệnh đã bấm là đủ để chạy lại y hệt: dùng cho bóng của lần chạy nhanh nhất, xem lại trận, và gửi lỗi.
 
 ## 3. Đánh có đã tay không
 
@@ -83,6 +84,9 @@ Lỗi đi xuyên vật: cho nhân vật chạy nhảy ngẫu nhiên hàng trăm 
 
 - Camera sau lưng: bị tường ép thì nâng lên nhìn từ trên, không lao vào đầu nhân vật; vào nhanh, ra chậm. Test quét nhiều chỗ đứng và hướng nhìn. Có khóa mục tiêu.
 - Lớp input gộp phím, chuột, tay cầm và cảm ứng thành **một lệnh cho mỗi bước luật**. Đi chéo không nhanh hơn. Mất focus, đổi cảnh hoặc rút tay cầm thì nhả hết nút, nếu không nhân vật tự chạy mãi.
+- **Tha thứ cho tay người:** vẫn nhảy được trong 0,1 giây sau khi bước hụt khỏi mép; bấm sớm 0,15 giây trước khi chạm đất vẫn được nhớ. Thiếu hai điều này, người chơi nói "phím không ăn".
+- Càng ít nút càng nhiều người ở lại. Một nút có thể tự chọn nhảy, vượt, trượt, leo theo vật trước mặt: ghi loại động tác trên từng vật cản, và test từng cặp vật với hướng chạy.
+- Hướng dẫn nằm trong trận đầu: mỗi lần một động tác, đúng lúc cần dùng, làm được là ẩn, có nút Bỏ qua. Không bắt đọc trước khi chơi.
 - Chữ nhắc phím theo thiết bị vừa dùng; cho đổi phím.
 - Cảm ứng: cần ảo hiện dưới ngón trái, nút dưới ngón phải, vuốt chỗ trống để xoay. Dùng `pointerdown` với `setPointerCapture`, xử lý cả `pointercancel`, đặt `touch-action: none`, chừa tai thỏ bằng `env(safe-area-inset-*)`. Nút chỉ hiện khi dùng được. Nên tự khóa mục tiêu khi chơi cảm ứng.
 

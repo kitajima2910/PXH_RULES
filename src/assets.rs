@@ -181,6 +181,18 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         include_str!("../core/skills/asset-packing/SKILL.md"),
     ),
     (
+        "multiplayer-rooms",
+        include_str!("../core/skills/multiplayer-rooms/SKILL.md"),
+    ),
+    (
+        "game-bots",
+        include_str!("../core/skills/game-bots/SKILL.md"),
+    ),
+    (
+        "character-animation",
+        include_str!("../core/skills/character-animation/SKILL.md"),
+    ),
+    (
         "scene-clarity",
         include_str!("../core/skills/scene-clarity/SKILL.md"),
     ),

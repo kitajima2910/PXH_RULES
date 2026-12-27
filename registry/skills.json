@@ -163,6 +163,42 @@
       "trusted": true
     },
     {
+      "id": "multiplayer-rooms",
+      "name": "Multiplayer Rooms",
+      "version": "1.0.0",
+      "description": "Chơi chung qua link cho game web: phòng WebRTC, chủ phòng quyết định, chạy trước không chờ mạng, trễ và mất gói vẫn đúng, máy thế chỗ người thoát, bài thử đường truyền xấu.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "game-bots",
+      "name": "Game Bots",
+      "version": "1.0.0",
+      "description": "Đối thủ máy bấm đúng nút như người, ba mức khó không gian lận; máy tự đấu hàng trăm trận để cân bằng luật, có khoảng tin cậy.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "character-animation",
+      "name": "Character Animation",
+      "version": "1.0.0",
+      "description": "Đo hoạt ảnh nhân vật bằng script: lún đất, trượt chân, gối và khuỷu gập ngược, cổ tay gãy, vòng lặp giật; chuyển hoạt ảnh sang xương khác, khớp tốc độ chân.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "scene-clarity",
       "name": "Scene Clarity",
       "version": "1.0.0",

@@ -271,6 +271,9 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "game-shell",
         "asset-packing",
         "scene-clarity",
+        "multiplayer-rooms",
+        "game-bots",
+        "character-animation",
         "game-landing-page",
         "web-game-gameplay",
         "stylized-vfx",
@@ -483,7 +486,26 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
             "threejs-visual-qa",
             &["smooth-check.mjs", "\"Mịn\" chưa phải là đạt"][..],
         ),
-        ("web-game-gameplay", &["++long < 6"][..]),
+        ("web-game-gameplay", &["++long < 6", "bấm sớm"][..]),
+        (
+            "multiplayer-rooms",
+            &[
+                "!d.c.every(isCommand)",
+                "g.credit",
+                "không bao giờ gửi vị trí hay điểm",
+                "maxRetransmits: 0",
+                "Không dùng KV",
+            ][..],
+        ),
+        (
+            "game-bots",
+            &["Trả về **đúng lệnh mà người bấm**", "export function range"][..],
+        ),
+        (
+            "character-animation",
+            &["gối gập ngược", "const LOWER", "chân khớp đất ở"][..],
+        ),
+        ("free-3d-assets", &["tests/credits.test.mjs"][..]),
     ] {
         let (_, text) = SHARED_SPECIALIST_SKILLS
             .iter()

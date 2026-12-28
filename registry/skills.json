@@ -190,7 +190,7 @@
       "id": "web-design",
       "name": "Web Design Router",
       "version": "1.0.0",
-      "description": "Chọn công cụ thiết kế giao diện: Hallmark cho trang web mới, UI UX Pro Max cho màn hình ứng dụng và giao diện đang có; kiểm font đủ dấu tiếng Việt, phần dự phòng khi chưa cài.",
+      "description": "Chọn công cụ thiết kế giao diện: Hallmark cho trang web mới, UI UX Pro Max cho màn hình ứng dụng và giao diện đang có; engine tự mở trang tìm chữ vỡ dấu và tràn ngang, phần dự phòng khi chưa cài.",
       "license": "MIT",
       "source": "official-pxh",
       "domains": ["all"],

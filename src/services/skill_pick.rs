@@ -598,13 +598,29 @@ pub(crate) fn find<'a>(prompt: &str, words: &[&'a str]) -> Option<&'a str> {
     })
 }
 
+/// Việc thiết kế giao diện trong đề và công cụ đã cài cho việc đó.
+pub fn design_route(project_root: &Path, prompt: &str) -> Option<web_design::Route> {
+    let mut stack = String::new();
+    manifests(project_root, 2, &mut stack);
+    let is_game = GAME_ENGINES.iter().any(|s| stack.contains(s));
+    web_design::route(
+        project_root,
+        clean::home().as_deref(),
+        &padded(prompt),
+        is_game,
+    )
+}
+
 /// Skill nên đọc cho đề này kèm lý do, nhiều nhất hai skill.
 pub fn pick(project_root: &Path, prompt: &str) -> Vec<(&'static str, String)> {
     let prompt = padded(prompt);
     let mut stack = String::new();
     manifests(project_root, 2, &mut stack);
     let is_game = GAME_ENGINES.iter().any(|s| stack.contains(s));
-    let design = web_design::pick(project_root, clean::home().as_deref(), &prompt, is_game);
+    // Màn hình ứng dụng không cần đọc cả skill: tiêu chí ngắn nằm sẵn trong bước viết code.
+    let design = web_design::route(project_root, clean::home().as_deref(), &prompt, is_game)
+        .filter(|r| r.is_page())
+        .map(|r| r.reason());
     let mut out: Vec<(&'static str, String)> = PICKS
         .iter()
         .filter_map(|p| {
@@ -698,7 +714,8 @@ mod tests {
     #[test]
     fn visual_design_has_its_own_skill() {
         assert_eq!(ids(&[], "làm landing page cho quán cà phê"), ["web-design"]);
-        assert_eq!(ids(&[NEON], "thêm dashboard doanh thu"), ["web-design"]);
+        // Màn hình ứng dụng: tiêu chí nằm trong bước viết code, không bắt đọc cả skill.
+        assert!(ids(&[NEON], "thêm dashboard doanh thu").is_empty());
         // Nội dung trang game theo skill hẹp, hình thức theo công cụ thiết kế.
         assert_eq!(
             ids(&[THREE], "làm landing page cho game"),

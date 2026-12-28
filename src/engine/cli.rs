@@ -8,6 +8,7 @@ use clap::Subcommand;
 use crate::engine::context::{compile, large_note, render as render_context, DEFAULT_TOKEN_BUDGET};
 use crate::engine::game;
 use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
+use crate::engine::page;
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
 use crate::engine::shot;
@@ -94,9 +95,10 @@ pub enum EngineAction {
         run: Option<String>,
     },
     /// Mở game web bằng trình duyệt chạy ẩn để chụp và đếm tam giác tính cả bóng đổ: `hien-tai` và
-    /// `blender` để so hai bản hình, `do` để đi một vòng tìm khung nặng nhất
+    /// `blender` để so hai bản hình, `do` để đi một vòng tìm khung nặng nhất. `trang` để mở trang web ở
+    /// ba cỡ màn hình, tìm chữ vỡ dấu, tràn ngang, hình bị cắt, chữ khó đọc
     Shot {
-        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES])]
+        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES, page::PAGE])]
         name: String,
         /// Phần thêm vào địa chỉ game, ví dụ "?goc=nha"
         #[arg(long, allow_hyphen_values = true)]
@@ -787,6 +789,10 @@ pub fn handle_engine(
             });
             let needs = game::needs(&p, &class, &pt, project_root, blender, &shot::available);
             game::apply(&mut tasks, &needs, &id);
+            let route = crate::services::skill_pick::design_route(project_root, &p);
+            if let Some(n) = page::needs(&p, &class, project_root, route, &shot::available) {
+                page::apply(&mut tasks, &n, &id);
+            }
             validate_dag(&tasks).map_err(PxhError::Validation)?;
             let mut run = Run {
                 version: STATE_VERSION,
@@ -926,6 +932,12 @@ pub fn handle_engine(
         } => {
             let r = load(project_root, run.as_deref())?;
             let dir = game::compare_dir(&r.id);
+            if name == page::PAGE {
+                let (url, problems) =
+                    page::look(project_root, &dir, path.as_deref(), url.as_deref())
+                        .map_err(PxhError::Validation)?;
+                return Ok(page::describe(&url, &dir, &problems));
+            }
             let m = shot::measure(project_root, &dir, &name, path.as_deref(), url.as_deref())
                 .map_err(PxhError::Validation)?;
             let mut text = shot::describe(&m);

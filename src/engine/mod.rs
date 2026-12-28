@@ -18,6 +18,7 @@ pub mod house;
 pub mod intent;
 pub mod js_focus;
 pub mod jvm;
+pub mod page;
 pub mod pao;
 pub mod php_focus;
 pub mod plan;

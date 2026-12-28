@@ -13,6 +13,7 @@ use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_ti
 use crate::engine::game;
 use crate::engine::house;
 use crate::engine::jvm;
+use crate::engine::page;
 use crate::engine::plan_doc;
 use crate::engine::repo::Stamps;
 use crate::engine::shot;
@@ -73,6 +74,10 @@ pub enum Check {
     HouseClosed {
         dir: String,
     },
+    /// Engine tự mở trang ở ba cỡ màn hình để tìm chữ vỡ dấu, tràn ngang, hình bị cắt, chữ khó đọc.
+    WebPage {
+        dir: String,
+    },
     /// Skill phải được mở bằng `pxh skills show` trước khi viết code.
     SkillsRead {
         run: String,
@@ -114,11 +119,12 @@ impl Check {
             | Check::BlenderCompare { .. }
             | Check::GameTriangles { .. }
             | Check::HouseClosed { .. }
+            | Check::WebPage { .. }
             | Check::SkillsRead { .. } => false,
         }
     }
 
-    /// Check của phần bắt buộc khi làm game: lời báo lỗi là danh sách việc còn thiếu.
+    /// Check mở sản phẩm ra soi: lời báo lỗi là danh sách việc còn thiếu.
     pub fn lists_all_problems(&self) -> bool {
         matches!(
             self,
@@ -126,6 +132,7 @@ impl Check {
                 | Check::BlenderCompare { .. }
                 | Check::GameTriangles { .. }
                 | Check::HouseClosed { .. }
+                | Check::WebPage { .. }
         )
     }
 
@@ -140,6 +147,7 @@ impl Check {
             Check::BlenderCompare { .. } => "blender_compare".into(),
             Check::GameTriangles { max, .. } => format!("game_triangles:{max}"),
             Check::HouseClosed { .. } => "house_closed".into(),
+            Check::WebPage { .. } => "web_page".into(),
             Check::SkillsRead { ids, .. } => format!("skills_read:{}", ids.join(",")),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
         }
@@ -399,6 +407,10 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             Err(problems) => listed_evidence(check, problems, ""),
         },
         Check::HouseClosed { dir } => match house::check(project_root, dir) {
+            Ok(good) => listed_evidence(check, vec![], &good),
+            Err(problems) => listed_evidence(check, problems, ""),
+        },
+        Check::WebPage { dir } => match page::check(project_root, dir) {
             Ok(good) => listed_evidence(check, vec![], &good),
             Err(problems) => listed_evidence(check, problems, ""),
         },

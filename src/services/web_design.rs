@@ -4,6 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+
 use super::skill_pick::{find, padded, plain};
 use super::skills::AGENT_DIRS;
 
@@ -136,30 +138,36 @@ fn new_page<'a>(prompt: &str, pages: &[&'a str]) -> Option<&'a str> {
     })
 }
 
-/// `prompt` đã qua `padded`. `is_game`, `is_native`: công nghệ của project.
-fn job(prompt: &str, is_game: bool, is_native: bool) -> Option<(Job, &'static str)> {
-    let named = (
+/// Công cụ được gọi đích danh trong đề (`prompt` đã qua `padded`).
+fn named(prompt: &str) -> Option<&'static str> {
+    match (
         find(prompt, &["hallmark"]).is_some(),
         find(prompt, &["ui ux pro max"]).is_some(),
-    );
-    let game = is_game || find(prompt, GAME).is_some();
-    let native = is_native || find(prompt, NATIVE).is_some();
-    let pages = if game || native { INTRO_PAGES } else { PAGES };
-    let redo = find(prompt, REDESIGN).and_then(|_| find(prompt, pages));
-    // Người dùng gọi đích danh một công cụ thì theo họ.
-    match named {
-        (true, false) if redo.is_some() => return Some((Job::Redesign, "hallmark")),
-        (true, false) => return Some((Job::NewPage, "hallmark")),
-        (false, true) => return Some((Job::Screen, "ui ux pro max")),
-        _ => {}
+    ) {
+        (true, false) => Some(HALLMARK),
+        (false, true) => Some(PRO_MAX),
+        _ => None,
     }
+}
+
+/// `prompt` đã qua `padded`. `game`, `native`: đề hoặc project thuộc loại đó.
+fn job(prompt: &str, game: bool, native: bool) -> Option<(Job, &'static str)> {
+    let named = named(prompt);
     // Tên công cụ chứa "UI UX", không phải lời tả công việc.
     let prompt = &prompt.replace(" ui ux pro max ", " ");
-    if let Some(w) = redo {
+    let game = game || find(prompt, GAME).is_some();
+    let native = native || find(prompt, NATIVE).is_some();
+    let pages = if game || native { INTRO_PAGES } else { PAGES };
+    if let Some(w) = find(prompt, REDESIGN).and_then(|_| find(prompt, pages)) {
         return Some((Job::Redesign, w));
     }
+    // Người dùng đã gọi đích danh công cụ thiết kế thì chắc chắn là việc thiết kế.
+    let fallback = named.map(|tool| match tool {
+        HALLMARK => (Job::NewPage, HALLMARK),
+        _ => (Job::Screen, "ui ux pro max"),
+    });
     if find(prompt, NOT_VISUAL).is_some() {
-        return None;
+        return fallback;
     }
     // "tạo trang web quản trị" vẫn là màn hình để làm việc.
     let screen = (!game).then(|| find(prompt, SCREENS)).flatten();
@@ -168,7 +176,7 @@ fn job(prompt: &str, is_game: bool, is_native: bool) -> Option<(Job, &'static st
             Some((Job::Screen, s))
         }
         (Some(w), _) => Some((Job::NewPage, w)),
-        (None, s) => s.map(|w| (Job::Screen, w)),
+        (None, s) => s.map(|w| (Job::Screen, w)).or(fallback),
     }
 }
 
@@ -182,8 +190,8 @@ pub fn is_tool(id: &str) -> bool {
     [HALLMARK, PRO_MAX].contains(&id)
 }
 
-/// Chỗ đã cài: thư mục skill của project, của người dùng, hoặc plugin Claude Code.
-fn installed(project_root: &Path, home: Option<&Path>, id: &str) -> Option<PathBuf> {
+/// Thư mục chứa `SKILL.md` của công cụ: skill của project, của người dùng, hoặc plugin Claude Code.
+pub fn installed(project_root: &Path, home: Option<&Path>, id: &str) -> Option<PathBuf> {
     [Some(project_root), home]
         .into_iter()
         .flatten()
@@ -192,44 +200,98 @@ fn installed(project_root: &Path, home: Option<&Path>, id: &str) -> Option<PathB
                 .iter()
                 .map(move |d| base.join(d).join("skills").join(id))
         })
+        .chain(plugin_dirs(home, id))
         .find(|dir| dir.join("SKILL.md").is_file())
-        .or_else(|| {
-            let list = home?.join(".claude/plugins/installed_plugins.json");
-            let text = fs::read_to_string(&list).ok()?;
-            text.contains(&format!("\"{id}@")).then_some(list)
-        })
 }
 
-/// Lý do chọn kèm chỉ dẫn dùng công cụ nào; `None` khi đề không phải việc thiết kế giao diện.
-pub fn pick(
+fn plugin_dirs(home: Option<&Path>, id: &str) -> Vec<PathBuf> {
+    let list = home
+        .and_then(|h| fs::read_to_string(h.join(".claude/plugins/installed_plugins.json")).ok());
+    let Some(all) = list.and_then(|t| serde_json::from_str::<Value>(&t).ok()) else {
+        return vec![];
+    };
+    let Some(plugins) = all["plugins"].as_object() else {
+        return vec![];
+    };
+    plugins
+        .iter()
+        .filter(|(name, _)| name.starts_with(&format!("{id}@")))
+        .flat_map(|(_, copies)| copies.as_array().into_iter().flatten())
+        .filter_map(|c| c["installPath"].as_str())
+        .flat_map(|p| ["skills", ".claude/skills", ""].map(|d| Path::new(p).join(d).join(id)))
+        .collect()
+}
+
+/// Việc thiết kế giao diện và công cụ dẫn dắt nó.
+#[derive(Debug)]
+pub struct Route {
+    job: Job,
+    word: &'static str,
+    /// Công cụ hợp nhất với việc này, dù đã cài hay chưa.
+    lead: &'static str,
+    /// Công cụ đã cài sẽ dùng và chỗ của nó.
+    found: Option<(&'static str, PathBuf)>,
+    pub native: bool,
+}
+
+impl Route {
+    /// Trang web để người lạ đọc; còn lại là màn hình để làm việc.
+    pub fn is_page(&self) -> bool {
+        self.job != Job::Screen
+    }
+
+    pub fn tool(&self) -> Option<&'static str> {
+        self.found.as_ref().map(|(id, _)| *id)
+    }
+
+    /// Lý do chọn kèm chỉ dẫn dùng công cụ nào.
+    pub fn reason(&self) -> String {
+        let what = match self.job {
+            Job::NewPage => "trang web mới",
+            Job::Redesign => "làm lại trang web",
+            Job::Screen => "màn hình ứng dụng hoặc giao diện đang có",
+        };
+        let how = match &self.found {
+            Some((id, dir)) => format!("dùng `{id}`, đã cài ở {}", dir.display()),
+            None => format!(
+                "hợp nhất là `{}` nhưng CHƯA CÀI: hỏi người dùng có muốn cài không; không thì làm theo mục 6 của skill",
+                self.lead
+            ),
+        };
+        format!("đề có \"{}\": {what}; {how}", self.word)
+    }
+}
+
+/// `None` khi đề không phải việc thiết kế giao diện. `prompt` đã qua `padded`; `is_game`: công nghệ của
+/// project.
+pub fn route(
     project_root: &Path,
     home: Option<&Path>,
     prompt: &str,
     is_game: bool,
-) -> Option<String> {
-    let is_native = project_root.join("pubspec.yaml").is_file();
-    let (job, word) = job(prompt, is_game, is_native)?;
-    let (what, lead, other) = match job {
-        Job::NewPage => ("trang web mới", HALLMARK, PRO_MAX),
-        Job::Redesign => ("làm lại trang web", HALLMARK, PRO_MAX),
-        Job::Screen => (
-            "màn hình ứng dụng hoặc giao diện đang có",
-            PRO_MAX,
-            HALLMARK,
-        ),
+) -> Option<Route> {
+    let native = project_root.join("pubspec.yaml").is_file() || find(prompt, NATIVE).is_some();
+    let (job, word) = job(prompt, is_game, native)?;
+    let by_job = if job == Job::Screen {
+        PRO_MAX
+    } else {
+        HALLMARK
     };
-    let at = |id| installed(project_root, home, id);
-    let how = match (at(lead), at(other)) {
-        (Some(p), _) => format!("dùng `{lead}`, đã cài ở {}", p.display()),
-        (None, Some(p)) => format!(
-            "hợp nhất là `{lead}` nhưng CHƯA CÀI: hỏi người dùng có muốn cài không; không thì dùng `{other}` ở {}",
-            p.display()
-        ),
-        (None, None) => format!(
-            "hợp nhất là `{lead}` nhưng CHƯA CÀI: hỏi người dùng có muốn cài không; không thì làm theo mục 6 của skill"
-        ),
-    };
-    Some(format!("đề có \"{word}\": {what}; {how}"))
+    let lead = named(prompt).unwrap_or(by_job);
+    let other = if lead == HALLMARK { PRO_MAX } else { HALLMARK };
+    // Công cụ kia đã cài thì dùng luôn; gọi đích danh thì không tự đổi sang công cụ khác.
+    let choices = [Some(lead), named(prompt).is_none().then_some(other)];
+    let found = choices
+        .into_iter()
+        .flatten()
+        .find_map(|id| installed(project_root, home, id).map(|dir| (id, dir)));
+    Some(Route {
+        job,
+        word,
+        lead,
+        found,
+        native,
+    })
 }
 
 #[cfg(test)]
@@ -274,10 +336,16 @@ mod tests {
             "thêm dark mode cho website",
             "làm lại giao diện màn hình cài đặt",
             "thiết kế trang chủ cho app Flutter, giao diện sáng",
-            "dùng UI UX Pro Max làm landing page",
+            "dùng UI UX Pro Max chỉnh màn này",
         ] {
             assert_eq!(kind(p), Some(Job::Screen), "{p}");
         }
+        // Gọi đích danh công cụ không làm đổi loại việc.
+        let named = "dùng UI UX Pro Max làm landing page";
+        assert_eq!(kind(named), Some(Job::NewPage));
+        let root = TempDir::new("web-design-named");
+        let r = route(&root, None, &padded(named), false).unwrap();
+        assert!(r.lead == PRO_MAX && r.is_page() && r.tool().is_none());
     }
 
     #[test]
@@ -305,7 +373,11 @@ mod tests {
     #[test]
     fn says_what_is_installed_and_never_installs() {
         let (root, home) = (TempDir::new("web-design"), TempDir::new("web-design-home"));
-        let say = |p: &str| pick(&root, Some(&*home), &padded(p), false).unwrap();
+        let say = |p: &str| {
+            route(&root, Some(&*home), &padded(p), false)
+                .unwrap()
+                .reason()
+        };
         let add = |base: &Path, dir: &str| {
             fs::create_dir_all(base.join(dir)).unwrap();
             fs::write(base.join(dir).join("SKILL.md"), "---\n---\n").unwrap();
@@ -316,20 +388,25 @@ mod tests {
         assert!(none.contains("`hallmark` nhưng CHƯA CÀI") && none.contains("mục 6"));
 
         add(&root, ".claude/skills/ui-ux-pro-max");
-        let other = say(page);
-        assert!(other.contains("CHƯA CÀI") && other.contains("thì dùng `ui-ux-pro-max`"));
+        assert!(say(page).contains("dùng `ui-ux-pro-max`, đã cài"));
+        assert!(say("dùng Hallmark làm landing page").contains("`hallmark` nhưng CHƯA CÀI"));
         assert!(say("làm dashboard").contains("dùng `ui-ux-pro-max`, đã cài"));
 
         // Thư mục rỗng còn sót lại không phải là đã cài.
         fs::create_dir_all(home.join(".agents/skills/hallmark")).unwrap();
-        assert!(say(page).contains("CHƯA CÀI"));
+        assert!(!say(page).contains("dùng `hallmark`"));
         add(&home, ".agents/skills/hallmark");
         assert!(say(page).contains("dùng `hallmark`, đã cài"));
 
         fs::remove_dir_all(home.join(".agents")).unwrap();
         fs::create_dir_all(home.join(".claude/plugins")).unwrap();
         let list = home.join(".claude/plugins/installed_plugins.json");
-        fs::write(&list, r#"{"plugins":{"hallmark@hallmark":[]}}"#).unwrap();
+        let at = home.join("cache/hallmark/2.0.0");
+        let text =
+            serde_json::json!({ "plugins": { "hallmark@hallmark": [{ "installPath": at }] } });
+        fs::write(&list, text.to_string()).unwrap();
+        assert!(!say(page).contains("dùng `hallmark`"));
+        add(&home, "cache/hallmark/2.0.0/skills/hallmark");
         assert!(say(page).contains("dùng `hallmark`, đã cài"));
     }
 }

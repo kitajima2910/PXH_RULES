@@ -519,7 +519,7 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
             &[
                 "chỉ một công cụ dẫn dắt",
                 "Chờ người dùng đồng ý rồi mới cài",
-                "file: check-vn-fonts.mjs",
+                "pxh engine shot trang",
                 "## 6. Dự phòng",
             ][..],
         ),
@@ -2894,6 +2894,77 @@ fn test_shot_counts_every_draw_call_of_a_real_page() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(left.len(), 2, "chỉ còn do.json và ảnh: {left:?}");
+}
+
+/// Mỗi loại lỗi một trang; trang sạch thì phải đạt.
+#[test]
+#[ignore = "cần Node 22, Edge hoặc Chrome, và font Georgia"]
+fn test_page_check_finds_what_a_person_would_see() {
+    use pxh::engine::page;
+    let html = |css: &str, body: &str| {
+        format!("<!doctype html><html lang=vi><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><style>body{{font-family:'Segoe UI';color:#222;background:#fff}}{css}</style><h1>Quán cà phê trên đồi thông Đà Lạt</h1><p>Mở cửa từ sáng sớm</p>{body}")
+    };
+    let bars = "<i style='flex:0 0 40px'>1</i>".repeat(30);
+    let cases = [
+        ("sach", html("", ""), ""),
+        (
+            "font",
+            html("h1{font-family:Georgia}", ""),
+            "font \"Georgia\" thiếu dấu",
+        ),
+        (
+            "tran",
+            html("p{width:900px}", ""),
+            "Ở 375px: trang tràn ngang",
+        ),
+        (
+            "cat",
+            html("html,body{overflow-x:clip}p{width:900px}", ""),
+            "nội dung bị cắt ở mép phải",
+        ),
+        (
+            "mau",
+            html("p{color:#bbb}", ""),
+            "chữ khó đọc: chữ #bbbbbb trên nền #ffffff",
+        ),
+        (
+            "bieu-do",
+            html(
+                "div{width:600px;max-width:100%;overflow-x:auto;display:flex}",
+                &format!("<div>{bars}</div>"),
+            ),
+            "phải cuộn ngang mới xem hết",
+        ),
+        (
+            "js",
+            html("", "<script>khongCo()</script>"),
+            "khongCo is not defined",
+        ),
+    ];
+    // Hai trang một lượt để máy yếu không bị quá tải.
+    for pair in cases.chunks(2) {
+        std::thread::scope(|s| {
+            for (name, text, want) in pair {
+                s.spawn(move || {
+                    let proj = TempDir::new(&format!("pxh-page-{name}"));
+                    fs::write(proj.0.join("trang-moi.html"), text).unwrap();
+                    let dir = ".pxh/runs/r1-so-hinh";
+                    let (_, found) =
+                        page::look(&proj.0, dir, Some("trang-moi.html"), None).unwrap();
+                    let all = found.join("\n");
+                    assert_eq!(all.is_empty(), want.is_empty(), "{name}: {all}");
+                    assert!(all.contains(want), "{name}: {all}");
+                    assert!(proj.0.join(dir).join("trang-375.png").is_file());
+                    // Verify sau đó nhớ địa chỉ đã đưa.
+                    if want.is_empty() {
+                        assert!(page::check(&proj.0, dir)
+                            .unwrap()
+                            .contains("trang-moi.html"));
+                    }
+                });
+            }
+        });
+    }
 }
 
 /// Trang treo ở lần mở đầu thì tự mở lại; treo mãi thì phải nói kẹt ở bước nào.

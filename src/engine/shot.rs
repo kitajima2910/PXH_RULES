@@ -17,6 +17,7 @@ use crate::engine::fingerprint::{tree, Fnv};
 use crate::engine::verify::safe_join;
 
 const SCRIPT: &str = include_str!("measure-game.mjs");
+const PAGE_SCRIPT: &str = include_str!("check-page.mjs");
 /// Thường mất 10-30 giây. Ngắn hơn giới hạn 2 phút của tool chạy lệnh trong agent.
 const TIMEOUT: Duration = Duration::from_secs(110);
 const RECORD: &str = "do.json";
@@ -130,35 +131,31 @@ pub fn loaded_assets(root: &Path, dir: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Mở game thật và ghi kết quả vào `<dir>/do.json`; hai lượt chụp còn ghi `<dir>/<name>.png`.
-pub fn measure(
+/// Mở project bằng trình duyệt chạy ẩn và trả về JSON kết quả. `extra` quyết định đo game hay kiểm trang.
+pub fn open(
     root: &Path,
-    dir: &str,
+    at: &Path,
     name: &str,
-    path: Option<&str>,
-    url: Option<&str>,
-) -> Result<Measure, String> {
-    let at = safe_join(root, dir).ok_or_else(|| format!("đường dẫn không hợp lệ: {dir}"))?;
+    extra: serde_json::Value,
+) -> Result<String, String> {
     let browser = find_browser().ok_or("không tìm thấy Edge hoặc Chrome trên máy")?;
     if node_major().is_none_or(|v| v < 22) {
-        return Err("cần Node.js 22 trở lên để đo game".into());
+        return Err("cần Node.js 22 trở lên để engine tự mở trang".into());
     }
-    let io = |e: std::io::Error| format!("không ghi được vào {dir}: {e}");
-    fs::create_dir_all(&at).map_err(io)?;
+    let io = |e: std::io::Error| format!("không ghi được vào {}: {e}", at.display());
     // Mỗi lượt một thư mục làm việc: hai lượt chạy cùng lúc không giẫm lên nhau.
     let work = at.join(format!("{name}-tam"));
     fs::create_dir_all(&work).map_err(io)?;
     let (script, out) = (work.join("do-game.mjs"), work.join("ket-qua.json"));
-    let png = at.join(format!("{name}.png"));
     fs::write(&script, SCRIPT).map_err(io)?;
+    fs::write(work.join("check-page.mjs"), PAGE_SCRIPT).map_err(io)?;
     let _ = fs::remove_file(&out);
-    let source = tree(root);
-    let shoots = name != TRIANGLES;
-    let full = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    let options = json!({
+    let mut options = json!({
         "root": full(root), "browser": browser, "work": full(&work), "out": full(&out),
-        "png": shoots.then(|| full(&png)), "walk": !shoots, "path": path, "url": url,
     });
+    if let (Some(o), Some(e)) = (options.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
     let r = run_with_timeout(
         "node",
         &[full(&script).display().to_string(), options.to_string()],
@@ -168,20 +165,40 @@ pub fn measure(
     let found = fs::read_to_string(&out);
     let stage = fs::read_to_string(work.join("buoc.txt")).unwrap_or_default();
     let _ = fs::remove_dir_all(&work);
-    if !r.success {
-        return Err(if r.timed_out {
-            format!(
-                "mở game quá {} giây chưa xong, đang ở bước \"{stage}\"",
-                TIMEOUT.as_secs()
-            )
-        } else {
-            format!("không đo được game: {}", r.output.trim())
-        });
+    if r.success {
+        return found.map_err(|_| "không đọc được kết quả đo".into());
     }
-    let mut m: Measure = found
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .ok_or("không đọc được kết quả đo")?;
+    Err(if r.timed_out {
+        format!(
+            "mở quá {} giây chưa xong, đang ở bước \"{stage}\"",
+            TIMEOUT.as_secs()
+        )
+    } else {
+        r.output.trim().to_string()
+    })
+}
+
+pub fn full(p: &Path) -> PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Mở game thật và ghi kết quả vào `<dir>/do.json`; hai lượt chụp còn ghi `<dir>/<name>.png`.
+pub fn measure(
+    root: &Path,
+    dir: &str,
+    name: &str,
+    path: Option<&str>,
+    url: Option<&str>,
+) -> Result<Measure, String> {
+    let at = safe_join(root, dir).ok_or_else(|| format!("đường dẫn không hợp lệ: {dir}"))?;
+    let io = |e: std::io::Error| format!("không ghi được vào {dir}: {e}");
+    let png = at.join(format!("{name}.png"));
+    let source = tree(root);
+    let shoots = name != TRIANGLES;
+    let options =
+        json!({ "png": shoots.then(|| full(&png)), "walk": !shoots, "path": path, "url": url });
+    let found = open(root, &at, name, options).map_err(|e| format!("không đo được game: {e}"))?;
+    let mut m: Measure = serde_json::from_str(&found).map_err(|_| "không đọc được kết quả đo")?;
     m.tree = source;
     m.given_url = url.map(String::from);
     if shoots {

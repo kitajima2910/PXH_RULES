@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::assets::{SHARED_SPECIALIST_SKILLS, SKILLS_REGISTRY_JSON};
 use crate::error::{PxhError, Result};
+use crate::services::{clean, web_design};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredSkill {
@@ -151,6 +152,16 @@ pub fn read_skill(project_root: &Path, global_dir: &Path, id: &str) -> Result<St
         return Err(PxhError::Validation(format!(
             "Tên skill không hợp lệ: \"{id}\""
         )));
+    }
+    if let Some(dir) = web_design::is_tool(id)
+        .then(|| web_design::installed(project_root, clean::home().as_deref(), id))
+        .flatten()
+    {
+        return Ok(format!(
+            "Thư mục của skill này: {}\nMọi đường dẫn `references/`, `scripts/`, `data/` trong bài tính từ thư mục đó.\n\n{}",
+            dir.display(),
+            fs::read_to_string(dir.join("SKILL.md"))?
+        ));
     }
     let read = |base: std::path::PathBuf| fs::read_to_string(base.join(id).join("SKILL.md")).ok();
     let embedded = || {

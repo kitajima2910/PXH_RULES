@@ -35,7 +35,7 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `scene-clarity` (thấy vật bị che, ô sáng theo luật chơi, ảnh thu nhỏ từ model)
 - `asset-packing` (lúc build tự nén, trộn dữ liệu và đổi tên `.glb`, `.mp3`; tab Network không thấy tên, đuôi hay nội dung; không phải bảo mật)
 - `game-landing-page` (trang giới thiệu, SEO, video chỉ tải khi bấm, script kiểm tra trước khi đăng)
-- `web-design` (chọn Hallmark hoặc UI UX Pro Max theo việc, kiểm font đủ dấu tiếng Việt, phần dự phòng khi chưa cài)
+- `web-design` (chọn Hallmark hoặc UI UX Pro Max theo việc, engine tự mở trang tìm lỗi nhìn thấy được, phần dự phòng khi chưa cài)
 - `web-game-gameplay` (bước cố định, luật tách khỏi hình, bot tự chơi để kiểm thử, camera, cảm ứng, tự chỉnh đồ họa, cổng từng mốc)
 - `stylized-vfx` (hiệu ứng nhiều lớp cho Three.js, kèm mẫu chạy được)
 
@@ -48,7 +48,7 @@ Hai skill cho phần server không được chép vào project:
 
 `pxh skills show <id>` ưu tiên bản riêng của project ở `.pxh/skills/<id>/SKILL.md`, rồi tới bản có sẵn trong `pxh`.
 
-Riêng `web-design` không dựa vào `package.json`: engine đọc đề, chọn **một** công cụ thiết kế và in luôn công cụ đó đã cài ở đâu hay chưa cài.
+Riêng `web-design` không dựa vào `package.json`: engine đọc đề, chọn **một** công cụ thiết kế và in luôn công cụ đó đã cài ở đâu hay chưa cài. Mới cài một trong hai thì dùng công cụ đã cài. Skill này chỉ được gợi ý cho trang web mới và làm lại cả trang; dashboard và màn hình ứng dụng dùng vài tiêu chí ngắn in sẵn trong bước viết code.
 
 | Việc | Công cụ dẫn dắt |
 | :--- | :--- |
@@ -57,6 +57,12 @@ Riêng `web-design` không dựa vào `package.json`: engine đọc đề, chọ
 | Sửa nhỏ (đổi màu nút), giao diện trong game | Không cần |
 
 Gọi đích danh một công cụ trong đề thì engine theo người dùng. Hai công cụ là mã của bên thứ ba (đều MIT): `pxh` không kèm theo, không tự tải, chỉ đề xuất và chờ duyệt.
+
+Việc thiết kế giao diện web được gắn thêm hai check (không gắn ở mức `quick`, `fix` và intent chỉ đọc):
+- `skills_read`, ở bước lập kế hoạch: phải mở `web-design` và công cụ **đã cài** bằng `pxh skills show <tên>`. Chưa cài công cụ nào thì không đòi.
+- `web_page`, ở bước viết code: engine tự mở trang ở 375, 768, 1280px và từ chối khi chữ có dấu bị chắp bằng font khác, trang tràn ngang hoặc nội dung bị cắt ở mép, biểu đồ bị cắt, chữ có độ tương phản dưới 4.5:1 (chữ lớn 3:1), trang trống hoặc lỗi JavaScript. Ảnh lưu ở `.pxh/runs/<run>-so-hinh/trang-<cỡ>.png`.
+
+`web_page` chỉ gắn khi làm trang mới hoặc làm lại cả trang, project là trang tĩnh, Vite hoặc còn trống, và máy có Node 22 cùng Edge hoặc Chrome. Trường hợp khác (Next.js, Laravel, sửa giao diện đang có) thì chỉ gợi ý chạy `pxh engine shot trang --url`. Check không bấm nút, không xét chữ nằm trên ảnh hay nền chuyển màu và không chấm được đẹp xấu.
 
 ### Phần bắt buộc khi làm game
 Khi đề là làm game mới, thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Đề chỉ nhắc tới nhân vật hay cảnh khi làm việc khác (lưu tiến độ, cài đặt, menu, thanh máu) thì không gắn. Bước này không khai báo xong bằng lời được. Riêng `skills_read` gắn vào bước lập kế hoạch.

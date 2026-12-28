@@ -8,7 +8,7 @@ import { createServer as probe } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import { inflateSync } from 'node:zlib'
 
-const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk }
+const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk, page }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const stop = []
 const begin = Date.now()
@@ -88,8 +88,9 @@ async function openGame() {
     }
     throw Error('Vite không khởi động được: ' + log.slice(-600))
   }
-  const base = resolve([o.root, join(o.root, 'dist'), join(o.root, 'build'), join(o.root, 'public')].find((d) => existsSync(join(d, 'index.html'))) ?? '')
-  if (!existsSync(join(base, 'index.html'))) throw Error('không thấy index.html hay Vite ở gốc project: tự chạy game rồi thêm `--url http://localhost:<cổng>`')
+  const first = o.page && o.path ? decodeURIComponent(o.path.split(/[?#]/)[0]) || 'index.html' : 'index.html'
+  const base = resolve([o.root, join(o.root, 'dist'), join(o.root, 'build'), join(o.root, 'public')].find((d) => existsSync(join(d, first))) ?? '')
+  if (!existsSync(join(base, first))) throw Error('không thấy ' + first + ' hay Vite ở gốc project: tự chạy server của project rồi thêm `--url http://localhost:<cổng>`')
   const server = createServer((q, r) => {
     let f
     try { f = resolve(join(base, decodeURIComponent(new URL(q.url, 'http://x').pathname))) } catch { return r.writeHead(400).end() }
@@ -206,6 +207,7 @@ async function main(base, turn) {
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false })
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${meter})()` })
   const js = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value
+  if (o.page) return (await import('./check-page.mjs')).checkPage({ send, on, js, url, dir: o.page, step })
   const mouse = (type, x, y, buttons = 0) => send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
   const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y, 1); await mouse('mouseReleased', x, y) }
   const settle = async (max) => { const end = Date.now() + max; do await wait(200); while (Date.now() < end && Date.now() - quiet < 2000) }

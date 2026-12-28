@@ -1,7 +1,7 @@
 ---
 name: web-design
 description: >-
-  Chọn và dùng công cụ thiết kế giao diện web: Hallmark cho trang web mới (landing page, trang giới thiệu, website), UI UX Pro Max cho dashboard, trang quản trị, ứng dụng và giao diện đang có; kiểm font đủ dấu tiếng Việt, tự soi lỗi, phần dự phòng khi chưa cài công cụ nào. Dùng khi làm trang web mới, làm lại hoặc chỉnh giao diện.
+  Chọn và dùng công cụ thiết kế giao diện web: Hallmark cho trang web mới (landing page, trang giới thiệu, website), UI UX Pro Max cho dashboard, trang quản trị, ứng dụng và giao diện đang có; engine tự mở trang tìm chữ vỡ dấu tiếng Việt, tràn ngang, chữ khó đọc; phần dự phòng khi chưa cài công cụ nào. Dùng khi làm trang web mới, làm lại hoặc chỉnh giao diện.
 ---
 
 # Thiết kế giao diện: Hallmark hay UI UX Pro Max
@@ -22,7 +22,7 @@ Website vừa có trang giới thiệu vừa có phần quản trị: Hallmark l
 
 ## 2. Đã cài chưa
 
-Tìm `SKILL.md` trong thư mục `hallmark` hoặc `ui-ux-pro-max` ở `.claude/skills`, `.agents/skills`, `.cursor/skills` của project, rồi của thư mục người dùng. Có mà công cụ AI không tự nhận thì mở thẳng file `SKILL.md` đó và làm theo.
+Chạy `pxh skills show hallmark` hoặc `pxh skills show ui-ux-pro-max`: đã cài thì lệnh in thư mục và nội dung để làm theo. **Đã cài sẵn thì dùng luôn**: câu "không cài thêm phần mềm" chỉ cấm cài mới, không cấm dùng thứ đã có. Có đúng một công cụ thì dùng công cụ đó, không cần hỏi cài công cụ kia.
 
 Chưa cài: đây là mã của bên thứ ba, tải từ mạng. **Chờ người dùng đồng ý rồi mới cài.** Gộp câu hỏi cài với các câu hỏi ở mục 3 vào một tin nhắn.
 
@@ -32,7 +32,7 @@ Chưa cài: đây là mã của bên thứ ba, tải từ mạng. **Chờ ngư�
   - GitHub CLI: `gh skill install nextlevelbuilder/ui-ux-pro-max-skill ui-ux-pro-max --agent claude-code --scope project`, đổi `--agent` theo công cụ đang dùng.
   - npm: `npm install -g ui-ux-pro-max-cli` rồi `uipro init --ai <agent>` trong project.
 
-Người dùng không cài: dùng công cụ còn lại nếu đã có, không thì làm theo mục 6. Không dừng việc chỉ vì thiếu công cụ.
+Người dùng không cài: làm theo mục 6. Không dừng việc chỉ vì thiếu công cụ.
 
 ## 3. Dùng Hallmark
 
@@ -56,42 +56,11 @@ Người dùng không cài: dùng công cụ còn lại nếu đã có, không t
 
 ## 5. Kiểm tra trước khi báo xong
 
-1. **Dấu tiếng Việt.** Lưu script dưới đây vào `tools/check-vn-fonts.mjs` rồi chạy `node tools/check-vn-fonts.mjs <file hoặc thư mục>` (cần mạng; mã thoát 1 khi thiếu). Font thiếu dấu không báo lỗi gì: trình duyệt lấy font khác cho riêng chữ có dấu nên một từ có hai kiểu chữ.
-
-```js
-// file: check-vn-fonts.mjs
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-
-const SKIP = new Set(['node_modules', '.git', '.next', '.hallmark', 'dist', 'build'])
-const files = (p) => (statSync(p).isFile() ? [p] : readdirSync(p, { withFileTypes: true }).filter((e) => !SKIP.has(e.name)).flatMap((e) => (e.isDirectory() ? files(join(p, e.name)) : /\.(html?|css|scss|[cm]?[jt]sx?|vue|svelte|astro|php|md)$/i.test(e.name) ? [join(p, e.name)] : [])))
-const google = new Set(), next = [], other = new Set()
-for (const f of process.argv.slice(2).flatMap(files)) {
-  const s = readFileSync(f, 'utf8').replace(/&amp;/g, '&')
-  for (const [url] of s.matchAll(/fonts\.googleapis\.com\/css2?\?[^"'`)\s>]+/g)) for (const [, v] of url.matchAll(/[?&]family=([^&]+)/g)) for (const one of v.split('|')) google.add(one)
-  if (/next\/font\/google/.test(s)) for (const [, list] of s.matchAll(/subsets\s*:\s*\[([^\]]*)\]/g)) next.push([f, /vietnamese/.test(list)])
-  for (const [host] of s.matchAll(/api\.fontshare\.com|use\.typekit\.net|fonts\.bunny\.net/g)) other.add(host)
-  if (/@font-face/.test(s)) other.add('@font-face trong ' + f)
-}
-let bad = 0
-const say = (ok, text) => { if (!ok) bad++; console.log((ok ? 'ĐỦ    ' : 'THIẾU ') + text) }
-for (const [f, ok] of next) say(ok, `next/font trong ${f}${ok ? '' : ": thêm 'vietnamese' vào subsets"}`)
-await Promise.all([...google].map(async (family) => {
-  const name = decodeURIComponent(family.split(':')[0].replace(/\+/g, ' '))
-  try {
-    // Google chỉ chia theo bộ chữ khi trình duyệt đủ mới.
-    const r = await fetch('https://fonts.googleapis.com/css2?family=' + family, { headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36' }, signal: AbortSignal.timeout(15000) })
-    say(r.ok && /U\+1EA0/i.test(await r.text()), name + (r.ok ? '' : ` (Google trả ${r.status}: sai tên hoặc sai độ đậm)`))
-  } catch (e) { say(false, `${name} (chưa kiểm được: ${e.message})`) }
-}))
-for (const o of other) console.log('TỰ XEM ' + o + ': mở trang, soi chữ "Ế Ộ Ữ Ặ đ ơ ư"')
-if (!google.size && !next.length && !other.size) console.log('Không thấy font tải về: trang dùng font của máy')
-process.exit(bad ? 1 : 0)
-```
-
+1. **Để engine mở trang:** `pxh engine shot trang`. Trang không phải `index.html` thì thêm `--path <file>.html`; trang cần server riêng thì chạy server rồi thêm `--url http://localhost:<cổng>/<đường dẫn>`. Engine mở ở 375, 768, 1280px, chụp ảnh và báo: chữ vỡ dấu tiếng Việt, tràn ngang, biểu đồ bị cắt, chữ khó đọc, lỗi JavaScript. Cần Node 22 và Edge hoặc Chrome.
+   - Font thiếu dấu không báo lỗi gì: trình duyệt lấy font khác cho riêng chữ có dấu nên một từ có hai kiểu chữ. **Georgia, Karla và nhiều font đẹp khác bị lỗi này.** Font đủ dấu: Be Vietnam Pro, Lora, Playfair Display, Source Serif 4, Inter; có sẵn trong Windows: Cambria, Segoe UI.
 2. `<html lang="vi">`; tiêu đề lớn `line-height` từ 1.15 và không bị `overflow: hidden` cắt, nếu không dấu của "Ế", "Ộ", "Ặ" sẽ mất.
 3. Đã cài Hallmark thì soi lỗi cho cả trang làm bằng công cụ kia: `node <thư mục hallmark>/scripts/sloplint.mjs <file> --render`, thêm `--scope app` với dashboard và ứng dụng. Trang không do Hallmark làm thì bỏ qua lỗi số 20 (thiếu dòng ghi chú riêng của Hallmark ở đầu CSS); chỉ sửa lỗi trong phần được giao.
-4. Mở trang ở 375, 768 và 1280 px, **xem ảnh chụp**: không cuộn ngang, nút chính thấy ngay, bấm được bằng bàn phím, console không lỗi. Không mở được trình duyệt thì nói rõ là chưa xem.
+4. **Mở ảnh engine chụp ra xem**: nút chính thấy ngay, chữ trên ảnh nền đọc được, khoảng trống không lệch. Không mở được trình duyệt thì nói rõ là chưa xem.
 5. Bấm thử nút chính và form. Form chưa nối server thì không được hiện "gửi thành công".
 
 ## 6. Dự phòng khi không có công cụ nào

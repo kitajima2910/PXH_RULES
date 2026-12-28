@@ -152,6 +152,7 @@ fn scoped_files(checks: &[Check]) -> Option<Vec<&str>> {
             Check::FileExists { path }
             | Check::FileContains { path, .. }
             | Check::PlanFile { path } => Some(path.as_str()),
+            Check::GameBrief { .. } => Some(crate::engine::brief::FILE),
             _ => None,
         })
         .collect()

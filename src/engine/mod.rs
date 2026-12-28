@@ -9,6 +9,7 @@
 
 pub mod baseline;
 pub mod bench;
+pub mod brief;
 pub mod cli;
 pub mod context;
 pub mod exec;

@@ -18,6 +18,7 @@ use crate::engine::verify::safe_join;
 
 const SCRIPT: &str = include_str!("measure-game.mjs");
 const PAGE_SCRIPT: &str = include_str!("check-page.mjs");
+const LOOP_SCRIPT: &str = include_str!("check-loop.mjs");
 /// Thường mất 10-30 giây. Ngắn hơn giới hạn 2 phút của tool chạy lệnh trong agent.
 const TIMEOUT: Duration = Duration::from_secs(110);
 const RECORD: &str = "do.json";
@@ -149,6 +150,7 @@ pub fn open(
     let (script, out) = (work.join("do-game.mjs"), work.join("ket-qua.json"));
     fs::write(&script, SCRIPT).map_err(io)?;
     fs::write(work.join("check-page.mjs"), PAGE_SCRIPT).map_err(io)?;
+    fs::write(work.join("check-loop.mjs"), LOOP_SCRIPT).map_err(io)?;
     let _ = fs::remove_file(&out);
     let mut options = json!({
         "root": full(root), "browser": browser, "work": full(&work), "out": full(&out),

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::baseline::{failing_names, line_hashes};
+use crate::engine::brief;
 use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_timeout};
 use crate::engine::game;
 use crate::engine::house;
@@ -74,6 +75,14 @@ pub enum Check {
     HouseClosed {
         dir: String,
     },
+    /// Bản tóm tắt game đủ mục; `stage` là chặng mà dòng `Chặng` phải ghi, rỗng thì không xét.
+    GameBrief {
+        stage: String,
+    },
+    /// Engine tự chơi một vòng: màn hình mở đầu, vào chơi, thắng, thua, chơi lại.
+    GameLoop {
+        dir: String,
+    },
     /// Engine tự mở trang ở ba cỡ màn hình để tìm chữ vỡ dấu, tràn ngang, hình bị cắt, chữ khó đọc.
     WebPage {
         dir: String,
@@ -120,6 +129,8 @@ impl Check {
             | Check::GameTriangles { .. }
             | Check::HouseClosed { .. }
             | Check::WebPage { .. }
+            | Check::GameBrief { .. }
+            | Check::GameLoop { .. }
             | Check::SkillsRead { .. } => false,
         }
     }
@@ -133,6 +144,8 @@ impl Check {
                 | Check::GameTriangles { .. }
                 | Check::HouseClosed { .. }
                 | Check::WebPage { .. }
+                | Check::GameBrief { .. }
+                | Check::GameLoop { .. }
         )
     }
 
@@ -148,6 +161,8 @@ impl Check {
             Check::GameTriangles { max, .. } => format!("game_triangles:{max}"),
             Check::HouseClosed { .. } => "house_closed".into(),
             Check::WebPage { .. } => "web_page".into(),
+            Check::GameBrief { .. } => "game_brief".into(),
+            Check::GameLoop { .. } => "game_loop".into(),
             Check::SkillsRead { ids, .. } => format!("skills_read:{}", ids.join(",")),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
         }
@@ -407,6 +422,15 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             Err(problems) => listed_evidence(check, problems, ""),
         },
         Check::HouseClosed { dir } => match house::check(project_root, dir) {
+            Ok(good) => listed_evidence(check, vec![], &good),
+            Err(problems) => listed_evidence(check, problems, ""),
+        },
+        Check::GameBrief { stage } => listed_evidence(
+            check,
+            brief::problems(project_root, stage),
+            "bản tóm tắt game đủ mục; engine không biết ý tưởng có hay không",
+        ),
+        Check::GameLoop { dir } => match brief::check_loop(project_root, dir) {
             Ok(good) => listed_evidence(check, vec![], &good),
             Err(problems) => listed_evidence(check, problems, ""),
         },

@@ -858,8 +858,27 @@ fn complexity(lower: &str, tokens: &[String], domain_count: usize) -> u8 {
     c.min(10) as u8
 }
 
+/// "Đồng ý, làm tiếp phần hình": lời đồng ý ở đầu câu không phải là việc được giao.
+fn after_agreement(lower: &str) -> &str {
+    let Some((head, rest)) = lower.split_once(',') else {
+        return lower;
+    };
+    let words = tokenize(head);
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    let agrees = has(&["ok", "oke", "okay", "ừ", "duyệt", "yes"])
+        || ["đồng ý", "được rồi", "dong y", "duoc roi"]
+            .iter()
+            .any(|a| words.join(" ").contains(a));
+    if agrees && words.len() <= 5 && !has(&["không", "chưa", "not"]) && !rest.trim().is_empty() {
+        rest.trim()
+    } else {
+        lower
+    }
+}
+
 pub fn classify(prompt: &str, project_type: &str) -> Classification {
     let lower = prompt.trim().to_lowercase();
+    let lower = after_agreement(&lower).to_string();
     let tokens = tokenize(&lower);
 
     // "thay vì" không phải động từ "thay".

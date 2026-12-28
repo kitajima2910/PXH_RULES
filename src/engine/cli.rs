@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use clap::Subcommand;
 
+use crate::engine::brief;
 use crate::engine::context::{compile, large_note, render as render_context, DEFAULT_TOKEN_BUDGET};
 use crate::engine::game;
 use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
@@ -96,9 +97,10 @@ pub enum EngineAction {
     },
     /// Mở game web bằng trình duyệt chạy ẩn để chụp và đếm tam giác tính cả bóng đổ: `hien-tai` và
     /// `blender` để so hai bản hình, `do` để đi một vòng tìm khung nặng nhất. `trang` để mở trang web ở
-    /// ba cỡ màn hình, tìm chữ vỡ dấu, tràn ngang, hình bị cắt, chữ khó đọc
+    /// ba cỡ màn hình, tìm chữ vỡ dấu, tràn ngang, hình bị cắt, chữ khó đọc. `vong-choi` để chơi thử một
+    /// vòng game: màn hình mở đầu, thắng, thua, chơi lại
     Shot {
-        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES, page::PAGE])]
+        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES, page::PAGE, brief::LOOP])]
         name: String,
         /// Phần thêm vào địa chỉ game, ví dụ "?goc=nha"
         #[arg(long, allow_hyphen_values = true)]
@@ -938,11 +940,22 @@ pub fn handle_engine(
                         .map_err(PxhError::Validation)?;
                 return Ok(page::describe(&url, &dir, &problems));
             }
+            if name == brief::LOOP {
+                let (at, problems) = brief::play(project_root, &dir, url.as_deref())
+                    .map_err(PxhError::Validation)?;
+                return Ok(brief::describe(&at, &dir, &problems));
+            }
             let m = shot::measure(project_root, &dir, &name, path.as_deref(), url.as_deref())
                 .map_err(PxhError::Validation)?;
             let mut text = shot::describe(&m);
             if name != shot::TRIANGLES {
                 text.push_str(&format!("\nĐã chụp: {dir}/{name}.png. Mở ảnh ra xem."));
+                if project_root.join(brief::REFERENCE).is_file() {
+                    text.push_str(&format!(
+                        " Mở cả ảnh chuẩn {} rồi nêu tối đa 3 chỗ lệch nhất để sửa lượt này.",
+                        brief::REFERENCE
+                    ));
+                }
             }
             Ok(text)
         }

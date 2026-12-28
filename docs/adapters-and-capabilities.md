@@ -64,8 +64,23 @@ Việc thiết kế giao diện web được gắn thêm hai check (không gắn
 
 `web_page` chỉ gắn khi làm trang mới hoặc làm lại cả trang, project là trang tĩnh, Vite hoặc còn trống, và máy có Node 22 cùng Edge hoặc Chrome. Trường hợp khác (Next.js, Laravel, sửa giao diện đang có) thì chỉ gợi ý chạy `pxh engine shot trang --url`. Check không bấm nút, không xét chữ nằm trên ảnh hay nền chuyển màu và không chấm được đẹp xấu.
 
+### Game mới: hai chặng
+Đề bảo làm cả game trong project chưa có mã nguồn thì `pxh engine plan` chia hai chặng và ghi chặng vào `GAME_BRIEF.md`, nên phiên sau hay model khác vẫn biết đang ở đâu.
+
+| Chặng | Làm gì | Check |
+| :--- | :--- | :--- |
+| Khối xám | Tóm tắt game một trang, hỏi tối đa 4 câu, làm khối xám chơi được trọn vòng rồi **dừng** cho người dùng chơi thử | `game_brief`, `game_loop` |
+| Hoàn thiện | Bắt đầu khi người dùng trả lời `làm tiếp phần hình và tiếng` | thêm các check hình và tiếng ở mục dưới |
+
+- `game_brief`: đủ 9 dòng (ý tưởng, nền tảng, điều khiển, số người chơi, vòng chơi, thắng khi, thua khi, phong cách hình, chặng).
+- `game_loop`: engine tự mở game web, bấm bắt đầu, để bot của game chơi tới lúc thắng và thua, rồi bấm chơi lại. Engine tin trạng thái game tự khai báo, chỉ từ chối ván kết thúc dưới 1,5 giây; không biết game có vui hay không.
+- Ghi "làm luôn", "không hỏi lại" trong đề thì gộp một lượt, không dừng.
+- `GAME_REFERENCE.png` ở gốc project là ảnh chuẩn cho phần hình. Engine nhắc AI so và chỉ sửa tối đa 3 chỗ mỗi lượt, không tự chấm được ảnh giống hay chưa.
+
+Project đã có mã nguồn mà chưa có `GAME_BRIEF.md` thì giữ cách làm cũ. Godot, Unity, Unreal cũng có hai chặng nhưng engine không tự chơi thử.
+
 ### Phần bắt buộc khi làm game
-Khi đề là làm game mới, thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Đề chỉ nhắc tới nhân vật hay cảnh khi làm việc khác (lưu tiến độ, cài đặt, menu, thanh máu) thì không gắn. Bước này không khai báo xong bằng lời được. Riêng `skills_read` gắn vào bước lập kế hoạch.
+Khi game mới ở chặng hoàn thiện, hoặc đề là thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Đề chỉ nhắc tới nhân vật hay cảnh khi làm việc khác (lưu tiến độ, cài đặt, menu, thanh máu) thì không gắn. Bước này không khai báo xong bằng lời được. Riêng `skills_read` gắn vào bước lập kế hoạch.
 - `game_audio`: có ít nhất 4 file `.mp3` thật, khác nhau, và mã của game có nạp chúng. Không gắn khi project đã dùng `.ogg`, `.wav`, `.m4a`.
 - `skills_read`: chỉ với hình 3D. Phải mở `free-3d-assets` (và `game-trees` khi đề có cây, rừng) bằng `pxh skills show` trước khi viết code. Bước này chỉ tính là attested, vì mở ra không có nghĩa là làm theo.
 - `house_closed`: đề có ngôi nhà (không phải nhà đổ nát) và máy có Blender. Engine tự chạy Blender trên file GLB nhà mà game nạp; mái hở khỏi tường hay thiếu tường thì không đạt.

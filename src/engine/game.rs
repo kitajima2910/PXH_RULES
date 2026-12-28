@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::engine::brief::{self, Stage};
 use crate::engine::fingerprint::list;
 use crate::engine::intent::Classification;
 use crate::engine::plan::{is_write_step, Task};
@@ -240,6 +241,10 @@ pub struct Needs {
     pub house: bool,
     /// Skill phải mở trước khi thiết kế.
     pub skills: Vec<&'static str>,
+    /// Chặng của game mới; `None` khi chỉ thêm vào game đang có.
+    pub stage: Option<Stage>,
+    /// Engine tự chơi thử được một vòng.
+    pub plays: bool,
 }
 
 /// Mức người dùng nêu trong đề: "500 nghìn tam giác", "tối đa 400.000 tam giác", "500k triangles".
@@ -348,6 +353,9 @@ fn has_dep(pkg: &Value, names: &[&str]) -> bool {
 /// Trang web dùng three.js (showroom, trang giới thiệu) cũng được nhận là loại `game`, nên cần thêm
 /// dấu hiệu trước khi đòi âm thanh.
 fn is_game(prompt: &str, project_type: &str, root: &Path, pkg: &Value) -> bool {
+    if root.join(brief::FILE).is_file() {
+        return true;
+    }
     let says = |t: &str| find(&padded(t), &["game", "trò chơi"]).is_some();
     match read_json(&root.join(".pxh/config.json"))["projectType"].as_str() {
         Some("game") => return true,
@@ -392,9 +400,24 @@ pub fn needs(
     }
     let pkg = read_json(&root.join("package.json"));
     let whole = whole_game(&p);
-    let looks = whole || asks_for(prompt, LOOKS);
+    let stage = brief::stage(root, &p, whole);
+    if whole && stage.is_none() && project_type == "tools" {
+        // "làm game theo hai chặng" gửi cho một công cụ dòng lệnh: đó là tính năng, không phải game.
+        return Needs::default();
+    }
+    let looks = whole || stage == Some(Stage::Finish) || asks_for(prompt, LOOKS);
     if !(looks || asks_for(prompt, PLAY)) || !is_game(&p, project_type, root, &pkg) {
         return Needs::default();
+    }
+    let plays = stage.is_some() && runs_in_browser(&p, root) && can_measure();
+    if stage == Some(Stage::Grey) {
+        // Hình và tiếng để chặng sau: luật chơi dở thì làm đẹp cũng không cứu được.
+        return Needs {
+            stage,
+            plays,
+            skills: vec!["web-game-gameplay"],
+            ..Needs::default()
+        };
     }
     // Project đang dùng định dạng khác thì giữ nguyên, không bắt đổi sang mp3.
     let other_format = list(root)
@@ -431,6 +454,8 @@ pub fn needs(
             .filter(|_| measured),
         house: blender && shows && find(&p, HOUSES).is_some() && find(&p, OPEN_HOUSES).is_none(),
         skills,
+        stage,
+        plays,
     }
 }
 
@@ -444,6 +469,9 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
     let Some(write) = tasks.iter().position(|t| is_write_step(&t.title)) else {
         return;
     };
+    if let Some(stage) = needs.stage {
+        brief::apply(tasks, stage, needs.plays, &compare_dir(run));
+    }
     if !needs.skills.is_empty() {
         // Đọc ở bước lập kế hoạch: tới lúc viết code thì đã chọn tự dựng hình khối.
         let at = tasks[..write]
@@ -456,7 +484,15 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
             .iter()
             .map(|id| format!("`pxh skills show {id}`"))
             .collect();
-        t.acceptance.push(format!("BẮT BUỘC đọc trước khi thiết kế: {}. Chọn nguồn model theo đó rồi mới viết code: cây, nhân vật, nhà KHÔNG tự ghép từ nón, cầu, hộp", cmds.join(" và ")));
+        let how = if needs.stage == Some(Stage::Grey) {
+            "Làm theo mục 1 (hai chặng, trạng thái và bot để engine chơi thử)"
+        } else {
+            "Chọn nguồn model theo đó rồi mới viết code: cây, nhân vật, nhà KHÔNG tự ghép từ nón, cầu, hộp"
+        };
+        t.acceptance.push(format!(
+            "BẮT BUỘC đọc trước khi thiết kế: {}. {how}",
+            cmds.join(" và ")
+        ));
         t.checks.push(Check::SkillsRead {
             run: run.into(),
             ids: needs.skills.iter().map(|s| s.to_string()).collect(),
@@ -649,20 +685,33 @@ mod tests {
         for p in [
             "Dựng cảnh rừng tả thực cho nhân vật đi dạo",
             "thêm kẻ địch mới biết đuổi theo người chơi",
-            "làm một con game 3D bắn zombie",
+            "làm một con game 3D bắn zombie, cứ làm luôn",
             "add a new enemy character",
         ] {
             assert_eq!(ask(&d, p), (true, true), "{p}");
         }
         // Chưa có project vẫn nhận ra là làm game.
         let empty = project("");
-        assert_eq!(ask(&empty, "tạo game Three.js bắn súng 3D"), (true, true));
-        assert_eq!(ask(&empty, "tao mot game ban sung 3d"), (true, true));
+        assert_eq!(
+            ask(&empty, "tạo game Three.js bắn súng 3D, làm luôn"),
+            (true, true)
+        );
+        assert_eq!(
+            ask(&empty, "tao mot game ban sung 3d, khong can hoi"),
+            (true, true)
+        );
         // Cách chơi mới không có hình mới; game 2D không dùng Blender.
         assert_eq!(ask(&d, "thêm vật phẩm hồi máu"), (true, false));
         let phaser = project(r#"{"dependencies":{"phaser":"3"}}"#);
         assert_eq!(ask(&phaser, "thêm màn chơi trong hang"), (true, false));
-        assert_eq!(ask(&empty, "tạo game 2D xếp hình"), (true, false));
+        assert_eq!(ask(&empty, "tạo game 2D xếp hình, làm luôn"), (true, false));
+        // Không bảo làm luôn: khối xám trước, chưa đòi hình và tiếng.
+        assert_eq!(ask(&empty, "tạo game Three.js bắn súng 3D"), (false, false));
+        // Công cụ dòng lệnh có tính năng nói về game.
+        let tool = project("");
+        fs::write(tool.join("Cargo.toml"), "[package]").unwrap();
+        fs::write(tool.join("main.rs"), "").unwrap();
+        assert_eq!(ask(&tool, "làm game theo hai chặng"), (false, false));
     }
 
     #[test]
@@ -687,7 +736,7 @@ mod tests {
             "Lưu tiến độ. Thêm hai kẻ địch và một boss",
             "them nhan vat moi va luu tien do",
             "add a cave scene with a pause button",
-            "làm game 3D trong rừng có lưu tiến độ và cài đặt",
+            "làm luôn game 3D trong rừng có lưu tiến độ và cài đặt",
         ] {
             assert_eq!(ask(&d, p), (true, true), "{p}");
         }
@@ -765,6 +814,7 @@ mod tests {
             triangles: Some(300_000),
             house: true,
             skills: vec!["free-3d-assets"],
+            ..Needs::default()
         };
         apply(&mut tasks, &Needs::default(), "r1");
         assert_eq!(tasks.len(), plain.len());

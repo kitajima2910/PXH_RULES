@@ -10,11 +10,47 @@ Hình ảnh theo `threejs-game-artist`, model theo `free-3d-assets`, hiệu ứn
 
 ## 1. Thứ tự làm
 
+**Hai chặng.** Game mới dừng sau mốc 1 cho người dùng chơi thử; họ trả lời `làm tiếp phần hình và tiếng` thì mới sang mốc 2. Họ bảo "làm luôn" thì không dừng, nhưng vẫn làm khối xám chơi được trước.
+
+Trước khi viết code, ghi `GAME_BRIEF.md` ở gốc project. Hỏi một lần, tối đa 4 câu, chỉ hỏi điều đề chưa nói:
+
+```md
+- Ý tưởng: dắt vịt qua đường, càng đi càng đông xe
+- Nền tảng: web, chơi được trên điện thoại
+- Điều khiển: vuốt hoặc phím mũi tên
+- Số người chơi: 1
+- Vòng chơi: qua đường → nhặt thóc → mở vịt mới → đường khó hơn
+- Thắng khi: đưa đủ 5 vịt về hồ
+- Thua khi: bị xe đụng 3 lần
+- Phong cách hình: hoạt hình 3D, nắng chiều (AI chọn)
+- Chặng: khối xám
+```
+
+**Để engine chơi thử** (`pxh engine shot vong-choi`): game khai báo màn hình đang ở đâu, và có bot tự bấm phím.
+
+```js
+// file: flow.js
+const states = ['mo-dau', 'choi', 'thang', 'thua']
+/** Gọi mỗi khi đổi màn hình. */
+export function setScreen(name) {
+  if (!states.includes(name)) throw Error('màn hình lạ: ' + name)
+  document.documentElement.dataset.game = name
+}
+/** 'thang', 'thua' hoặc null: ván này để bot chơi. Bot trả về cùng loại lệnh với bàn phím, không sửa điểm hay máu. */
+export const botGoal = () => new URLSearchParams(location.search).get('bot')
+```
+
+Bot bắt đầu sau khi bấm nút chơi như người thật, xong trong 30 giây. Trò chơi mãi không có thắng thì ghi `Thắng khi: không có`.
+
+**Mỗi lượt sửa chỉ 3 chỗ quan trọng nhất**, xong chụp hoặc chơi lại rồi mới chọn 3 chỗ tiếp. Danh sách dài hơn thì ghi lại, không làm hết một lượt.
+
+**Phần hình đi theo ảnh chuẩn `GAME_REFERENCE.png`** ở gốc project: ảnh mẫu người dùng đưa, hoặc ảnh chụp game mà họ đã ưng. Làm đẹp một góc cảnh trước, chụp bằng `pxh engine shot hien-tai`, so với ảnh chuẩn theo thứ tự: ánh sáng và bóng, sương mù và chiều sâu, bảng màu, chất liệu, rồi mới tới chi tiết. Đạt rồi mới áp dụng cho cả game.
+
 Mỗi mốc có **cổng**; chưa đạt thì chưa sang mốc sau. Cảm giác chơi phải do người thật duyệt, test không đo được.
 
 | Mốc | Cổng |
 |---|---|
-| 1. Khối xám: đi, đánh, thua, thắng, chơi lại | Bot thắng; người chơi 10 phút thấy đã tay |
+| 1. Khối xám: mở đầu, đi, đánh, thua, thắng, chơi lại | `pxh engine shot vong-choi` đạt; người chơi 10 phút thấy đã tay |
 | 2. Phong cách hình: đưa ra 2–3 bản cùng một cảnh để chọn | Người dùng chọn; đạt ngân sách khung hình |
 | 3. Nhân vật và hoạt ảnh thật | Đánh vẫn đã tay như khối xám; vũ khí tới đích đúng lúc luật tính trúng |
 | 4. Trọn màn chơi | Bot đi hết nhiều lần liên tiếp, không kẹt |

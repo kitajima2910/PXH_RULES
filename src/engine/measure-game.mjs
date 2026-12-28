@@ -8,7 +8,7 @@ import { createServer as probe } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import { inflateSync } from 'node:zlib'
 
-const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk, page }
+const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk, page, bots, dir }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const stop = []
 const begin = Date.now()
@@ -177,6 +177,7 @@ function grid(png) {
 }
 
 async function main(base, turn) {
+  if (o.bots) return (await import('./check-loop.mjs')).checkLoop({ openBrowser, base, turn, bots: o.bots, dir: o.dir, step })
   step('mở trình duyệt')
   const { send, on } = await openBrowser(turn)
   const url = new URL(o.path || '', base).href

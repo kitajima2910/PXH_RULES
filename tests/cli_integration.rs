@@ -2967,6 +2967,70 @@ fn test_page_check_finds_what_a_person_would_see() {
     }
 }
 
+/// Chơi thử một vòng: game đúng thì đạt, mỗi kiểu thiếu một lời báo.
+#[test]
+#[ignore = "cần Node 22 và Edge hoặc Chrome"]
+fn test_game_loop_is_really_played() {
+    use pxh::engine::brief;
+    // Bot giữ phím mũi tên phải tới đích (thắng) hoặc trái xuống hố (thua), qua cùng lớp phím của người chơi.
+    const GAME: &str = r#"<!doctype html><meta charset=utf-8><body><button id=h>Cách chơi</button><button id=b>Bắt đầu</button><script>
+const root=document.documentElement,bot=new URLSearchParams(location.search).get('bot');let x,key={}
+const to=(s)=>{root.dataset.game=s;b.hidden=s=='choi';b.textContent=s=='mo-dau'?'Bắt đầu':'Chơi lại'}
+onkeydown=(e)=>key[e.code]=1;onkeyup=(e)=>key[e.code]=0
+b.onclick=()=>{x=0;key={};to('choi');if(bot)setTimeout(()=>dispatchEvent(new KeyboardEvent('keydown',{code:bot=='thang'?'ArrowRight':'ArrowLeft'})),50)}
+setInterval(()=>{if(root.dataset.game!='choi')return;x+=(key.ArrowRight?1:0)-(key.ArrowLeft?1:0);if(x>120)to('thang');if(x<-120)to('thua')},16)
+to('mo-dau')</script>"#;
+    let brief_md = "- Thắng khi: tới đích\n- Thua khi: rơi\n";
+    let cases = [
+        ("dung", GAME.to_string(), brief_md, vec![]),
+        (
+            "khong-khai-bao",
+            "<!doctype html><p>game".into(),
+            brief_md,
+            vec!["chưa khai báo trạng thái"],
+        ),
+        (
+            "gan-thang",
+            GAME.replace("if(bot)setTimeout", "if(bot)return to(bot);setTimeout"),
+            brief_md,
+            vec!["chưa tới 1,5 giây"],
+        ),
+        (
+            "khong-choi-lai",
+            GAME.replace("b.hidden=s=='choi'", "b.hidden=s!='mo-dau'"),
+            brief_md,
+            vec!["không chơi lại được"],
+        ),
+        (
+            "vao-thang",
+            GAME.replace("to('mo-dau')</", "b.click()</"),
+            brief_md,
+            vec!["chưa có màn hình mở đầu"],
+        ),
+        (
+            "choi-mai",
+            GAME.replace("if(x>120)to('thang')", ""),
+            "- Thắng khi: không có\n- Thua khi: rơi\n",
+            vec![],
+        ),
+    ];
+    for pair in cases.chunks(2) {
+        std::thread::scope(|s| {
+            for (name, page, text, want) in pair {
+                s.spawn(move || {
+                    let proj = TempDir::new(&format!("pxh-loop-{name}"));
+                    fs::write(proj.0.join("index.html"), page).unwrap();
+                    fs::write(proj.0.join(brief::FILE), text).unwrap();
+                    let (_, l) = brief::play(&proj.0, ".pxh/runs/r1-so-hinh", None).unwrap();
+                    let all = l.join("\n");
+                    assert_eq!(l.is_empty(), want.is_empty(), "{name}: {all}");
+                    assert!(want.iter().all(|w| all.contains(w)), "{name}: {all}");
+                });
+            }
+        });
+    }
+}
+
 /// Trang treo ở lần mở đầu thì tự mở lại; treo mãi thì phải nói kẹt ở bước nào.
 #[test]
 #[ignore = "cần Node 22 và Edge hoặc Chrome"]

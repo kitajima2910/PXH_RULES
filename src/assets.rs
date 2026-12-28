@@ -189,6 +189,10 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         include_str!("../core/skills/temp-cleanup/SKILL.md"),
     ),
     (
+        "web-design",
+        include_str!("../core/skills/web-design/SKILL.md"),
+    ),
+    (
         "game-bots",
         include_str!("../core/skills/game-bots/SKILL.md"),
     ),

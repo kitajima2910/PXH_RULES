@@ -35,7 +35,7 @@ fn text(p: &Path) -> String {
     p.to_string_lossy().to_string()
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 

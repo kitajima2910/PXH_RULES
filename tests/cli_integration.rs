@@ -273,6 +273,7 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "scene-clarity",
         "multiplayer-rooms",
         "temp-cleanup",
+        "web-design",
         "game-bots",
         "character-animation",
         "game-landing-page",
@@ -513,6 +514,15 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
             &["gối gập ngược", "const LOWER", "chân khớp đất ở"][..],
         ),
         ("free-3d-assets", &["tests/credits.test.mjs"][..]),
+        (
+            "web-design",
+            &[
+                "chỉ một công cụ dẫn dắt",
+                "Chờ người dùng đồng ý rồi mới cài",
+                "file: check-vn-fonts.mjs",
+                "## 6. Dự phòng",
+            ][..],
+        ),
         (
             "temp-cleanup",
             &[

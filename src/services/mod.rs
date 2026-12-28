@@ -8,3 +8,4 @@ pub mod runner_select;
 pub mod skill_pick;
 pub mod skills;
 pub mod tools;
+pub mod web_design;

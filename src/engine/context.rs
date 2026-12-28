@@ -13,6 +13,7 @@ use crate::engine::symbols::{self, Symbols};
 use crate::engine::words::count_terms;
 use crate::services::skill_pick;
 use crate::services::skills::DiscoveredSkill;
+use crate::services::web_design;
 
 pub const DEFAULT_TOKEN_BUDGET: usize = 6000;
 const MAX_FILES_SCANNED: usize = 4000;
@@ -949,7 +950,7 @@ pub fn compile(
     // Skill khác: chỉ chọn khi mô tả/tên khớp term hoặc domain; tối đa 3.
     let mut skill_scores: Vec<(usize, &DiscoveredSkill)> = skills
         .iter()
-        .filter(|s| s.trusted && !skill_pick::is_managed(&s.id))
+        .filter(|s| s.trusted && !skill_pick::is_managed(&s.id) && !web_design::is_tool(&s.id))
         .map(|s| {
             let hay = format!("{} {} {}", s.id, s.name, s.description).to_lowercase();
             let mut sc = terms.iter().filter(|t| hay.contains(t.as_str())).count();

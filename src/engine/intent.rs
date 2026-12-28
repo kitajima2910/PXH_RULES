@@ -221,6 +221,27 @@ const PAPERWORK: &[&str] = &[
     "ke hoach",
 ];
 
+/// "Thiết kế trang chủ", "redesign website": phải làm ra trang, không phải viết tài liệu thiết kế.
+fn asks_for_a_page(s: &str) -> bool {
+    let opens = ["thiết kế ", "thiet ke ", "design ", "redesign ", "revamp "]
+        .iter()
+        .any(|v| s.starts_with(v));
+    let words = format!(" {} ", tokenize(s).join(" "));
+    let on_paper = [
+        "kế hoạch",
+        "ke hoach",
+        "phương án",
+        "đề xuất",
+        "ý tưởng",
+        "tài liệu",
+        "plan",
+        "proposal",
+    ]
+    .iter()
+    .any(|k| words.contains(&format!(" {k} ")));
+    opens && !on_paper && crate::services::web_design::is_design_work(s)
+}
+
 fn opens_with_build(lower: &str) -> bool {
     let s = lower
         .trim_start_matches("hãy ")
@@ -230,6 +251,9 @@ fn opens_with_build(lower: &str) -> bool {
         || [" không", " chưa"]
             .iter()
             .any(|q| s.trim_end().ends_with(q));
+    if !asks && asks_for_a_page(s) {
+        return true;
+    }
     let Some(rest) = BUILD_OPENERS
         .iter()
         .filter_map(|k| s.strip_prefix(k))
@@ -980,6 +1004,30 @@ mod tests {
         }
         assert_eq!(intent("kiểm tra workflows/adaptive.json"), "Review");
         assert_eq!(intent("Làm theo Plan.md"), "Build");
+    }
+
+    #[test]
+    fn designing_a_page_means_making_it() {
+        let intent = |p: &str| classify(p, "website").intent;
+        for p in [
+            "thiết kế lại trang chủ cho đẹp hơn",
+            "hãy thiết kế website bán hoa",
+            "thiet ke trang chu moi cho tiem banh",
+            "redesign website này",
+            "design a landing page for my cafe",
+            "thiết kế giao diện dashboard",
+        ] {
+            assert_eq!(intent(p), "Build", "{p}");
+        }
+        for p in [
+            "thiết kế database cho cửa hàng",
+            "thiết kế kiến trúc hệ thống",
+            "thiết kế trang chủ, đưa phương án trước",
+            "lập kế hoạch thiết kế lại trang chủ",
+        ] {
+            assert_eq!(intent(p), "Plan", "{p}");
+        }
+        assert_eq!(intent("có nên thiết kế lại trang chủ không?"), "Ask");
     }
 
     #[test]

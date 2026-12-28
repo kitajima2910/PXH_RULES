@@ -134,7 +134,7 @@ fn scan_skill_dir(base_dir: &Path, scope: &str, source_label: &str) -> Vec<Disco
     found
 }
 
-const AGENT_DIRS: &[&str] = &[
+pub(crate) const AGENT_DIRS: &[&str] = &[
     ".agents",
     ".claude",
     ".cursor",

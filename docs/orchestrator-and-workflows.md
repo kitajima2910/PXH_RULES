@@ -94,6 +94,6 @@ Lớp orchestration deterministic viết bằng Rust, không phụ thuộc provi
 - [workflows/engineering.md](../workflows/engineering.md)
 - [workflows/game-3d.md](../workflows/game-3d.md) (`Analyze → Implement → Render → Inspect → Critique → Improve`)
 - [workflows/review.md](../workflows/review.md)
-- [workflows/ui-ux.md](../workflows/ui-ux.md) (dùng skill `ui-ux-pro-max` cho front-end design; chưa cài thì đề xuất và chờ duyệt)
+- [workflows/ui-ux.md](../workflows/ui-ux.md) (front-end design: skill `web-design` chọn `hallmark` hoặc `ui-ux-pro-max`; chưa cài thì đề xuất và chờ duyệt)
 - [workflows/testing-debug.md](../workflows/testing-debug.md)
 - [workflows/adaptive.json](../workflows/adaptive.json)

@@ -6,6 +6,8 @@
 use std::fs;
 use std::path::Path;
 
+use super::{clean, web_design};
+
 struct Pick {
     id: &'static str,
     /// Dấu hiệu công nghệ trong manifest của project.
@@ -506,9 +508,16 @@ const PICKS: &[Pick] = &[
     },
 ];
 
+const GAME_ENGINES: &[&str] = &[
+    "\"three\"",
+    "\"phaser\"",
+    "\"pixi.js\"",
+    "\"@babylonjs/core\"",
+];
+
 /// Skill do module này quyết định; Context Compiler không tự chấm điểm chúng.
 pub fn is_managed(id: &str) -> bool {
-    PICKS.iter().any(|p| p.id == id)
+    id == web_design::SKILL || PICKS.iter().any(|p| p.id == id)
 }
 
 /// Các dấu hiệu công nghệ của project và module con tối đa `depth` cấp.
@@ -594,7 +603,9 @@ pub fn pick(project_root: &Path, prompt: &str) -> Vec<(&'static str, String)> {
     let prompt = padded(prompt);
     let mut stack = String::new();
     manifests(project_root, 2, &mut stack);
-    PICKS
+    let is_game = GAME_ENGINES.iter().any(|s| stack.contains(s));
+    let design = web_design::pick(project_root, clean::home().as_deref(), &prompt, is_game);
+    let mut out: Vec<(&'static str, String)> = PICKS
         .iter()
         .filter_map(|p| {
             if let Some(w) = find(&prompt, p.named) {
@@ -607,8 +618,17 @@ pub fn pick(project_root: &Path, prompt: &str) -> Vec<(&'static str, String)> {
                 format!("project dùng {}, đề có \"{topic}\"", p.stack_name),
             ))
         })
-        .take(2)
-        .collect()
+        .collect();
+    if let Some(reason) = design {
+        // Skill hẹp nói trang cần có gì nên đứng trước; skill cách chơi chung thì đứng sau.
+        let at = out
+            .iter()
+            .position(|(id, _)| *id == "web-game-gameplay")
+            .unwrap_or(out.len());
+        out.insert(at, (web_design::SKILL, reason));
+    }
+    out.truncate(2);
+    out
 }
 
 #[cfg(test)]
@@ -671,8 +691,21 @@ mod tests {
         assert_eq!(ids(&[THREE], "dựng video giới thiệu game")[0], "game-video");
         // Cùng từ nhưng không phải game.
         let vite = ("package.json", r#"{"devDependencies":{"vite":"7"}}"#);
-        assert!(ids(&[vite], "làm trang giới thiệu công ty").is_empty());
+        assert_eq!(ids(&[vite], "làm trang giới thiệu công ty"), ["web-design"]);
         assert!(ids(&[vite], "tạo ảnh thu nhỏ cho bài viết").is_empty());
+    }
+
+    #[test]
+    fn visual_design_has_its_own_skill() {
+        assert_eq!(ids(&[], "làm landing page cho quán cà phê"), ["web-design"]);
+        assert_eq!(ids(&[NEON], "thêm dashboard doanh thu"), ["web-design"]);
+        // Nội dung trang game theo skill hẹp, hình thức theo công cụ thiết kế.
+        assert_eq!(
+            ids(&[THREE], "làm landing page cho game"),
+            ["game-landing-page", "web-design"]
+        );
+        assert!(!ids(&[THREE], "sửa giao diện thanh máu").contains(&"web-design"));
+        assert!(is_managed("web-design"));
     }
 
     #[test]
@@ -787,7 +820,7 @@ mod tests {
     fn named_technology_is_enough_for_an_empty_project() {
         assert_eq!(
             ids(&[], "Tạo web bán hàng trên Cloudflare Pages"),
-            ["cloudflare-neon-api"]
+            ["cloudflare-neon-api", "web-design"]
         );
         assert_eq!(
             ids(&[], "tạo REST API bằng Spring Boot"),

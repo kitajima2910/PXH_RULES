@@ -164,7 +164,13 @@ pub fn open(
     );
     let found = fs::read_to_string(&out);
     let stage = fs::read_to_string(work.join("buoc.txt")).unwrap_or_default();
-    let _ = fs::remove_dir_all(&work);
+    // Máy bận: trình duyệt vừa tắt có thể còn giữ hồ sơ tạm thêm một lúc.
+    for _ in 0..20 {
+        if fs::remove_dir_all(&work).is_ok() || !work.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
     if r.success {
         return found.map_err(|_| "không đọc được kết quả đo".into());
     }

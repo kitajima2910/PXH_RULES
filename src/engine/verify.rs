@@ -14,6 +14,7 @@ use crate::engine::exec::{focus_lines, launch_failure, pass_excerpt, run_with_ti
 use crate::engine::game;
 use crate::engine::house;
 use crate::engine::jvm;
+use crate::engine::listen;
 use crate::engine::page;
 use crate::engine::plan_doc;
 use crate::engine::repo::Stamps;
@@ -79,6 +80,8 @@ pub enum Check {
     GameBrief {
         stage: String,
     },
+    /// Mỗi điều kiện thắng, thua trong bản tóm tắt có một test mang đúng câu đó.
+    GameRules,
     /// Engine tự chơi một vòng: màn hình mở đầu, vào chơi, thắng, thua, chơi lại.
     GameLoop {
         dir: String,
@@ -130,6 +133,7 @@ impl Check {
             | Check::HouseClosed { .. }
             | Check::WebPage { .. }
             | Check::GameBrief { .. }
+            | Check::GameRules
             | Check::GameLoop { .. }
             | Check::SkillsRead { .. } => false,
         }
@@ -145,6 +149,7 @@ impl Check {
                 | Check::HouseClosed { .. }
                 | Check::WebPage { .. }
                 | Check::GameBrief { .. }
+                | Check::GameRules
                 | Check::GameLoop { .. }
         )
     }
@@ -162,6 +167,7 @@ impl Check {
             Check::HouseClosed { .. } => "house_closed".into(),
             Check::WebPage { .. } => "web_page".into(),
             Check::GameBrief { .. } => "game_brief".into(),
+            Check::GameRules => "game_rules".into(),
             Check::GameLoop { .. } => "game_loop".into(),
             Check::SkillsRead { ids, .. } => format!("skills_read:{}", ids.join(",")),
             Check::Command { program, args } => format!("command:{program} {}", args.join(" ")),
@@ -400,7 +406,10 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
         Check::GameAudio => listed_evidence(
             check,
             game::audio_problems(project_root),
-            "đủ file mp3 thật và mã có nạp; tiếng hay hay dở thì người dùng phải nghe",
+            &match listen::write(project_root) {
+                Ok(n) => format!("đủ file mp3 thật và mã có nạp. Engine không nghe được: nhờ người dùng mở {} nghe duyệt {n} tiếng", listen::FILE),
+                Err(e) => format!("đủ file mp3 thật và mã có nạp; tiếng hay hay dở thì người dùng phải nghe ({e})"),
+            },
         ),
         Check::BlenderCompare { dir, measured } => {
             let mut l = game::compare_problems(project_root, dir);
@@ -431,6 +440,11 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             check,
             brief::problems(project_root, stage),
             "bản tóm tắt game đủ mục; engine không biết ý tưởng có hay không",
+        ),
+        Check::GameRules => listed_evidence(
+            check,
+            brief::rule_problems(project_root),
+            "điều kiện thắng, thua trong bản tóm tắt đều có test mang đúng câu đó; engine không biết test có thử đúng luật hay không",
         ),
         Check::GameLoop { dir } => match brief::check_loop(project_root, dir) {
             Ok(good) => listed_evidence(check, vec![], &good),

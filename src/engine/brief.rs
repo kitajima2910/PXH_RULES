@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::engine::context::is_test_path;
 use crate::engine::fingerprint::list;
 use crate::engine::plan::{is_write_step, Task};
 use crate::engine::shot;
@@ -152,6 +153,48 @@ pub fn problems(root: &Path, stage: &str) -> Vec<String> {
     l
 }
 
+/// Bỏ phần không thuộc luật để so câu trong bản tóm tắt với tên test.
+fn bare(s: &str) -> String {
+    let s = s.to_lowercase().replace("(ai chọn)", " ");
+    let s: String = s
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Luật thắng, thua chưa có test nào mang đúng câu trong bản tóm tắt.
+///
+/// Đo trên model nhỏ: bản tóm tắt ghi "xe đụng bất kỳ con vịt nào", code chỉ tính vịt mẹ, mọi test vẫn đạt.
+pub fn rule_problems(root: &Path) -> Vec<String> {
+    let Some(text) = read(root) else {
+        return vec![format!("chưa có `{FILE}`")];
+    };
+    // Mỗi dòng code một mục: câu nằm trong chú thích hoặc test bị bỏ qua thì không tính.
+    let lines: Vec<String> = list(root)
+        .iter()
+        .filter(|f| is_test_path(&f.to_lowercase()) && CODE.iter().any(|e| f.ends_with(e)))
+        .filter_map(|f| fs::read_to_string(root.join(f)).ok())
+        .flat_map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
+        .filter(|l| {
+            let l = l.trim_start();
+            !l.starts_with(['/', '*', '#'])
+                && ![".skip(", ".todo(", "xit("].iter().any(|s| l.contains(s))
+        })
+        .map(|l| bare(&l))
+        .collect();
+    ["Thắng khi", "Thua khi"]
+        .iter()
+        .filter(|n| !never(&text, n))
+        .filter_map(|n| Some((n, field(&text, n).filter(|v| !v.is_empty())?)))
+        .filter(|(n, v)| {
+            let want = bare(&format!("{n} {v}"));
+            !lines.iter().any(|l| l.contains(&want))
+        })
+        .map(|(n, v)| format!("chưa có test tên `{n}: {v}`. Test phải chạy luật thật của game và thử MỌI trường hợp câu đó nêu. Code đang chạy khác câu đó thì sửa code; người dùng đã chọn luật khác thì sửa dòng trong `{FILE}` và nói cho họ"))
+        .collect()
+}
+
 fn never(text: &str, name: &str) -> bool {
     field(text, name).is_some_and(|v| {
         let v = v.to_lowercase();
@@ -209,6 +252,9 @@ pub fn play(root: &Path, dir: &str, url: Option<&str>) -> Result<(String, Vec<St
     Ok((f.url, f.problems))
 }
 
+/// Lỗi người nhìn thấy ngay ở góc máy chơi mà các check khác không bắt được.
+const SCENE: &str = "CẢNH CHƠI, chụp trong game (game web: `pxh engine shot hien-tai`), mở ảnh ra xem và sửa tới khi đạt cả bốn: (1) ngoài khu chơi có cảnh vật tới tận mép khung hình, không có mảng trống một màu; (2) vật di chuyển hiện ra và biến mất ở ngoài khung hình hoặc sau vật che, không đứng trên chỗ nó không thể đi; (3) vật cùng loại không chồng lên nhau, có ít nhất 3 màu hoặc kiểu; (4) nhìn ở góc chơi là nhận ra ngay nhân vật là gì, không thì đổi model hoặc góc máy. Ghi kết quả từng mục vào báo cáo, mục chưa đạt thì nói thẳng";
+
 const GOOD: &str = "đủ màn hình mở đầu, vào chơi, các kết quả ghi trong bản tóm tắt và chơi lại. Engine tin trạng thái game tự khai báo, và không biết game có vui hay không: người dùng phải chơi thử";
 
 pub fn check_loop(root: &Path, dir: &str) -> Result<String, Vec<String>> {
@@ -264,9 +310,14 @@ pub fn apply(tasks: &mut [Task], stage: Stage, plays: bool, dir: &str) {
         Stage::Whole => t.acceptance.push("Làm bản khối xám chơi được trọn vòng TRƯỚC, chạy `pxh engine shot vong-choi` đạt rồi mới thay bằng hình và tiếng thật; bản nộp không còn khối xám nào".into()),
         Stage::Finish => t.acceptance.push(format!("Có `{REFERENCE}` ở gốc project thì đó là đích: mở ảnh ra xem trước, làm xong mỗi lượt chạy `pxh engine shot hien-tai`, so hai ảnh, chỉ sửa tối đa 3 chỗ lệch nhất (ánh sáng, sương mù, màu, chất liệu trước; chi tiết nhỏ sau), tối đa 3 lượt. Chưa có thì làm đẹp MỘT góc cảnh trước, ưng rồi mới làm phần còn lại")),
     }
+    if stage != Stage::Grey {
+        t.acceptance.push(SCENE.into());
+    }
     if plays {
         t.acceptance.push("Để engine chơi thử khi verify: mỗi lần đổi màn hình, đặt `document.documentElement.dataset.game` thành `mo-dau`, `choi`, `thang` hoặc `thua`. Địa chỉ có `?bot=thang` hay `?bot=thua` thì sau khi bấm nút bắt đầu, bot tự bấm qua đúng lớp điều khiển của người chơi và kết thúc như vậy trong 30 giây (không gán thẳng kết quả). Xong ván phải có nút chơi lại. Xem trước: `pxh engine shot vong-choi`".into());
         t.checks.push(Check::GameLoop { dir: dir.into() });
+        t.acceptance.push(format!("Mỗi dòng `Thắng khi`, `Thua khi` trong `{FILE}` có một test tự động mang tên đúng nguyên câu đó, ví dụ `test('Thua khi: xe đụng bất kỳ con vịt nào', ...)`, gọi luật thật của game và thử mọi trường hợp câu đó nêu (vịt mẹ VÀ vịt con), cả trường hợp chưa thua"));
+        t.checks.push(Check::GameRules);
     } else {
         t.acceptance.push("Phải đủ màn hình mở đầu, vào chơi, thắng, thua, chơi lại. Engine không tự chơi thử được trên máy này nên tự kiểm và nói rõ đã thử gì".into());
     }
@@ -334,6 +385,8 @@ mod tests {
             assert!(c.intent == "Build" && !c.read_only, "{p}: {}", c.intent);
             assert_ne!(c.level, "quick", "{p}");
         }
+        let heard = classify("Sửa âm thanh trong game, đổi các tiếng sau: public/audio/xe.mp3 (nghe giả).\nĐã nghe và duyệt: public/audio/vit.mp3.", "game");
+        assert!(!heard.read_only, "{}", heard.intent);
         assert!(classify("chưa ok, vì sao vịt chạy chậm?", "game").read_only);
         assert!(classify("ok, game này chạy thế nào?", "game").read_only);
     }
@@ -357,6 +410,37 @@ mod tests {
     }
 
     #[test]
+    fn win_and_lose_rules_need_a_test_with_the_same_words() {
+        let d = TempDir::new("brief-rules");
+        let brief = BRIEF.replace(
+            "bị xe đụng",
+            "xe đụng **bất kỳ** con vịt nào (mẹ hoặc con) (AI chọn)",
+        );
+        fs::write(d.join(FILE), &brief).unwrap();
+        fs::create_dir_all(d.join("tests")).unwrap();
+        let tests = |t: &str| {
+            fs::write(d.join("tests/rules.test.js"), t).unwrap();
+            rule_problems(&d).join("\n")
+        };
+        assert_eq!(rule_problems(&d).len(), 2);
+        let l = tests("test('Thắng khi: tới hồ', f)\ntest('Thua khi: xe đụng vịt mẹ', f)");
+        assert!(l.contains("mẹ hoặc con") && !l.contains("tới hồ"), "{l}");
+        let good = "  it(\"Thua khi: xe đụng bất kỳ con vịt nào (mẹ hoặc con)\", f)";
+        let win = "test('thắng khi tới hồ', f)\n";
+        assert_eq!(tests(&format!("{win}{good}")), "");
+        for bad in ["// ", "test.skip('x'); test.skip(", "* "] {
+            assert!(!tests(&format!("{win}{bad}{good}")).is_empty(), "{bad}");
+        }
+        // Câu nằm trong mã game thì không phải là test.
+        tests(win);
+        fs::write(d.join("rules.js"), good).unwrap();
+        assert_eq!(rule_problems(&d).len(), 1);
+        // Chơi mãi, không có thắng.
+        fs::write(d.join(FILE), brief.replace("tới hồ", "không có")).unwrap();
+        assert!(tests(good).is_empty());
+    }
+
+    #[test]
     fn each_stage_gets_its_own_steps() {
         let d = TempDir::new("brief-plan");
         let text = |s: Stage, plays: bool| {
@@ -373,7 +457,9 @@ mod tests {
         assert!(ac.contains("DỪNG ở chặng khối xám") && ac.contains("tối đa 4 câu"));
         assert!(checks.contains(&Check::GameLoop { dir: "x".into() }));
         assert!(checks.contains(&Check::GameBrief { stage: GREY.into() }));
+        assert!(!ac.contains("CẢNH CHƠI") && checks.contains(&Check::GameRules));
         let (ac, _) = text(Stage::Whole, true);
+        assert!(ac.contains("CẢNH CHƠI"));
         assert!(!ac.contains("DỪNG") && ac.contains("Người dùng bảo làm luôn"));
         let (ac, checks) = text(Stage::Finish, false);
         assert!(ac.contains(REFERENCE) && ac.contains("tối đa 3 chỗ"));

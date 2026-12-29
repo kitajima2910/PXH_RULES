@@ -70,7 +70,7 @@
       "id": "game-audio",
       "name": "Game Audio",
       "version": "1.0.0",
-      "description": "Âm thanh mp3 cho game web: tìm tiếng CC0, tổng hợp hiệu ứng, chuẩn hóa độ to, vòng lặp liền mạch, phát đúng lúc trên trình duyệt và điện thoại.",
+      "description": "Âm thanh mp3 chân thực cho game web: tìm bản thu CC0 và loại bản kém, ghép nhiều lớp, chuẩn hóa độ to, vòng lặp liền mạch, tiếng vang, tiếng xe lướt qua, phát đúng lúc trên trình duyệt và điện thoại.",
       "license": "MIT",
       "source": "official-pxh",
       "domains": ["game", "website"],

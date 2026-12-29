@@ -23,7 +23,7 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `h5-performance`
 - `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, cổng giấy phép, cách giảm lưới)
 - `game-trees` (cây, bụi tả thực mà nhẹ: sinh GLB có vỏ và lá thật, rải thành rừng)
-- `game-audio` (âm thanh mp3: tìm tiếng CC0, tổng hợp, chuẩn hóa, phát trong trình duyệt)
+- `game-audio` (âm thanh mp3: tìm bản thu CC0 và loại bản kém, ghép lớp, chuẩn hóa, tiếng vang, tiếng xe lướt qua, phát trong trình duyệt)
 - `offline-pwa` (cài được như ứng dụng, chạy khi mất mạng, bài kiểm tra ngắt mạng thật)
 - `microsoft-store` (đóng gói, kiểm tra và nộp web app lên Microsoft Store)
 - `puzzle-levels` (màn giải đố chắc chắn giải được: bộ giải, gợi ý, máy tìm màn)
@@ -69,11 +69,13 @@ Việc thiết kế giao diện web được gắn thêm hai check (không gắn
 
 | Chặng | Làm gì | Check |
 | :--- | :--- | :--- |
-| Khối xám | Tóm tắt game một trang, hỏi tối đa 4 câu, làm khối xám chơi được trọn vòng rồi **dừng** cho người dùng chơi thử | `game_brief`, `game_loop` |
+| Khối xám | Tóm tắt game một trang, hỏi tối đa 4 câu, làm khối xám chơi được trọn vòng rồi **dừng** cho người dùng chơi thử | `game_brief`, `game_loop`, `game_rules` |
 | Hoàn thiện | Bắt đầu khi người dùng trả lời `làm tiếp phần hình và tiếng` | thêm các check hình và tiếng ở mục dưới |
 
 - `game_brief`: đủ 9 dòng (ý tưởng, nền tảng, điều khiển, số người chơi, vòng chơi, thắng khi, thua khi, phong cách hình, chặng).
 - `game_loop`: engine tự mở game web, bấm bắt đầu, để bot của game chơi tới lúc thắng và thua, rồi bấm chơi lại. Engine tin trạng thái game tự khai báo, chỉ từ chối ván kết thúc dưới 1,5 giây; không biết game có vui hay không.
+- `game_rules`: mỗi dòng `Thắng khi`, `Thua khi` phải có một test mang đúng câu đó (không tính câu trong chú thích hay test bị bỏ qua). Engine không biết test có thử đúng luật hay không. Chỉ gắn với game web mà engine chơi thử được.
+- Chặng hoàn thiện có thêm bốn tiêu chí cho cảnh chơi (không trống, vật không hiện ra giữa chỗ trống, không chồng nhau, nhận ra nhân vật). Đây là tiêu chí cho AI tự xem ảnh, engine không đo.
 - Ghi "làm luôn", "không hỏi lại" trong đề thì gộp một lượt, không dừng.
 - `GAME_REFERENCE.png` ở gốc project là ảnh chuẩn cho phần hình. Engine nhắc AI so và chỉ sửa tối đa 3 chỗ mỗi lượt, không tự chấm được ảnh giống hay chưa.
 
@@ -81,7 +83,7 @@ Project đã có mã nguồn mà chưa có `GAME_BRIEF.md` thì giữ cách làm
 
 ### Phần bắt buộc khi làm game
 Khi game mới ở chặng hoàn thiện, hoặc đề là thêm cảnh, nhân vật, kẻ địch hoặc cách chơi, `pxh engine plan` gắn thêm check vào bước viết code. Đề chỉ nhắc tới nhân vật hay cảnh khi làm việc khác (lưu tiến độ, cài đặt, menu, thanh máu) thì không gắn. Bước này không khai báo xong bằng lời được. Riêng `skills_read` gắn vào bước lập kế hoạch.
-- `game_audio`: có ít nhất 4 file `.mp3` thật, khác nhau, và mã của game có nạp chúng. Không gắn khi project đã dùng `.ogg`, `.wav`, `.m4a`.
+- `game_audio`: có ít nhất 4 file `.mp3` thật, khác nhau, và mã của game có nạp chúng. Tiếng mà `sounds.json` ghi là tự tổng hợp cho vật có thật (va chạm, nổ, bước chân, gió, mưa, lửa) bị từ chối, trừ khi `ASSETS_LICENSE.md` có dòng nêu tên file và chữ `tổng hợp tạm`. Đạt thì engine tạo trang `.pxh/nghe-thu.html` cho người dùng nghe duyệt. Không gắn khi project đã dùng `.ogg`, `.wav`, `.m4a`.
 - `skills_read`: chỉ với hình 3D. Phải mở `free-3d-assets` (và `game-trees` khi đề có cây, rừng) bằng `pxh skills show` trước khi viết code. Bước này chỉ tính là attested, vì mở ra không có nghĩa là làm theo.
 - `house_closed`: đề có ngôi nhà (không phải nhà đổ nát) và máy có Blender. Engine tự chạy Blender trên file GLB nhà mà game nạp; mái hở khỏi tường hay thiếu tường thì không đạt.
 - `blender_compare`: chỉ với hình 3D và khi máy có Blender. Cần hai ảnh cùng cỡ `hien-tai.png`, `blender.png` và `ket-luan.md` trong `.pxh/runs/<run>-so-hinh/`. Với game web, ảnh phải do `pxh engine shot` chụp, bản Blender phải nạp file model hoặc texture mới, và hai ảnh phải khác nhau từ 3% trở lên, hoặc có một chỗ nhỏ khác hẳn như thêm ống khói (bỏ qua chỗ tự chuyển động như lá cây). Giữ bản cũ vì đẹp hơn vẫn đạt. Hai ảnh không khác nhau thì phải ghi `Chọn: hiện tại` và `Khác biệt: không`.

@@ -9,6 +9,7 @@ use crate::engine::brief;
 use crate::engine::context::{compile, large_note, render as render_context, DEFAULT_TOKEN_BUDGET};
 use crate::engine::game;
 use crate::engine::intent::{classify, UNRECOGNIZED_WARNING};
+use crate::engine::listen;
 use crate::engine::page;
 use crate::engine::plan::{decompose, validate_dag, Status, Task};
 use crate::engine::recovery::Action;
@@ -98,9 +99,10 @@ pub enum EngineAction {
     /// Mở game web bằng trình duyệt chạy ẩn để chụp và đếm tam giác tính cả bóng đổ: `hien-tai` và
     /// `blender` để so hai bản hình, `do` để đi một vòng tìm khung nặng nhất. `trang` để mở trang web ở
     /// ba cỡ màn hình, tìm chữ vỡ dấu, tràn ngang, hình bị cắt, chữ khó đọc. `vong-choi` để chơi thử một
-    /// vòng game: màn hình mở đầu, thắng, thua, chơi lại
+    /// vòng game: màn hình mở đầu, thắng, thua, chơi lại. `nghe-thu` để tạo trang cho người dùng nghe duyệt
+    /// từng tiếng
     Shot {
-        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES, page::PAGE, brief::LOOP])]
+        #[arg(value_parser = [shot::CURRENT, shot::BLENDER, shot::TRIANGLES, page::PAGE, brief::LOOP, listen::LISTEN])]
         name: String,
         /// Phần thêm vào địa chỉ game, ví dụ "?goc=nha"
         #[arg(long, allow_hyphen_values = true)]
@@ -932,6 +934,10 @@ pub fn handle_engine(
             url,
             run,
         } => {
+            if name == listen::LISTEN {
+                let n = listen::write(project_root).map_err(PxhError::Validation)?;
+                return Ok(format!("Đã tạo {} với {n} tiếng. Nhờ người dùng mở bằng trình duyệt, nghe rồi dán kết quả lại; AI không nghe được nên không tự duyệt.", listen::FILE));
+            }
             let r = load(project_root, run.as_deref())?;
             let dir = game::compare_dir(&r.id);
             if name == page::PAGE {

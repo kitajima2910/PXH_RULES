@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::engine::brief::{self, Stage};
 use crate::engine::fingerprint::list;
 use crate::engine::intent::Classification;
+use crate::engine::listen;
 use crate::engine::plan::{is_write_step, Task};
 use crate::engine::verify::{safe_join, Check};
 use crate::services::skill_pick::{find, padded, plain};
@@ -516,7 +517,7 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
         *a = format!("{SCOPE_AC}. Phần {names} nêu dưới đây LÀ một phần của yêu cầu, dù người dùng không nhắc tới; không được bỏ với lý do \"người dùng không yêu cầu\"");
     }
     if needs.sound {
-        t.acceptance.push(format!("BẮT BUỘC có âm thanh: đọc `pxh skills show game-audio`, có ít nhất {MIN_SOUNDS} file `.mp3` thật (nhạc nền, môi trường, hành động chính, giao diện) và game phát chúng đúng lúc. Chưa có file thì dùng tiếng CC0 hoặc tiếng tổng hợp của skill đó"));
+        t.acceptance.push(format!("BẮT BUỘC có âm thanh: đọc `pxh skills show game-audio`, có ít nhất {MIN_SOUNDS} file `.mp3` thật (nhạc nền, môi trường, hành động chính, giao diện) và game phát chúng đúng lúc. Vật có thật (xe, thú, bước chân, va chạm, gió, mưa) phải là bản thu thật: lấy vài bản CC0 rồi `rank` để loại bản rè; tiếng lặp nhiều có 3-5 bản; va chạm và nổ ghép 2-3 lớp. Tiếng tự tổng hợp chỉ cho giao diện, hoặc để tạm và ghi rõ"));
         t.checks.push(Check::GameAudio);
     }
     if needs.blender {
@@ -544,6 +545,11 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
             dir: compare_dir(run),
             max,
         });
+    }
+    if needs.sound {
+        if let Some(last) = tasks.last_mut() {
+            last.acceptance.push(format!("Nhờ người dùng mở `{}` nghe từng tiếng, chọn Được hoặc Đổi rồi dán kết quả lại. Nói rõ tiếng nào chỉ là tổng hợp tạm. Không tự nhận tiếng hay", listen::FILE));
+        }
     }
 }
 
@@ -592,6 +598,10 @@ pub fn audio_problems(root: &Path) -> Vec<String> {
                     .into(),
             );
         }
+    }
+    let fakes = listen::fakes(root);
+    if !fakes.is_empty() {
+        l.push(format!("tiếng tự tổng hợp cho vật có thật, nghe giả: {}. Thay bằng bản thu CC0 (`find-sound.mjs` rồi `audio.py rank` trong skill `game-audio`). Đã tìm mà chưa có thì ghi vào `{}` mỗi file một dòng có tên file và chữ `tổng hợp tạm`, rồi nói cho người dùng", fakes.join(", "), listen::LICENSES));
     }
     l
 }

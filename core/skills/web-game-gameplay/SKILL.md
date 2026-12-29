@@ -42,6 +42,16 @@ export const botGoal = () => new URLSearchParams(location.search).get('bot')
 
 Bot bắt đầu sau khi bấm nút chơi như người thật, xong trong 30 giây. Trò chơi mãi không có thắng thì ghi `Thắng khi: không có`.
 
+**Luật thắng thua phải có test mang đúng câu trong `GAME_BRIEF.md`** (check `game_rules`), gọi luật thật và thử mọi trường hợp câu đó nêu:
+
+```js
+test('Thua khi: bị xe đụng 3 lần', () => {
+  const g = newGame()
+  hit(g); hit(g); assert.equal(g.result, null) // chưa đủ thì chưa thua
+  hit(g); assert.equal(g.result, 'thua')
+})
+```
+
 **Mỗi lượt sửa chỉ 3 chỗ quan trọng nhất**, xong chụp hoặc chơi lại rồi mới chọn 3 chỗ tiếp. Danh sách dài hơn thì ghi lại, không làm hết một lượt.
 
 **Phần hình đi theo ảnh chuẩn `GAME_REFERENCE.png`** ở gốc project: ảnh mẫu người dùng đưa, hoặc ảnh chụp game mà họ đã ưng. Làm đẹp một góc cảnh trước, chụp bằng `pxh engine shot hien-tai`, so với ảnh chuẩn theo thứ tự: ánh sáng và bóng, sương mù và chiều sâu, bảng màu, chất liệu, rồi mới tới chi tiết. Đạt rồi mới áp dụng cho cả game.

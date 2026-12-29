@@ -427,6 +427,38 @@ const PICKS: &[Pick] = &[
         topics: API_TOPICS,
     },
     Pick {
+        id: "game-audio",
+        stack: GAME_ENGINES,
+        stack_name: "game web",
+        named: &[
+            "âm thanh game",
+            "âm thanh cho game",
+            "game audio",
+            "game sound",
+        ],
+        topics: &[
+            "âm thanh",
+            "sfx",
+            "nhạc nền",
+            "nhạc game",
+            "tiếng động",
+            "tiếng bước chân",
+            "tiếng xe",
+            "tiếng súng",
+            "tiếng nổ",
+            "hình và tiếng",
+            "không có tiếng",
+            "không nghe thấy",
+            "thêm tiếng",
+            "nghe giả",
+            "mp3",
+            "sound",
+            "sounds",
+            "audio",
+            "music",
+        ],
+    },
+    Pick {
         id: "stylized-vfx",
         stack: &["\"three\""],
         stack_name: "Three.js",
@@ -613,7 +645,12 @@ pub fn design_route(project_root: &Path, prompt: &str) -> Option<web_design::Rou
 
 /// Skill nên đọc cho đề này kèm lý do, nhiều nhất hai skill.
 pub fn pick(project_root: &Path, prompt: &str) -> Vec<(&'static str, String)> {
-    let prompt = padded(prompt);
+    // "Hiệu ứng âm thanh" không phải hiệu ứng hình; "không cần âm thanh" không phải việc âm thanh.
+    let prompt = padded(prompt)
+        .replace(" hiệu ứng âm thanh ", " âm thanh ")
+        .replace(" hieu ung am thanh ", " am thanh ")
+        .replace(" không cần âm thanh ", " ")
+        .replace(" khong can am thanh ", " ");
     let mut stack = String::new();
     manifests(project_root, 2, &mut stack);
     let is_game = GAME_ENGINES.iter().any(|s| stack.contains(s));
@@ -780,6 +817,30 @@ mod tests {
         assert!(ids(&[vite], "thêm trang đặt phòng khách sạn online").is_empty());
         assert!(ids(&[vite], "thêm animation cho nút bấm").is_empty());
         assert!(!ids(&[THREE], "thêm phòng ngủ vào căn nhà").contains(&"multiplayer-rooms"));
+    }
+
+    #[test]
+    fn game_sound_has_its_own_skill() {
+        for prompt in [
+            "hiệu ứng âm thanh nghe giả quá, sửa đi",
+            "hieu ung am thanh nghe gia qua",
+            "thêm sfx chân thực cho game",
+            "Sửa âm thanh trong game, đổi các tiếng sau: public/audio/xe.mp3 (nghe giả)",
+            "chơi thử ok rồi, làm tiếp phần hình và tiếng",
+        ] {
+            let l = ids(&[THREE], prompt);
+            assert_eq!(l.first(), Some(&"game-audio"), "{prompt}");
+            assert!(!l.contains(&"stylized-vfx"), "{prompt}");
+        }
+        assert_eq!(ids(&[], "làm âm thanh cho game bắn súng"), ["game-audio"]);
+        for prompt in [
+            "thêm quái mới, không cần âm thanh",
+            "dịch menu sang tiếng Việt",
+        ] {
+            assert!(!ids(&[THREE], prompt).contains(&"game-audio"), "{prompt}");
+        }
+        let api = ("package.json", r#"{"dependencies":{"express":"5"}}"#);
+        assert!(ids(&[api], "nén file âm thanh khách tải lên").is_empty());
     }
 
     #[test]

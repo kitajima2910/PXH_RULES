@@ -27,7 +27,7 @@ Có Blender không có nghĩa là hình sẽ đẹp hơn. Với mỗi phần hì
 2. Làm **hai bản**: bản hiện tại (Three.js hoặc model tải về) và bản qua Blender.
 3. Chụp cả hai ở **cùng góc máy chơi, cùng ánh sáng**, đặt cạnh nhau và mở ảnh ra xem. So viền, chi tiết bề mặt, khe kẽ, vệt lỗi; so thêm dung lượng và số tam giác. Đang làm theo `pxh engine` thì để engine chụp, ảnh tự lưu đúng chỗ:
    - Game đang dùng bản hiện tại: `pxh engine shot hien-tai`. Đổi đường dẫn model sang file từ Blender: `pxh engine shot blender`. Rồi ghi `ket-luan.md` cạnh hai ảnh.
-   - Vật ở xa thì thêm một góc camera gần cho game, ví dụ đọc `?goc=nha`, và dùng `--path "?goc=nha"` cho cả hai lần. Hai ảnh gần như giống nhau (khác dưới 3% và không có chỗ nào khác hẳn) thì bị từ chối.
+   - Vật ở xa thì thêm một góc camera gần cho game, ví dụ đọc `?goc=nha`, và dùng `--path "?goc=nha"` cho cả hai lần. Hai ảnh gần như giống nhau (khác dưới 3% và không có chỗ nào khác hẳn): nếu bản Blender đúng là không đẹp hơn thì ghi `Chọn: hiện tại` và `Khác biệt: không`, vẫn đạt; không được khen là đẹp hơn. Giảm lưới cho nhẹ không phải là làm đẹp.
    - Ảnh render bằng Cycles hay EEVEE không tính: ánh sáng đó không có trong game.
 4. Bản Blender đẹp hơn rõ và trong ngân sách thì dùng. Bằng hoặc kém thì giữ bản cũ và ghi lý do. Không chắc thì đưa hai ảnh cho người dùng chọn.
 

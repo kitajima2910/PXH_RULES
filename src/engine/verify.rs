@@ -410,7 +410,9 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
             listed_evidence(
                 check,
                 l,
-                if *measured {
+                if *measured && shot::no_visible_change(project_root, dir) {
+                    "đã thử bản Blender nhưng không nhìn ra khác biệt nên giữ bản cũ; báo người dùng đúng như vậy, không nói hình đã đẹp hơn"
+                } else if *measured {
                     "hai ảnh do engine chụp trong game, khác nhau nhìn thấy được, có kết luận; engine không tự đánh giá được ảnh nào đẹp hơn"
                 } else {
                     "có hai ảnh cùng cỡ và kết luận; engine không tự chụp nên không biết ảnh có phải từ trong game, cũng không đánh giá được ảnh nào đẹp hơn"

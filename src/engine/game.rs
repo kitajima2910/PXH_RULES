@@ -522,7 +522,7 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
     if needs.blender {
         let dir = compare_dir(run);
         let shoot = if needs.measured {
-            format!("làm thêm một bản qua Blender headless. Để engine chụp trong game: khi game đang dùng bản hiện tại chạy `pxh engine shot hien-tai`, đổi đường dẫn model sang file từ Blender rồi chạy `pxh engine shot blender` (cần góc riêng thì thêm `--path \"?...\"`, cùng một góc gần vật đó cho cả hai lần). Ảnh lưu ở `{dir}/`; ảnh tự dựng bằng Blender, ảnh chưa đổi model hoặc hai ảnh gần như giống nhau đều bị từ chối")
+            format!("làm thêm một bản qua Blender headless. Để engine chụp trong game: khi game đang dùng bản hiện tại chạy `pxh engine shot hien-tai`, đổi đường dẫn model sang file từ Blender rồi chạy `pxh engine shot blender` (cần góc riêng thì thêm `--path \"?...\"`, cùng một góc gần vật đó cho cả hai lần). Ảnh lưu ở `{dir}/`; ảnh tự dựng bằng Blender, ảnh chưa đổi model đều bị từ chối. Hai ảnh không khác nhau thì nói thật: thêm dòng `Khác biệt: không`, `Chọn: hiện tại`, vẫn đạt")
         } else {
             format!("làm thêm một bản qua Blender headless, chụp hai bản trong game ở cùng góc máy rồi lưu `{dir}/hien-tai.png` và `{dir}/blender.png` (cùng cỡ)")
         };
@@ -607,6 +607,44 @@ fn png_size(b: &[u8]) -> Option<(u32, u32)> {
         .flatten()
 }
 
+#[derive(PartialEq, Eq)]
+enum Choice {
+    Blender,
+    Current,
+}
+
+/// Dòng `Chọn: blender` hoặc `Chọn: hiện tại`.
+fn choice(text: &str) -> Option<Choice> {
+    let line = text
+        .lines()
+        .map(|x| {
+            x.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .find_map(|x| x.strip_prefix("chọn").map(String::from))?;
+    if line
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .starts_with("blender")
+    {
+        Some(Choice::Blender)
+    } else {
+        line.contains("hiện tại").then_some(Choice::Current)
+    }
+}
+
+/// Kết luận nói thật là hai bản không khác nhau và giữ bản cũ.
+pub fn kept_as_no_better(root: &Path, dir: &str) -> bool {
+    let text = safe_join(root, dir)
+        .and_then(|d| fs::read_to_string(d.join("ket-luan.md")).ok())
+        .unwrap_or_default();
+    let same = text.to_lowercase().replace('*', "").lines().any(|l| {
+        l.trim_start_matches(|c: char| !c.is_alphanumeric())
+            .strip_prefix("khác biệt")
+            .is_some_and(|r| r.trim_start_matches([':', ' ']).starts_with("không"))
+    });
+    same && choice(&text) == Some(Choice::Current)
+}
+
 pub fn compare_problems(root: &Path, dir: &str) -> Vec<String> {
     let Some(at) = safe_join(root, dir) else {
         return vec![format!("đường dẫn không hợp lệ: {dir}")];
@@ -636,17 +674,8 @@ pub fn compare_problems(root: &Path, dir: &str) -> Vec<String> {
         }
     }
     let text = fs::read_to_string(at.join("ket-luan.md")).unwrap_or_default();
-    let choice = text.lines().find_map(|x| {
-        let x = x
-            .trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase();
-        x.strip_prefix("chọn").map(|r| {
-            r.trim_matches(|c: char| !c.is_alphanumeric())
-                .starts_with("blender")
-                || r.contains("hiện tại")
-        })
-    });
-    if choice != Some(true) {
+    let choice = choice(&text);
+    if choice.is_none() {
         l.push(format!(
             "`{dir}/ket-luan.md` cần dòng `Chọn: blender` hoặc `Chọn: hiện tại`"
         ));

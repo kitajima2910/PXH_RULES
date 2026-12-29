@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const START = 'chơi|bắt đầu|vào game|vào trận|play|start|begin'
-const AGAIN = 'chơi lại|thử lại|ván mới|lại|again|retry|restart|replay|try'
+const AGAIN = 'chơi lại|thử lại|ván mới|lại|tiếp|again|retry|restart|replay|try|continue|next'
 const END = 45000
 
 /** Chạy trong trang trước mã của game: ghi lại mọi lần đổi trạng thái kèm thời điểm. */
@@ -39,11 +39,18 @@ async function play({ send, on, base, dir, bot, step }) {
   const shot = async (name) => writeFileSync(join(dir, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
   const click = async ([x, y]) => { for (const [type, buttons] of [['mouseMoved', 0], ['mousePressed', 1], ['mouseReleased', 0]]) await send('Input.dispatchMouseEvent', { type, x, y, button: buttons || type === 'mouseReleased' ? 'left' : 'none', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 }) }
   const press = async (code) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, code, key: code === 'Space' ? ' ' : code, windowsVirtualKeyCode: code === 'Space' ? 32 : 13 }) }
-  /** Bấm nút có chữ, rồi giữa màn hình, Enter, phím cách, cho tới khi game sang trạng thái mong đợi. */
-  const go = async (words, states) => {
-    const at = await js(`(${button})(${JSON.stringify(words)})`)
-    if (at) { await click(at); if (await until(states, 6000)) return true }
-    for (const act of [() => click([640, 360]), () => press('Enter'), () => press('Space')]) { await act(); if (await until(states, 1500)) return true }
+  /**
+   * Bấm cho tới khi game sang trạng thái mong đợi. Tìm lại nút nhiều lần: nút có thể hiện sau khi mã nạp xong, và
+   * Vite có thể tự tải lại trang ở lần mở đầu. Không có nút thì thử giữa màn hình, Enter, phím cách.
+   */
+  const go = async (words, states, ms) => {
+    const begin = Date.now(), others = [() => click([640, 360]), () => press('Enter'), () => press('Space')]
+    for (let i = 0; Date.now() - begin < ms;) {
+      const at = await js(`(${button})(${JSON.stringify(words)})`)
+      if (at) await click(at)
+      else if (Date.now() - begin > ms / 3) await others[i++ % 3]()
+      if (await until(states, at ? 2500 : 500)) return true
+    }
   }
   const url = new URL(base)
   if (bot) url.searchParams.set('bot', bot)
@@ -52,14 +59,14 @@ async function play({ send, on, base, dir, bot, step }) {
   const nav = await send('Page.navigate', { url: url.href })
   if (nav.errorText) throw Error(`không mở được ${url.href}: ${nav.errorText}`)
   const done = () => [...problems, ...[...errors].slice(0, 3).map((e) => `${where}: lỗi JavaScript: ${e}`)]
-  const first = await until(['mo-dau', 'choi', 'thang', 'thua'], 25000)
+  const first = await until(['mo-dau', 'choi', 'thang', 'thua'], 20000)
   if (!first) { problems.push(`${where}: game chưa khai báo trạng thái. Đặt \`document.documentElement.dataset.game\` thành \`mo-dau\`, \`choi\`, \`thang\`, \`thua\` mỗi khi đổi màn hình`); return done() }
   if (first !== 'mo-dau') problems.push(`${where}: chưa có màn hình mở đầu, game vào thẳng \`${first}\``)
   else {
     await wait(600)
     await shot('mo-dau')
     step(`bấm bắt đầu (${where})`)
-    if (!(await go(START, ['choi', 'thang', 'thua']))) { problems.push(`${where}: ở màn hình mở đầu, bấm nút bắt đầu, giữa màn hình, Enter hay phím cách đều không vào chơi (\`choi\`)`); return done() }
+    if (!(await go(START, ['choi', 'thang', 'thua'], 15000))) { problems.push(`${where}: ở màn hình mở đầu, bấm nút bắt đầu, giữa màn hình, Enter hay phím cách đều không vào chơi (\`choi\`)`); return done() }
   }
   if (!bot) return done()
   step(`chờ ${bot} (${where})`)
@@ -71,7 +78,7 @@ async function play({ send, on, base, dir, bot, step }) {
   const log = await js('window.__pxhLog'), i = log.findIndex(([s]) => s === end), from = log.slice(0, i).findLast(([s]) => s === 'choi')
   if (!from || log[i][1] - from[1] < 1500) problems.push(`${where}: vào chơi chưa tới 1,5 giây đã ${name[end]}. Bot phải bấm phím qua lớp điều khiển của người chơi, không gán thẳng kết quả`)
   step(`chơi lại (${where})`)
-  if (!(await go(AGAIN, ['choi', 'mo-dau']))) problems.push(`${where}: ${name[end]} xong không chơi lại được bằng nút trên màn hình, Enter hay phím cách`)
+  if (!(await go(AGAIN, ['choi', 'mo-dau'], 9000))) problems.push(`${where}: ${name[end]} xong không chơi lại được bằng nút trên màn hình, Enter hay phím cách`)
   return done()
 }
 

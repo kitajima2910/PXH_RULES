@@ -3031,6 +3031,27 @@ to('mo-dau')</script>"#;
     }
 }
 
+/// Nút hiện chậm hơn trang, nút sau ván là "Chơi tiếp", server cũ đã tắt: đều không phải lỗi của game.
+#[test]
+#[ignore = "cần Node 22 và Edge hoặc Chrome"]
+fn test_game_loop_does_not_blame_a_good_game() {
+    use pxh::engine::brief;
+    const GAME: &str = r#"<!doctype html><html data-game="mo-dau"><meta charset=utf-8><body><button id=b hidden>Bắt đầu</button><script>
+const root=document.documentElement,bot=new URLSearchParams(location.search).get('bot')
+b.onclick=()=>{b.hidden=true;root.dataset.game='choi';if(bot)setTimeout(()=>{root.dataset.game=bot;b.textContent='Chơi tiếp';b.hidden=false},2500)}
+setTimeout(()=>b.hidden=false,3000)</script>"#;
+    let proj = TempDir::new("pxh-loop-cham");
+    fs::write(proj.0.join("index.html"), GAME).unwrap();
+    fs::write(proj.0.join(brief::FILE), "- Thắng khi: a\n- Thua khi: b\n").unwrap();
+    let dir = ".pxh/runs/r1-so-hinh";
+    let (_, l) = brief::play(&proj.0, dir, None).unwrap();
+    assert!(l.is_empty(), "{l:?}");
+    // Cổng 9 không có ai nghe. Người dùng vừa đưa địa chỉ thì báo lỗi; địa chỉ nhớ từ trước thì tự mở game.
+    assert!(brief::play(&proj.0, dir, Some("http://127.0.0.1:9/")).is_err());
+    let (url, l) = brief::play(&proj.0, dir, None).unwrap();
+    assert!(l.is_empty() && !url.contains(":9/"), "{url} {l:?}");
+}
+
 /// Trang treo ở lần mở đầu thì tự mở lại; treo mãi thì phải nói kẹt ở bước nào.
 #[test]
 #[ignore = "cần Node 22 và Edge hoặc Chrome"]

@@ -14,6 +14,7 @@ use serde_json::json;
 
 use crate::engine::exec::run_with_timeout;
 use crate::engine::fingerprint::{tree, Fnv};
+use crate::engine::game::kept_as_no_better;
 use crate::engine::verify::safe_join;
 
 const SCRIPT: &str = include_str!("measure-game.mjs");
@@ -198,17 +199,28 @@ pub fn measure(
     path: Option<&str>,
     url: Option<&str>,
 ) -> Result<Measure, String> {
+    measure_at(root, dir, name, path, url, None)
+}
+
+/// `saved`: địa chỉ nhớ từ lần trước, chỉ dùng khi server đó còn chạy.
+fn measure_at(
+    root: &Path,
+    dir: &str,
+    name: &str,
+    path: Option<&str>,
+    url: Option<&str>,
+    saved: Option<&str>,
+) -> Result<Measure, String> {
     let at = safe_join(root, dir).ok_or_else(|| format!("đường dẫn không hợp lệ: {dir}"))?;
     let io = |e: std::io::Error| format!("không ghi được vào {dir}: {e}");
     let png = at.join(format!("{name}.png"));
     let source = tree(root);
     let shoots = name != TRIANGLES;
-    let options =
-        json!({ "png": shoots.then(|| full(&png)), "walk": !shoots, "path": path, "url": url });
+    let options = json!({ "png": shoots.then(|| full(&png)), "walk": !shoots, "path": path, "url": url.or(saved), "saved": url.is_none() });
     let found = open(root, &at, name, options).map_err(|e| format!("không đo được game: {e}"))?;
     let mut m: Measure = serde_json::from_str(&found).map_err(|_| "không đọc được kết quả đo")?;
     m.tree = source;
-    m.given_url = url.map(String::from);
+    m.given_url = url.or(saved).map(String::from);
     if shoots {
         m.image = hash(&fs::read(&png).map_err(io)?);
     }
@@ -264,7 +276,7 @@ pub fn triangles(root: &Path, dir: &str, max: u64) -> Result<String, Vec<String>
         Some(m) if m.tree == tree(root) && m.peak > 0 => m,
         last => {
             let url = last.and_then(|m| m.given_url);
-            measure(root, dir, TRIANGLES, None, url.as_deref()).map_err(|e| {
+            measure_at(root, dir, TRIANGLES, None, None, url.as_deref()).map_err(|e| {
                 vec![format!("{e}\nGame cần cách mở riêng thì tự chạy nó rồi: `pxh engine shot do --url http://localhost:<cổng>`")]
             })?
         }
@@ -350,7 +362,20 @@ fn largest_spot(on: &mut [bool]) -> usize {
     best
 }
 
-/// Hai ảnh có phải chụp trong game, từ hai bản khác nhau, và nhìn ra khác nhau hay không.
+fn looks_same((share, spot): (f64, usize)) -> bool {
+    share < MIN_CHANGED && spot < MIN_SPOT
+}
+
+/// Hai ảnh đã chụp không khác nhau tới mức nhìn ra được.
+pub fn no_visible_change(root: &Path, dir: &str) -> bool {
+    let all = load(root, dir);
+    all.get(CURRENT)
+        .zip(all.get(BLENDER))
+        .and_then(|(a, b)| changed(a, b))
+        .is_some_and(looks_same)
+}
+
+/// Hai ảnh có phải chụp trong game, từ hai bản khác nhau; không nhìn ra khác nhau thì kết luận phải nói thật.
 pub fn pair_problems(root: &Path, dir: &str) -> Vec<String> {
     let all = load(root, dir);
     let mut l = Vec::new();
@@ -379,10 +404,9 @@ pub fn pair_problems(root: &Path, dir: &str) -> Vec<String> {
         return l;
     }
     match changed(a, b) {
-        Some((share, spot)) if share < MIN_CHANGED && spot < MIN_SPOT => l.push(format!(
-            "hai ảnh gần như giống nhau: chỉ {:.1}% ảnh khác nhau nhìn thấy được, cần từ {:.0}%, hoặc một chỗ nhỏ nhưng khác hẳn. Đưa camera lại gần vật đang so (cùng một góc cho cả hai lần), hoặc làm bản Blender khác hẳn: thêm chi tiết, bo cạnh, texture; rồi chụp lại cả hai",
-            share * 100.0,
-            MIN_CHANGED * 100.0
+        Some(d @ (share, _)) if looks_same(d) && !kept_as_no_better(root, dir) => l.push(format!(
+            "hai ảnh gần như giống nhau: chỉ {:.1}% ảnh khác nhau nhìn thấy được. Chọn một: (a) bản Blender đúng là không đẹp hơn thì giữ bản cũ, ghi vào `ket-luan.md` hai dòng `Chọn: hiện tại` và `Khác biệt: không`; giảm lưới cho nhẹ vẫn được dùng trong game nhưng không tính là làm đẹp; (b) làm bản Blender khác hẳn: thêm chi tiết, bo cạnh, texture, đưa camera lại gần, rồi chụp lại cả hai",
+            share * 100.0
         )),
         None => l.push("thiếu số liệu so ảnh: chụp lại cả hai bằng `pxh engine shot`".into()),
         _ => {}
@@ -443,6 +467,21 @@ mod tests {
                 .join("")
                 .contains("gần như giống nhau"));
         }
+        // Nói thật là không khác và giữ bản cũ thì được; vẫn khen bản Blender thì không.
+        let say = |t: &str| fs::write(d.join(DIR).join("ket-luan.md"), t).unwrap();
+        assert!(no_visible_change(&d, DIR));
+        say("Chọn: blender\nKhác biệt: không");
+        assert_eq!(pair_problems(&d, DIR).len(), 1);
+        say("Chọn: hiện tại\nLý do: đẹp hơn");
+        assert_eq!(pair_problems(&d, DIR).len(), 1);
+        say("- **Chọn: hiện tại**\n- **Khác biệt:** không, hai ảnh như nhau");
+        assert!(pair_problems(&d, DIR).is_empty());
+        // Chưa đưa bản Blender vào game thì nói gì cũng không được.
+        put(&d, &a, &shot("cu", grid(0, 0)));
+        assert!(pair_problems(&d, DIR)
+            .join("")
+            .contains("chưa được đưa vào game"));
+        fs::remove_file(d.join(DIR).join("ket-luan.md")).unwrap();
         // Vật nhỏ nhưng thấy rõ: 20 ô trong 1000 là 2%, dưới mức 3%.
         put(&d, &a, &shot("moi", grid(20, 160)));
         assert!(pair_problems(&d, DIR).is_empty());

@@ -8,7 +8,7 @@ import { createServer as probe } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import { inflateSync } from 'node:zlib'
 
-const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk, page, bots, dir }
+const o = JSON.parse(process.argv[2]) // { root, browser, work, out, png, url, path, walk, page, bots, dir, saved }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const stop = []
 const begin = Date.now()
@@ -65,10 +65,17 @@ function meter() {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json' }
 const freePort = () => new Promise((ok, no) => { const s = probe().once('error', no).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
 
+/** Địa chỉ nhớ từ lần trước có thể là server đã tắt. */
+const alive = (url) => fetch(url, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false)
+
 async function openGame() {
   if (o.url) {
     if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(o.url).hostname)) throw Error('--url chỉ nhận địa chỉ trên máy này (localhost)')
-    return o.url
+    if (!o.saved || await alive(o.url)) return o.url
+    // Tự mở lại, giữ nguyên đường dẫn trang.
+    const { pathname, search } = new URL(o.url)
+    o.url = null
+    return new URL(pathname + search, await openGame()).href
   }
   const pkg = existsSync(join(o.root, 'package.json')) ? JSON.parse(readFileSync(join(o.root, 'package.json'), 'utf8')) : {}
   if (pkg.dependencies?.vite || pkg.devDependencies?.vite) {

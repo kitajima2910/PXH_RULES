@@ -186,6 +186,7 @@ pub fn play(root: &Path, dir: &str, url: Option<&str>) -> Result<(String, Vec<St
     let io = |e: std::io::Error| format!("không ghi được vào {dir}: {e}");
     fs::create_dir_all(&at).map_err(io)?;
     let record = at.join(RECORD);
+    let saved = url.is_none();
     let url = match url {
         Some(u) => {
             let o = Opened {
@@ -200,7 +201,7 @@ pub fn play(root: &Path, dir: &str, url: Option<&str>) -> Result<(String, Vec<St
             .and_then(|t| serde_json::from_str::<Opened>(&t).ok())
             .and_then(|o| o.url),
     };
-    let options = json!({ "bots": bots(root), "dir": shot::full(&at), "url": url });
+    let options = json!({ "bots": bots(root), "dir": shot::full(&at), "url": url, "saved": saved });
     let text = shot::open(root, &at, LOOP, options).map_err(|e| {
         format!("không chơi thử được: {e}\nGame cần cách mở riêng thì tự chạy nó rồi: `pxh engine shot {LOOP} --url http://localhost:<cổng>`")
     })?;

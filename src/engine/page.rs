@@ -187,7 +187,7 @@ pub fn look(
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
     };
-    let options = json!({ "page": shot::full(&at), "path": target.path, "url": target.url });
+    let options = json!({ "page": shot::full(&at), "path": target.path, "url": target.url, "saved": url.is_none() });
     let text = shot::open(root, &at, PAGE, options).map_err(|e| {
         format!("không mở được trang: {e}\nTrang cần cách mở riêng thì tự chạy nó rồi: `pxh engine shot {PAGE} --url http://localhost:<cổng>`; trang không phải `index.html` thì thêm `--path <file>.html`")
     })?;

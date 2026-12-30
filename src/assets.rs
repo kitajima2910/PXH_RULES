@@ -201,6 +201,14 @@ pub const SHARED_SPECIALIST_SKILLS: &[(&str, &str)] = &[
         include_str!("../core/skills/character-animation/SKILL.md"),
     ),
     (
+        "character-outfits",
+        include_str!("../core/skills/character-outfits/SKILL.md"),
+    ),
+    (
+        "rhythm-game",
+        include_str!("../core/skills/rhythm-game/SKILL.md"),
+    ),
+    (
         "scene-clarity",
         include_str!("../core/skills/scene-clarity/SKILL.md"),
     ),

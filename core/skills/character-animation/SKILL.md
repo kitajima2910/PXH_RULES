@@ -1,12 +1,12 @@
 ---
 name: character-animation
 description: >-
-  Nhân vật có xương cử động đúng: chuyển hoạt ảnh sang xương khác, đo lún đất, lơ lửng, trượt chân, gối và khuỷu gập ngược, cổ tay gãy, vòng lặp giật bằng script; khớp tốc độ chân, trộn động tác thân trên, đưa tay chạm đúng vật. Dùng khi gắn, sửa hoặc nghiệm thu hoạt ảnh nhân vật 3D trong game Three.js.
+  Nhân vật có xương cử động đúng: chuyển hoạt ảnh sang xương khác, đo lún đất, lơ lửng, trượt chân, gối và khuỷu gập ngược, cổ tay gãy, mũi chân bẻ, khớp lật, vòng lặp giật bằng script; dùng bản thu người thật (BVH); khớp tốc độ chân, trộn động tác thân trên, đưa tay chạm đúng vật. Dùng khi gắn, sửa hoặc nghiệm thu hoạt ảnh nhân vật 3D trong game Three.js.
 ---
 
 # Hoạt ảnh nhân vật: đo trước, xem sau
 
-Tìm model và hoạt ảnh: `free-3d-assets`. Giảm lưới: mục 4 của skill đó. Skill này bắt đầu từ lúc đã có file GLB có xương.
+Tìm model và hoạt ảnh: `free-3d-assets`. Thay quần áo, váy và da xuyên nhau: `character-outfits`. Nhảy đúng nhạc: `rhythm-game`. Giảm lưới: mục 4 của skill đó. Skill này bắt đầu từ lúc đã có file GLB có xương.
 
 Lỗi hoạt ảnh hầu như chỉ người xem mới thấy, và thấy rất muộn. Phần lớn đo được bằng số, nên **đo mọi động tác của mọi nhân vật trước khi đưa cho người dùng xem**.
 
@@ -75,16 +75,19 @@ function wrist(side) {
 }
 
 scene.updateMatrixWorld(true)
-const stand = animations.find((a) => /idle|stand|dung/i.test(a.name)); if (stand) pose(stand, 0)
+const stand = animations.filter((a) => /idle|stand|dung/i.test(a.name) && !/crouch|sit|swim|climb|hang|ledge|kneel/i.test(a.name)).sort((a, b) => a.name.length - b.name.length)[0]; if (stand) pose(stand, 0)
 const body = reach(), tall = body.high - body.low, size = tall / 1.7, left = at('Lthigh').sub(at('Rthigh')).setY(0).normalize(), front = new THREE.Vector3(-left.z, 0, left.x)
+/** Góc giữa ống chân và bàn chân, độ; bộ xương không có mũi chân thì bỏ qua. */
+const ankle = (s) => bones[s + 'toe'] ? at(s + 'foot').sub(at(s + 'shin')).angleTo(at(s + 'toe').sub(at(s + 'foot'))) * DEG : null
+const flat = { L: ankle('L'), R: ankle('R') }
 const tris = skins.reduce((n, s) => n + (s.geometry.index?.count ?? s.geometry.attributes.position.count) / 3, 0)
 console.log(`${file}: ${(fs.statSync(file).size / 1048576).toFixed(2)} MB, ${Math.round(tris).toLocaleString('vi')} tam giác, cao ${tall.toFixed(2)} m, nhìn về ${Math.abs(front.z) > Math.abs(front.x) ? (front.z > 0 ? '+z' : '-z') : front.x > 0 ? '+x' : '-x'}`)
 if (tall < 0.3 || tall > 4) notes.push(`cao ${tall.toFixed(2)} m: sai đơn vị? Các mức đo bên dưới tính theo chiều cao này`)
 if (!animations.length) errors.push('file không có hoạt ảnh')
 
 for (const clip of animations) {
-  const bad = [], hint = [], L = clip.duration, name = clip.name, KEYS = ['Lfoot', 'Rfoot', 'Lhand', 'Rhand', 'hips'], rows = []
-  let low = Infinity, sunk = -1, knee = 1, elbow = 180, bend = 0, move = 0
+  const bad = [], hint = [], L = clip.duration, name = clip.name, legs = ['L', 'R'].flatMap((s) => ['thigh', 'shin', 'foot'].map((k) => bones[s + k])), KEYS = ['Lfoot', 'Rfoot', 'Lhand', 'Rhand', 'hips'], rows = []
+  let low = Infinity, sunk = -1, knee = 1, elbow = 180, bend = 0, move = 0, toes = 0, flip = [0, 0, '']
   for (let i = 0; i <= FRAMES; i++) {
     pose(clip, (L * i) / FRAMES * 0.9999)
     const r = reach(); if (r.low < low) { low = r.low; sunk = i }
@@ -92,14 +95,18 @@ for (const clip of animations) {
     const side = at('Lthigh').sub(at('Rthigh')).normalize()
     for (const s of ['L', 'R']) {
       const a = at(s + 'shin').sub(at(s + 'thigh')).normalize(), b = at(s + 'foot').sub(at(s + 'shin')).normalize(); knee = Math.min(knee, a.cross(b).dot(side))
-      elbow = Math.min(elbow, at(s + 'arm').sub(at(s + 'fore')).angleTo(at(s + 'hand').sub(at(s + 'fore'))) * DEG); bend = Math.max(bend, wrist(s))
+      elbow = Math.min(elbow, at(s + 'arm').sub(at(s + 'fore')).angleTo(at(s + 'hand').sub(at(s + 'fore'))) * DEG); bend = Math.max(bend, wrist(s)); if (flat[s] !== null) toes = Math.max(toes, ankle(s) - flat[s])
     }
   }
+  // Bản thu chuyển động hay có khớp lật 150-180° trong một khung: mắt thấy chân giật, đo thưa thì sót.
+  let last = null; for (let t = 0; t < L; t += 1 / 30) { pose(clip, t); const q = legs.map((b) => b.quaternion.clone()); last?.forEach((x, k) => { const a = x.angleTo(q[k]) * DEG; if (a > flip[0]) flip = [a, t, legs[k].name] }); last = q }
   const still = move < 0.004 * size, travel = rows.at(-1)[4].clone().sub(rows[0][4]).setY(0).length(), loop = isLoop(name) && !still
   if (still) hint.push('đứng im (tư thế, hoặc xương không khớp tên)')
   if (low < -0.03 * size) bad.push(`lún đất ${(-low * 100).toFixed(1)} cm ở ${Math.round((sunk / FRAMES) * 100)}%`)
   if (!isAir(name) && low > 0.04 * size) bad.push(`lơ lửng ${(low * 100).toFixed(1)} cm suốt động tác`)
   if (knee < -0.25) bad.push(`gối gập ngược (${knee.toFixed(2)})`)
+  if (toes > 45) (toes > 75 ? bad : hint).push(`mũi chân bẻ lên ${toes.toFixed(0)}°`)
+  if (flip[0] > 75) (flip[0] > 110 ? bad : hint).push(`khớp ${flip[2]} lật ${flip[0].toFixed(0)}° trong một khung ở giây ${flip[1].toFixed(2)}`)
   if (elbow < 15) bad.push(`khuỷu gập xuyên tay (${elbow.toFixed(0)}°)`)
   if (bend > 85) (bend > 100 ? bad : hint).push(`cổ tay bẻ ${bend.toFixed(0)}°`)
   if (loop && travel < 0.3 * size) { const gap = Math.max(...rows[0].map((p, k) => p.distanceTo(rows.at(-1)[k]))); if (gap > 0.05 * size) bad.push(`vòng lặp giật ${(gap * 100).toFixed(0)} cm`) }
@@ -127,6 +134,8 @@ process.exit(errors.length ? 1 : 0)
 | `lơ lửng` | Hông không được nhân theo tỉ lệ chiều dài chân |
 | `gối gập ngược`, `khuỷu gập xuyên tay` | Hai bộ xương có tư thế gốc khác nhau (tay buông và tay dang) mà chép thẳng góc quay |
 | `cổ tay bẻ` | Bàn tay hai bộ hướng khác nhau. Xoay theo hướng ngón và lòng bàn tay |
+| `mũi chân bẻ lên` | Bàn chân hai bộ xương có hướng gốc khác nhau. Dáng ngồi thấp, đẩy vật có thể tới 60°; đứng, đi, nhảy múa thì đưa về lên 30°, xuống 50°, ngang 20°; phần thừa dồn về gối và háng, giữ mũi chân đứng yên trên sàn |
+| `khớp … lật` | Lỗi máy thu trong bản thu chuyển động. Bỏ đoạn đó, lấy đoạn khác; làm mượt không cứu được |
 | `vòng lặp giật` | Khung cuối khác khung đầu, hoặc cắt sai đoạn |
 | `đứng im` | Tên xương trong hoạt ảnh không khớp tên xương trong model |
 
@@ -147,6 +156,17 @@ Làm trong Blender headless, theo thứ tự:
 Lưu file `.blend` sau bước giảm lưới và nướng texture (vài phút), để lần sau chỉ làm lại động tác (vài giây).
 
 Giảm lưới xong thấy vết rách nhỏ dù lưới kín: tam giác mới đọc nhầm khoảng trống đen giữa các mảnh texture. Trải lại UV rồi nướng màu, độ nhám, normal từ bản gốc.
+
+### Bản thu người thật (BVH)
+
+Kho CMU (`mocap.cs.cmu.edu`) miễn phí, dùng thương mại được, không bán lại nguyên kho; ghi nguồn vào `ASSETS_LICENSE.md`. Three.js đọc bằng `BVHLoader`. Kinh nghiệm:
+
+- Khung 0 thường là dáng chữ T, dùng làm tư thế gốc cho bước 2. Đơn vị không phải mét: nhân theo chiều dài chân.
+- Bản thu không có ngón tay: tự đặt ngón cong nhẹ và khép, đừng để bàn tay xòe cứng.
+- Làm mượt bằng trung bình có trọng số khoảng 7 khung ở 120 khung/giây để bỏ rung của điểm đánh dấu.
+- Bỏ đoạn chống tay xuống sàn, đoạn nhảy đôi và đoạn gập người sâu: sang nhân vật khác vóc thì tay lơ lửng.
+- Nối hai đoạn ở chỗ hai tư thế giống nhau nhất, trộn 0,2-0,4 giây, giữ bàn chân trụ đứng yên khi trộn.
+- **Vũ đạo của ca sĩ, nhóm nhạc có chủ:** không chép, chỉ làm động tác riêng cùng phong cách.
 
 ## 3. Phát trong game
 

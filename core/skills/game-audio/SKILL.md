@@ -288,14 +288,14 @@ else:
 /** Âm thanh của game. `base` là thư mục chứa sounds.json và các file .mp3. */
 export async function createAudio(base = '/audio/') {
   const ctx = new AudioContext(), table = await (await fetch(base + 'sounds.json')).json(), names = Object.keys(table)
-  const saved = JSON.parse(localStorage.getItem('volume') ?? '{}')
+  const KEY = 'volume:' + location.pathname, saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') // khóa riêng từng game: game khác cùng địa chỉ từng làm nhạc im hẳn
   const master = ctx.createDynamicsCompressor(), bus = {}, buffers = {}, playing = {}, loops = {}, last = {}
   master.connect(ctx.destination) // nén nhẹ để nhiều tiếng cùng lúc không vỡ
   const echo = ctx.createConvolver(), wet = ctx.createGain(), ducker = ctx.createGain()
   wet.gain.value = 0
   echo.connect(wet).connect(master)
   ducker.connect(master)
-  for (const [k, v] of Object.entries({ music: 0.5, sfx: 0.9, loop: 0.6 })) {
+  for (const [k, v] of Object.entries({ music: 0.8, sfx: 0.9, loop: 0.6 })) {
     bus[k] = ctx.createGain()
     bus[k].gain.value = saved[k] ?? v
     bus[k].connect(k === 'music' ? ducker : master)
@@ -402,7 +402,7 @@ export async function createAudio(base = '/audio/') {
     setVolume(kind, value) {
       bus[kind].gain.setTargetAtTime(value, ctx.currentTime, 0.05)
       saved[kind] = value
-      localStorage.setItem('volume', JSON.stringify(saved))
+      localStorage.setItem(KEY, JSON.stringify(saved))
     },
   }
 }

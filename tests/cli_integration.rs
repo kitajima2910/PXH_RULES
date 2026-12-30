@@ -270,6 +270,8 @@ fn test_3d_game_art_shared_skills_across_all_adapters() {
         "game-video",
         "game-shell",
         "asset-packing",
+        "character-outfits",
+        "rhythm-game",
         "scene-clarity",
         "multiplayer-rooms",
         "temp-cleanup",
@@ -472,6 +474,25 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
                 "KEY.length < 16",
                 "blobs.has(url.href)",
                 "Không gọi đây là \"bảo mật\"",
+            ][..],
+        ),
+        (
+            "character-outfits",
+            &[
+                "thu vào trong",
+                "Không xóa tam giác nào",
+                "chân lọt qua vải",
+                "trông như trẻ em",
+            ][..],
+        ),
+        (
+            "rhythm-game",
+            &[
+                "ctx.currentTime",
+                "findBeat",
+                "Dời nửa phách",
+                "Không gửi đi đâu",
+                "đều có chủ",
             ][..],
         ),
         (

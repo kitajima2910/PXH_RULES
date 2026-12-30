@@ -427,6 +427,66 @@ const PICKS: &[Pick] = &[
         topics: API_TOPICS,
     },
     Pick {
+        id: "rhythm-game",
+        stack: GAME_ENGINES,
+        stack_name: "game web",
+        named: &[
+            "game nhịp",
+            "game nhịp điệu",
+            "game âm nhạc",
+            "game nhảy theo nhạc",
+            "game nhảy audition",
+            "rhythm game",
+            "dance game",
+        ],
+        topics: &[
+            "theo nhạc",
+            "theo nhịp",
+            "đúng nhịp",
+            "khớp nhịp",
+            "lệch nhịp",
+            "dò nhịp",
+            "nhịp nhạc",
+            "bpm",
+            "phách",
+            "vũ đạo",
+            "nhảy múa",
+            "điệu nhảy",
+            "rhythm",
+        ],
+    },
+    Pick {
+        id: "character-outfits",
+        stack: &["\"three\"", "\"@babylonjs/core\""],
+        stack_name: "game 3D",
+        named: &[
+            "thay đồ nhân vật",
+            "thay đồ cho nhân vật",
+            "tủ đồ nhân vật",
+            "quần áo nhân vật",
+            "character customization",
+        ],
+        topics: &[
+            "thay đồ",
+            "đổi đồ",
+            "mặc đồ",
+            "phối đồ",
+            "tủ đồ",
+            "trang phục",
+            "quần áo",
+            "xuyên áo",
+            "xuyên quần",
+            "váy",
+            "áo dài",
+            "áo choàng",
+            "outfit",
+            "outfits",
+            "wardrobe",
+            "costume",
+            "skirt",
+        ],
+    },
+    Pick {
         id: "game-audio",
         stack: GAME_ENGINES,
         stack_name: "game web",
@@ -817,6 +877,30 @@ mod tests {
         assert!(ids(&[vite], "thêm trang đặt phòng khách sạn online").is_empty());
         assert!(ids(&[vite], "thêm animation cho nút bấm").is_empty());
         assert!(!ids(&[THREE], "thêm phòng ngủ vào căn nhà").contains(&"multiplayer-rooms"));
+    }
+
+    #[test]
+    fn rhythm_games_and_outfits_have_their_own_skill() {
+        for (prompt, id) in [
+            ("nhân vật nhảy bị lệch nhịp bài hát", "rhythm-game"),
+            (
+                "cho nhân vật nhảy theo nhạc mp3 của người chơi",
+                "rhythm-game",
+            ),
+            ("nhan vat nhay theo nhac", "rhythm-game"),
+            ("thêm tủ đồ cho nhân vật", "character-outfits"),
+            ("váy bị chân xuyên qua khi đá", "character-outfits"),
+            ("quần áo xuyên người", "character-outfits"),
+        ] {
+            assert_eq!(ids(&[THREE], prompt).first(), Some(&id), "{prompt}");
+        }
+        assert_eq!(ids(&[], "làm game nhảy theo nhạc"), ["rhythm-game"]);
+        // Nhảy qua vật cản, tủ đồ trong cảnh nhà, web bán quần áo.
+        assert!(!ids(&[THREE], "nhân vật nhảy cao hơn").contains(&"rhythm-game"));
+        let api = ("package.json", r#"{"dependencies":{"express":"5"}}"#);
+        assert!(ids(&[api], "thêm API giỏ hàng quần áo")
+            .iter()
+            .all(|i| *i != "character-outfits"));
     }
 
     #[test]

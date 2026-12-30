@@ -223,6 +223,30 @@
       "trusted": true
     },
     {
+      "id": "character-outfits",
+      "name": "Character Outfits",
+      "version": "1.0.0",
+      "description": "Nhân vật Three.js thay quần áo: món đồ dùng chung bộ xương, da không lòi qua áo, váy rủ như vải và không xuyên chân, phối đồ ngẫu nhiên, mã bộ đồ, tủ đồ có ảnh.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
+      "id": "rhythm-game",
+      "name": "Rhythm Game",
+      "version": "1.0.0",
+      "description": "Game nhịp nhạc và nhảy theo nhạc trên web: dò phách từ mp3, đồng hồ lấy từ âm thanh, chấm Perfect tới Miss, bù trễ tai nghe, mp3 của người chơi, nhân vật nhảy đúng phách.",
+      "license": "MIT",
+      "source": "official-pxh",
+      "domains": ["game"],
+      "compatibility": { "agents": ["all"] },
+      "dependencies": [],
+      "trusted": true
+    },
+    {
       "id": "scene-clarity",
       "name": "Scene Clarity",
       "version": "1.0.0",

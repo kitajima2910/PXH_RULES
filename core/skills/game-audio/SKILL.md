@@ -12,7 +12,7 @@ Ngân sách game điện thoại: tiếng tải lần đầu tối đa 3 MB. Nh�
 
 **AI không nghe được.** Script chỉ loại được bản thu hỏng (vỡ, ồn, đục). Hay hay không thì người dùng nghe ở trang nghe thử (mục 4); trước đó ghi rõ "chưa có người nghe duyệt", không tự nhận là hay.
 
-**Tiếng của vật có thật phải là bản thu thật**: xe, thú vật, bước chân, va chạm, nổ, gió, mưa, lửa, nước. Tiếng tự tổng hợp chỉ dành cho giao diện, nhặt đồ, thắng thua. Đã tìm mà chưa có thì được dùng tiếng tổng hợp để tạm, nhưng phải ghi vào `ASSETS_LICENSE.md` một dòng có tên file và chữ "tổng hợp tạm", và nói cho người dùng; engine kiểm dòng này.
+**Tiếng của vật có thật phải là bản thu thật**: xe, thú vật, bước chân, va chạm, nổ, gió, mưa, lửa, nước. Tiếng tự tổng hợp chỉ dành cho giao diện, nhặt đồ, thắng thua. Đã tìm mà chưa có thì được dùng tiếng tổng hợp để tạm, nhưng phải ghi vào `ASSETS_LICENSE.md` một dòng có tên file và chữ "tổng hợp tạm", và nói cho người dùng; engine kiểm dòng này. Mỗi file như vậy còn phải có một dòng trong `TIENG_CAN_TAI.md` (mục 1), engine cũng kiểm.
 
 ## 1. Lấy tiếng
 
@@ -33,6 +33,7 @@ Theo thứ tự: tiếng người dùng đưa, tìm CC0, nhờ người dùng t�
 2. Tiếng kiếm chém trúng:       https://pixabay.com/sound-effects/search/sword%20hit/ -> lưu thành raw-audio/sword.mp3
 ```
 
+- **Còn file nào "tổng hợp tạm" thì ghi danh sách này vào `TIENG_CAN_TAI.md`**, mỗi dòng có tên file trong game, link tìm Pixabay kèm từ khóa và nơi lưu; chép các link vào báo cáo cuối.
 - Trong lúc chờ, dùng tiếng CC0 hoặc tổng hợp để game chạy được, rồi thay sau. Không tìm cách vượt qua lớp chặn tải của trang.
 - Người dùng tải xong thì chuẩn hóa bằng `audio.py` như mọi file khác. `raw-audio/` cho vào `.gitignore`: giấy phép không cho phát tán riêng file gốc.
 - Nhạc Pixabay có thể bị YouTube nhận diện bản quyền khi người chơi quay video. Nhắc người dùng tải kèm giấy chứng nhận giấy phép và giữ lại.

@@ -85,6 +85,40 @@ pub fn fakes(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Danh sách link để người dùng tự tải bản thu thay cho tiếng tổng hợp tạm.
+pub const WANTED: &str = "TIENG_CAN_TAI.md";
+
+const PAGES: [&str; 2] = [
+    "https://pixabay.com/sound-effects/",
+    "https://pixabay.com/music/",
+];
+
+/// File ghi là "tổng hợp tạm" mà chưa có dòng nào đưa link Pixabay cho nó.
+pub fn unlinked(root: &Path) -> Vec<String> {
+    let wanted = fs::read_to_string(root.join(WANTED)).unwrap_or_default();
+    let linked = |n: &str| {
+        wanted.lines().any(|l| {
+            mentions(l, n)
+                && PAGES.iter().any(|p| {
+                    l.split(p)
+                        .skip(1)
+                        .any(|rest| rest.starts_with(|c: char| c.is_alphanumeric()))
+                })
+        })
+    };
+    sounds(root)
+        .iter()
+        .filter(|s| {
+            s.license
+                .as_deref()
+                .is_some_and(|l| l.to_lowercase().contains("tổng hợp tạm"))
+        })
+        .map(|s| name(&s.file))
+        .filter(|n| !linked(n))
+        .map(String::from)
+        .collect()
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -143,6 +177,28 @@ pub fn write(root: &Path) -> Result<usize, String> {
 mod tests {
     use super::*;
     use crate::engine::testdir::TempDir;
+
+    #[test]
+    fn temporary_sounds_need_a_download_link() {
+        let d = TempDir::new("wanted");
+        let a = d.join("public/audio");
+        fs::create_dir_all(&a).unwrap();
+        for n in ["bgm.mp3", "wind.mp3", "gong.mp3"] {
+            fs::write(a.join(n), "x").unwrap();
+        }
+        fs::write(
+            d.join(LICENSES),
+            "| public/audio/bgm.mp3 | Tổng hợp tạm |\n| public/audio/wind.mp3 | tổng hợp tạm |\n| public/audio/gong.mp3 | CC0 |",
+        )
+        .unwrap();
+        assert_eq!(unlinked(&d), ["bgm.mp3", "wind.mp3"]);
+        let want = |t: &str| fs::write(d.join(WANTED), t).unwrap();
+        // Link trơn không kèm từ khóa, hoặc link trang khác, không giúp được người dùng.
+        want("bgm.mp3 https://pixabay.com/music/\nwind.mp3 https://example.com/wind");
+        assert_eq!(unlinked(&d).len(), 2);
+        want("| bgm.mp3 | https://pixabay.com/music/search/zen/ |\n| wind.mp3 | [gió](https://pixabay.com/sound-effects/search/cave%20wind/) |");
+        assert!(unlinked(&d).is_empty());
+    }
 
     #[test]
     fn synthetic_sounds_of_real_things_must_be_declared() {

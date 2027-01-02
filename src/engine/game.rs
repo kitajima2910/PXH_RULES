@@ -636,6 +636,7 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
     if needs.sound {
         if let Some(last) = tasks.last_mut() {
             last.acceptance.push(format!("Nhờ người dùng mở `{}` nghe từng tiếng, chọn Được hoặc Đổi rồi dán kết quả lại. Nói rõ tiếng nào chỉ là tổng hợp tạm. Không tự nhận tiếng hay", listen::FILE));
+            last.acceptance.push(format!("Nếu có `{}` thì chép các link trong đó vào báo cáo cuối, để người dùng tải bản thu thật về `raw-audio/` rồi nhờ thay", listen::WANTED));
         }
     }
 }
@@ -689,6 +690,10 @@ pub fn audio_problems(root: &Path) -> Vec<String> {
     let fakes = listen::fakes(root);
     if !fakes.is_empty() {
         l.push(format!("tiếng tự tổng hợp cho vật có thật, nghe giả: {}. Thay bằng bản thu CC0 (`find-sound.mjs` rồi `audio.py rank` trong skill `game-audio`). Đã tìm mà chưa có thì ghi vào `{}` mỗi file một dòng có tên file và chữ `tổng hợp tạm`, rồi nói cho người dùng", fakes.join(", "), listen::LICENSES));
+    }
+    let unlinked = listen::unlinked(root);
+    if !unlinked.is_empty() {
+        l.push(format!("tiếng tổng hợp tạm chưa có link cho người dùng tự tải bản thu thật: {}. Ghi vào `{}` mỗi file một dòng gồm tên file, link tìm `https://pixabay.com/sound-effects/search/<từ khóa tiếng Anh>/` (nhạc: `/music/search/<từ khóa>/`) và nơi lưu `raw-audio/<tên file>`", unlinked.join(", "), listen::WANTED));
     }
     l
 }

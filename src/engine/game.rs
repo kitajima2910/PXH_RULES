@@ -60,6 +60,77 @@ const LOOKS: &[&str] = &[
     "graphics",
 ];
 
+/// Danh sách model bảo tàng để người dùng tự tải (phải đăng nhập, AI không tải được).
+pub const MUSEUM_FILE: &str = "MODEL_CAN_TAI.md";
+
+const NO_MUSEUM: &[&str] = &["không cần bảo tàng", "không dùng bảo tàng"];
+
+/// Đồ mà bảo tàng có bản quét CC0.
+const RELICS: &[&str] = &[
+    "tượng",
+    "đồ cổ",
+    "cổ vật",
+    "pháp khí",
+    "đồ thờ",
+    "đỉnh hương",
+    "lư hương",
+    "bia đá",
+    "statue",
+    "statues",
+    "relic",
+    "relics",
+    "artifact",
+    "artifacts",
+];
+
+/// Có nhắc đồ cổ. "tưởng tượng", "đối tượng", "ấn tượng"... không phải bức tượng.
+fn mentions_relic(text: &str) -> bool {
+    let mut t = padded(text);
+    for other in [
+        "tưởng tượng",
+        "đối tượng",
+        "hiện tượng",
+        "ấn tượng",
+        "biểu tượng",
+        "trừu tượng",
+        "hình tượng",
+        "khí tượng",
+        "tượng trưng",
+    ] {
+        t = t.replace(other, "_");
+    }
+    find(&t, RELICS).is_some()
+}
+
+pub fn museum_problems(root: &Path) -> Vec<String> {
+    let text = fs::read_to_string(root.join(MUSEUM_FILE)).unwrap_or_default();
+    let is_model = |rest: &str| {
+        let url: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        url.rsplit('-')
+            .next()
+            .is_some_and(|id| id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    let linked = text
+        .split("https://sketchfab.com/3d-models/")
+        .skip(1)
+        .any(is_model);
+    // Tìm thật mà không có món nào: ghi các từ khóa đã thử thì vẫn đạt.
+    let tried = text.lines().any(|l| {
+        l.to_lowercase()
+            .split_once("không tìm thấy:")
+            .is_some_and(|(_, words)| {
+                words.split(',').filter(|w| !w.trim().is_empty()).count() >= 3
+            })
+    });
+    if linked || tried {
+        return vec![];
+    }
+    vec![format!("chưa có link model bảo tàng cho người dùng: đọc `pxh skills show free-3d-assets`, lưu `museum-asset.mjs` ở mục 3, chạy `node museum-asset.mjs model \"<từ khóa tiếng Anh>\"`, rồi ghi tối đa 3 món hợp nhất vào `{MUSEUM_FILE}`, mỗi dòng gồm tên, link script in ra, dùng vào đâu. Không bịa link. Thử ít nhất 3 từ khóa mà không có gì thì ghi một dòng `Không tìm thấy: <các từ khóa>`")]
+}
+
 /// Thêm cách chơi: cần tiếng, không nhất thiết có hình mới.
 const PLAY: &[&str] = &[
     "gameplay",
@@ -240,6 +311,8 @@ pub struct Needs {
     pub triangles: Option<u64>,
     /// Đề có nhà và máy có Blender để kiểm nhà kín mái.
     pub house: bool,
+    /// Đề có tượng, đồ cổ: phải đưa link model bảo tàng cho người dùng.
+    pub museum: bool,
     /// Skill phải mở trước khi thiết kế.
     pub skills: Vec<&'static str>,
     /// Chặng của game mới; `None` khi chỉ thêm vào game đang có.
@@ -454,6 +527,10 @@ pub fn needs(
             .or((!desktop_only).then_some(MAX_TRIANGLES))
             .filter(|_| measured),
         house: blender && shows && find(&p, HOUSES).is_some() && find(&p, OPEN_HOUSES).is_none(),
+        museum: shows
+            && find(&p, NO_MUSEUM).is_none()
+            && (mentions_relic(&p)
+                || fs::read_to_string(root.join(brief::FILE)).is_ok_and(|t| mentions_relic(&t))),
         skills,
         stage,
         plays,
@@ -504,6 +581,7 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
         (needs.blender, "so hình Blender"),
         (needs.triangles.is_some(), "giới hạn tam giác"),
         (needs.house, "nhà kín mái"),
+        (needs.museum, "link model bảo tàng"),
     ]
     .iter()
     .filter_map(|(on, n)| on.then_some(*n))
@@ -533,6 +611,10 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
             measured: needs.measured,
         });
     }
+    if needs.museum {
+        t.acceptance.push(format!("BẮT BUỘC đưa link model bảo tàng CC0 cho người dùng tự tải: ghi vào `{MUSEUM_FILE}` theo `pxh skills show free-3d-assets` (`museum-asset.mjs`). Phải đăng nhập mới tải được không phải lý do bỏ qua; trong lúc chờ vẫn làm bằng model tự tải được"));
+        t.checks.push(Check::MuseumLinks);
+    }
     if needs.house {
         t.acceptance.push("Nhà phải kín: mái chạm tường, đủ bốn tường, hai đầu có tường tam giác. Lưu nhà thành file GLB có tên chứa `house`, `cabin` hoặc `nha`; engine tự chạy Blender kiểm file đó khi verify. Cách tính mái từ tường: `pxh skills show blender-pipeline`".into());
         t.checks.push(Check::HouseClosed {
@@ -545,6 +627,11 @@ pub fn apply(tasks: &mut [Task], needs: &Needs, run: &str) {
             dir: compare_dir(run),
             max,
         });
+    }
+    if needs.museum {
+        if let Some(last) = tasks.last_mut() {
+            last.acceptance.push(format!("Chép các link trong `{MUSEUM_FILE}` vào báo cáo cuối và nói rõ người dùng cần đăng nhập Sketchfab, tải GLB rồi đặt vào `.asset-cache/`"));
+        }
     }
     if needs.sound {
         if let Some(last) = tasks.last_mut() {
@@ -841,6 +928,63 @@ mod tests {
     }
 
     #[test]
+    fn relic_games_must_list_museum_links() {
+        let d = project(THREE_GAME);
+        let get = |p: &str| needs(p, &classify(p, "game"), "game", &d, false, &|| false).museum;
+        for p in [
+            "thêm cảnh đền có tượng Phật",
+            "thêm màn chơi tìm pháp khí",
+            "thêm cảnh kho đồ cổ",
+            "add a scene with ancient statues",
+        ] {
+            assert!(get(p), "{p}");
+        }
+        // "tượng" trong từ khác, đề không có đồ cổ, hoặc người dùng không muốn.
+        for p in [
+            "thêm cảnh thế giới tưởng tượng",
+            "thêm cảnh rừng thật ấn tượng",
+            "thêm nhân vật, mỗi đối tượng có một màu",
+            "thêm màn chơi dự báo khí tượng",
+            "thêm cảnh đền có tượng Phật, không cần bảo tàng",
+            "thêm cảnh hang động",
+        ] {
+            assert!(!get(p), "{p}");
+        }
+        // Chặng sau chỉ nói "làm tiếp phần hình": đồ cổ nằm trong bản tóm tắt.
+        fs::write(
+            d.join(brief::FILE),
+            "- Ý tưởng: tìm đủ pháp khí\n- Chặng: khối xám\n",
+        )
+        .unwrap();
+        assert!(get("làm tiếp phần hình và tiếng"));
+    }
+
+    #[test]
+    fn museum_list_needs_real_model_links_or_the_words_tried() {
+        let d = project(THREE_GAME);
+        let check = |text: &str| {
+            fs::write(d.join(MUSEUM_FILE), text).unwrap();
+            museum_problems(&d).is_empty()
+        };
+        assert!(!museum_problems(&d).is_empty(), "chưa có file");
+        let link = "https://sketchfab.com/3d-models/none-5906d7cce06041729039423f36c974d5";
+        assert!(check(&format!("- Tiên nhân | {link} | đặt trên bàn thờ")));
+        assert!(check(&format!(
+            "[Tượng](https://sketchfab.com/3d-models/tuong-phat-{})",
+            "a".repeat(32)
+        )));
+        assert!(check("Không tìm thấy: dragon, lion, incense"));
+        for bad in [
+            "sẽ đưa link sau",
+            "https://sketchfab.com/search?q=buddha",
+            "https://sketchfab.com/3d-models/buddha-statue",
+            "Không tìm thấy: dragon",
+        ] {
+            assert!(!check(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn criteria_and_checks_go_to_the_writing_step() {
         let d = project(THREE_GAME);
         let class = classify("thêm cảnh hang động", "game");
@@ -852,6 +996,7 @@ mod tests {
             measured: true,
             triangles: Some(300_000),
             house: true,
+            museum: true,
             skills: vec!["free-3d-assets"],
             ..Needs::default()
         };
@@ -877,6 +1022,7 @@ mod tests {
         let text = t.acceptance.join("\n");
         assert!(text.contains("LÀ một phần của yêu cầu"), "{text}");
         assert!(text.contains("game-audio") && text.contains("blender-pipeline"));
+        assert!(t.checks.contains(&Check::MuseumLinks) && text.contains(MUSEUM_FILE));
         let others = tasks.iter().filter(|x| x.id != t.id);
         assert!(others
             .zip(&plain)

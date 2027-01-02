@@ -60,6 +60,8 @@ pub enum Check {
     },
     /// Game có đủ file mp3 thật và có mã phát chúng.
     GameAudio,
+    /// Có file liệt kê link model bảo tàng cho người dùng tự tải.
+    MuseumLinks,
     /// Hai ảnh chụp và kết luận so bản hiện tại với bản qua Blender.
     BlenderCompare {
         dir: String,
@@ -127,6 +129,7 @@ impl Check {
             | Check::FileExists { .. }
             | Check::FileContains { .. }
             | Check::PlanFile { .. }
+            | Check::MuseumLinks
             | Check::GameAudio
             | Check::BlenderCompare { .. }
             | Check::GameTriangles { .. }
@@ -144,6 +147,7 @@ impl Check {
         matches!(
             self,
             Check::GameAudio
+                | Check::MuseumLinks
                 | Check::BlenderCompare { .. }
                 | Check::GameTriangles { .. }
                 | Check::HouseClosed { .. }
@@ -162,6 +166,7 @@ impl Check {
             Check::FileContains { path, needle } => format!("file_contains:{path}:{needle}"),
             Check::PlanFile { path } => format!("plan_file:{path}"),
             Check::GameAudio => "game_audio".into(),
+            Check::MuseumLinks => "museum_links".into(),
             Check::BlenderCompare { .. } => "blender_compare".into(),
             Check::GameTriangles { max, .. } => format!("game_triangles:{max}"),
             Check::HouseClosed { .. } => "house_closed".into(),
@@ -410,6 +415,11 @@ pub fn run_check_since(project_root: &Path, check: &Check, doc_baseline: &[Strin
                 Ok(n) => format!("đủ file mp3 thật và mã có nạp. Engine không nghe được: nhờ người dùng mở {} nghe duyệt {n} tiếng", listen::FILE),
                 Err(e) => format!("đủ file mp3 thật và mã có nạp; tiếng hay hay dở thì người dùng phải nghe ({e})"),
             },
+        ),
+        Check::MuseumLinks => listed_evidence(
+            check,
+            game::museum_problems(project_root),
+            "có danh sách model bảo tàng; engine không mở link nên không biết món đó có hợp game hay không",
         ),
         Check::BlenderCompare { dir, measured } => {
             let mut l = game::compare_problems(project_root, dir);

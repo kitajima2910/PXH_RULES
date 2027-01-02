@@ -210,8 +210,10 @@ fn is_lockfile(lc: &str) -> bool {
     )
 }
 
+/// `SKILL.md` không phải tài liệu: đó là nội dung sản phẩm mà agent đọc rồi làm theo.
 fn is_text_doc(lc: &str) -> bool {
-    [".md", ".rst", ".adoc"].iter().any(|e| lc.ends_with(e))
+    lc.rsplit('/').next() != Some("skill.md")
+        && [".md", ".rst", ".adoc"].iter().any(|e| lc.ends_with(e))
 }
 
 /// Commit hiện tại. None khi không phải git repo hoặc chưa có commit nào.
@@ -279,6 +281,27 @@ pub fn tests_changed(root: &Path, is_test: impl Fn(&str) -> bool) -> Option<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_file_is_product_content_not_a_doc() {
+        for f in [
+            "core/skills/free-3d-assets/skill.md",
+            ".agents/skills/a/skill.md",
+            "skill.md",
+        ] {
+            assert!(!is_text_doc(f), "{f}");
+        }
+        // Tài liệu thật, kể cả file tên gần giống hoặc nằm trong thư mục skills.
+        for f in [
+            "readme.md",
+            "docs/skill-guide.md",
+            "docs/my-skill.md",
+            "core/skills/readme.md",
+            "skill.rst",
+        ] {
+            assert!(is_text_doc(f), "{f}");
+        }
+    }
 
     #[test]
     fn ignored_covers_children_only() {

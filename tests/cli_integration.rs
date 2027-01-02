@@ -433,6 +433,10 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "tối đa 8 MB",
         "img.scale(",
         "MAX_TRIS = 200000, MAX_MB = 30",
+        // Nhãn CC0 do người lạ dán, hoặc CC0 của siêu dữ liệu, không phải giấy phép của model.
+        "MUSEUMS.includes(m.user.username) && m.license?.label === 'CC0 Public Domain'",
+        "Nhãn \"Original\" **không phải CC0**",
+        "không dùng để xác nhận giấy phép",
         "to.startsWith(root + path.sep)",
         "### Hiện CREDITS trong game",
     ] {

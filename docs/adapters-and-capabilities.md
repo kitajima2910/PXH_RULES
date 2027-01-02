@@ -21,7 +21,7 @@ Khi `projectType` là `game`, các Agent hỗ trợ `skills: true` (`claude-code
 - `blender-pipeline`
 - `threejs-visual-qa`
 - `h5-performance`
-- `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, cổng giấy phép, cách giảm lưới)
+- `free-3d-assets` (nguồn model 3D miễn phí được phép kinh doanh, gồm hiện vật bảo tàng CC0 và cách ghép cảnh châu Á, tu tiên; cổng giấy phép, cách giảm lưới)
 - `game-trees` (cây, bụi tả thực mà nhẹ: sinh GLB có vỏ và lá thật, rải thành rừng)
 - `game-audio` (âm thanh mp3: tìm bản thu CC0 và loại bản kém, ghép lớp, chuẩn hóa, tiếng vang, tiếng xe lướt qua, phát trong trình duyệt)
 - `offline-pwa` (cài được như ứng dụng, chạy khi mất mạng, bài kiểm tra ngắt mạng thật)

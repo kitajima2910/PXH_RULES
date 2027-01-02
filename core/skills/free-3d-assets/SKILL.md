@@ -10,7 +10,7 @@ Dùng model làm sẵn khi cần nhân vật, khuôn mặt, cây cối, đồ v�
 
 ## 1. Chọn nguồn
 
-Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên đọc lại giấy phép của đúng model lúc tải.
+Giấy phép dưới đây đọc ngày 2026-12-25 (bảo tàng, 3DLabTools: 2027-01-01). Trang có thể đổi, nên đọc lại giấy phép của đúng model lúc tải.
 
 | Cần | Nguồn | Giấy phép | Cách lấy |
 |---|---|---|---|
@@ -22,11 +22,21 @@ Giấy phép dưới đây đọc ngày 2026-12-25. Trang có thể đổi, nên
 | Đồ vật, đá, gốc cây tả thực (**không lấy cây to**: một cây tới 17 triệu tam giác, 905 MB) | [Poly Haven](https://polyhaven.com/models) | CC0 | AI tự tải bằng `poly-haven.mjs`, xem mục 3 |
 | Cây tả thực, bụi, rừng | Skill `game-trees` (EZ-Tree) | MIT | Tự sinh ra GLB nhẹ |
 | Cây hoạt hình | Grab3D `tier: lightweight` | CC0 | AI tự tải qua API |
+| Đồ cổ thật của bảo tàng, nhất là châu Á: tượng Phật, tiên nhân, sư tử đá, đỉnh đồng, đỉnh hương | Smithsonian, Cleveland, Minneapolis (`artsmia`) và hai bảo tàng khác, qua Sketchfab | CC0 | Tìm bằng `museum-asset.mjs model`; người dùng đăng nhập Sketchfab bấm tải |
+| Tranh, hoa văn, áo bào làm tranh treo, họa tiết, nền giao diện (ảnh 2D) | [Cleveland Museum of Art](https://www.clevelandart.org/open-access) | CC0 | AI tự tải, `museum-asset.mjs image` |
+| Nguồn bổ sung khi các nguồn trên không có | [3DLabTools, **chỉ bộ CC0**](https://3dlabtools.com/resources/collections/cc0-3d-models) | CC0 ở bộ này; phần còn lại xem mục 2 | Người dùng đăng nhập bấm tải; không viết script (`robots.txt` chặn API) |
 | Vật liệu PBR | [ambientCG](https://ambientcg.com/), Poly Haven | CC0 | Tải bản 1K hoặc 2K |
 
 **Tuyệt đối không dùng model low-poly cho game**, dù miễn phí và nhẹ. Xét bằng mắt ở góc máy chơi: viền gãy khúc, lộ từng mặt phẳng, mảng màu phẳng không texture là low-poly, kể cả khi có 6.000 tam giác. Ghép khối cầu, bầu dục, nón đã làm mịn thành người hay cây cũng không đạt. Tên, tag hoặc `style` ghi low-poly thì loại ngay. Chỉ kết luận "không có model đạt" sau khi đã thử ít nhất 3 từ khóa ở 2 nguồn; khi đó báo người dùng kèm từ khóa đã thử.
 
 Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Trộn hoạt hình với tả thực thì từng model đẹp vẫn ra cảnh xấu.
+
+**Phong cách châu Á, tu tiên:** tới 2027-01-01 chưa tìm thấy bộ CC0 trọn gói, `xianxia`, `wuxia`, `hanfu` đều ra 0 kết quả. Tìm theo từng món rồi ghép, đừng báo "không có":
+
+- Linh thú: Grab3D `chinese-dragon`, `phoenix`, `kitsune-fox` (AI tạo, 800.000 tam giác, chưa có xương: giảm lưới, gắn xương).
+- Nội thất tả thực: Poly Haven, từ khóa `chinese`, `katana`, `lantern`, `tea`. Tượng, đỉnh đồng, bia đá: bảo tàng, từ khóa `dragon`, `immortal`, `lion`, `incense`, `buddha`.
+- Nhân vật: thân Rocketbox cộng đạo bào dựng theo `character-outfits`. Cung điện, núi bay, pháp bảo: dựng bằng `blender-pipeline`.
+- Nhà Nhật, trúc, hoa anh đào của Grab3D là hoạt hình màu kẹo: không đặt chung với đồ tả thực ở trên.
 
 **TRELLIS (Microsoft) không phải kho model.** Nó là AI tạo model từ ảnh, cần GPU NVIDIA từ 16 GB (TRELLIS.2: 24 GB) và Linux. Mã và model là MIT nhưng bước xuất GLB dùng `nvdiffrast`, giấy phép chỉ cho dùng phi thương mại. Không dùng cho sản phẩm kinh doanh nếu người dùng chưa tự xác nhận được giấy phép này.
 
@@ -37,6 +47,9 @@ Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Tr�
 - **Hỏi người dùng:** CC BY-SA, GPL, "royalty free" không có văn bản, QAL khi repo game công khai file gốc.
 - **Không dùng:** có chữ NC, "personal use", "editorial", "research only"; model không ghi giấy phép; model rip từ game hoặc phim.
 - Giấy phép model **không** bao gồm quyền thương hiệu và hình ảnh cá nhân: tránh logo, nhân vật nổi tiếng, người thật nhận ra được.
+- **3DLabTools có nhiều giấy phép trên một trang.** Chỉ lấy model mà trang của chính nó ghi CC0. Nhãn "Original" **không phải CC0**: được dùng trong game bán, nhưng cấm phát tán file gốc, nên không đưa vào repo công khai và phải hỏi người dùng trước; nhiều model loại này do AI tạo. Bỏ qua "User Upload": trang không bảo đảm người đăng có quyền.
+- **Nhãn CC0 do người lạ dán không đáng tin.** Trên Sketchfab có cả nhân vật anime nổi tiếng ghi CC0. Ở đó chỉ lấy của tài khoản bảo tàng trong `museum-asset.mjs`; không thêm tài khoản cá nhân vào danh sách.
+- **API 3D của Smithsonian (`3d-api.si.edu`): không dùng để xác nhận giấy phép.** Chữ `CC0` trong đó là của siêu dữ liệu và ảnh, còn file 3D ghi "All rights reserved". Lấy bản Smithsonian đăng trên Sketchfab, hoặc món có dấu CC0 trên [3d.si.edu/cc0](https://3d.si.edu/cc0).
 - Không thấy giấy phép thì coi như không được dùng. Không đoán, không dựa vào chữ "free".
 
 Mỗi model đưa vào project phải có một dòng trong `ASSETS_LICENSE.md` ở thư mục gốc:
@@ -110,7 +123,7 @@ for (const m of hit.slice(0, 12)) {
 console.log(hit.length + ' kết quả');
 ```
 
-**Xem dung lượng trước khi tải, với mọi nguồn.** File trên 30 MB thì không tải: chọn model khác. Giảm lưới một model vài triệu tam giác có thể treo Blender hơn 10 phút mà hình vẫn hỏng.
+**Xem dung lượng trước khi tải, với mọi nguồn.** File trên 30 MB thì không tải: chọn model khác (riêng model bảo tàng, xem dưới). Giảm lưới một model vài triệu tam giác có thể treo Blender hơn 10 phút mà hình vẫn hỏng.
 
 Poly Haven: lưu thành `poly-haven.mjs`. `node poly-haven.mjs "mossy rock"` để tìm, `node poly-haven.mjs --get boulder_01` để tải vào `.asset-cache/ph/`; model quá nặng bị từ chối, không sửa mức chặn để lách. API bắt buộc có `User-Agent` là tên ứng dụng; không đưa tên hay email người dùng vào.
 
@@ -149,6 +162,36 @@ if (!get) {
   console.log(`Đã tải ${arg}: ${tris} tam giác, ${mb.toFixed(1)} MB -> ${root}`);
 }
 ```
+
+Bảo tàng: lưu thành `museum-asset.mjs`. `node museum-asset.mjs model "dragon"` tìm model, `node museum-asset.mjs image "robe" China` tìm ảnh (từ khóa tiếng Anh; văn hóa `China`, `Japan`, `Korea`... có thể bỏ trống).
+
+```js
+const MUSEUMS = ['artsmia', 'clevelandart', 'Smithsonian', 'varldskulturmuseerna', 'WirtualneMuzeaMalopolski'];
+const [kind, query, culture] = process.argv.slice(2), MAX_TRIS = 300000, MAX_MB = 80;
+if (!['model', 'image'].includes(kind) || !query) throw new Error('Dùng: model "dragon" | image "robe" China');
+const load = async (url, params) => {
+  const res = await fetch(url + '?' + new URLSearchParams(params), { headers: { 'User-Agent': 'game-asset-fetch/1.0' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
+  return res.json();
+};
+if (kind === 'model') {
+  const pages = await Promise.all(MUSEUMS.map(user => load('https://api.sketchfab.com/v3/search',
+    { type: 'models', downloadable: true, license: 'cc0', count: 24, sort_by: '-likeCount', user, q: query })));
+  const cc0 = pages.flatMap(p => p.results).filter(m => MUSEUMS.includes(m.user.username) && m.license?.label === 'CC0 Public Domain');
+  const mb = m => (m.archives?.glb?.size ?? 0) / 1048576, ok = cc0.filter(m => m.faceCount <= MAX_TRIS && mb(m) <= MAX_MB);
+  for (const m of ok.sort((a, b) => b.likeCount - a.likeCount).slice(0, 20))
+    console.log([m.name, m.user.username, m.faceCount + ' tam giác', mb(m).toFixed(1) + ' MB', 'CC0', m.viewerUrl, m.thumbnails.images.find(i => i.width < 800)?.url].join(' | '));
+  console.log(`${ok.length} dùng được, ${cc0.length - ok.length} quá nặng (đã ẩn)`);
+} else {
+  const { info, data } = await load('https://openaccess-api.clevelandart.org/api/artworks/',
+    { q: query, cc0: 1, has_image: 1, limit: 20, ...(culture && { culture }) });
+  const ok = data.filter(a => a.share_license_status === 'CC0' && a.images?.web);
+  for (const a of ok) console.log([a.title, a.creation_date, 'CC0', a.images.print?.url ?? a.images.web.url, a.url].join(' | '));
+  console.log(`${ok.length} / ${info.total} ảnh CC0`);
+}
+```
+
+Model bảo tàng được phép tới 80 MB vì nặng ở texture 8K chứ không ở lưới: chạy `reduce.py` (mục 4) với texture 1024 rồi mới đưa vào game. Đây là bản quét hiện vật: có vết sứt, không có xương, hợp làm tượng, đồ thờ, pháp khí, không làm nhân vật chạy nhảy. Tượng thờ thì đặt ở chỗ trang trọng, không làm mục tiêu bắn phá.
 
 - Số tam giác trong danh mục là của bản đầy đủ; bản có xương và bản `light` khác số. Đếm lại trên file đã tải rồi mới báo.
 - Xem ảnh thumbnail trước khi tải và chọn theo hình, không chọn theo tên. Hình lộ mặt phẳng, viền gãy khúc thì bỏ.

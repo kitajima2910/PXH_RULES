@@ -437,6 +437,7 @@ fn test_embedded_skills_match_registry_and_asset_skill_keeps_its_guards() {
         "MUSEUMS.includes(m.user.username) && m.license?.label === 'CC0 Public Domain'",
         "Nhãn \"Original\" **không phải CC0**",
         "không dùng để xác nhận giấy phép",
+        "đó không phải lý do bỏ qua",
         "to.startsWith(root + path.sep)",
         "### Hiện CREDITS trong game",
     ] {
@@ -3126,6 +3127,68 @@ fn test_shot_recovers_from_a_hung_page() {
     assert!(shot::describe(&once).contains("tự mở lại trình duyệt"));
     let e = always.unwrap_err();
     assert!(e.contains("kẹt ở bước") && e.contains("tải trang"), "{e}");
+}
+
+/// Người dùng đang mở `npm run dev` thì Vite 8 từ chối server thứ hai: đo luôn trên server đó,
+/// nhưng chỉ khi địa chỉ ở trên máy này.
+#[test]
+#[ignore = "cần Node 22 và Edge hoặc Chrome"]
+fn test_shot_uses_the_dev_server_already_running() {
+    use pxh::engine::shot;
+    use std::io::{Read, Write};
+    const GAME: &str =
+        "<!doctype html><canvas id=c></canvas><script>const g=c.getContext('webgl2');\
+        const f=()=>{g.drawArrays(4,0,21);requestAnimationFrame(f)};f()</script>";
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut b = [0; 4096];
+            let n = s.read(&mut b).unwrap_or(0);
+            let body = if b[..n].starts_with(b"GET / ") {
+                GAME
+            } else {
+                ""
+            };
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let run = |name: &str, location: &str| {
+        let proj = TempDir::new(name);
+        fs::write(
+            proj.0.join("package.json"),
+            r#"{"devDependencies":{"vite":"8"}}"#,
+        )
+        .unwrap();
+        let bin = proj.0.join("node_modules/vite/bin");
+        fs::create_dir_all(&bin).unwrap();
+        // Đúng lời Vite 8 in khi project đã có server dev.
+        let say = format!("Error: Found another Vite dev process for this project{location} (PID 1).\nPass --bypass-lock to bypass this check.\n");
+        fs::write(
+            bin.join("vite.js"),
+            format!("process.stderr.write({say:?}); process.exit(1)"),
+        )
+        .unwrap();
+        shot::measure(&proj.0, ".pxh/runs/r1-so-hinh", shot::CURRENT, None, None)
+    };
+    let used = run("pxh-shot-lock", &format!(" at {url}")).unwrap();
+    assert_eq!(used.peak, 7, "{used:?}");
+    // Vite tô màu địa chỉ, và game đặt `base` khác "/".
+    let based = run(
+        "pxh-shot-lock-base",
+        &format!(" at \u{1b}[36m{url}game/\u{1b}[39m"),
+    );
+    assert!(based.is_ok(), "{based:?}");
+    // Không có địa chỉ, server đã tắt, hoặc địa chỉ ngoài máy này: báo lỗi như cũ, không mở trang lạ.
+    for (name, location) in [
+        ("pxh-shot-lock-none", ""),
+        ("pxh-shot-lock-dead", " at http://127.0.0.1:1/"),
+        ("pxh-shot-lock-far", " at http://example.com:5173/"),
+    ] {
+        let e = run(name, location).unwrap_err();
+        assert!(e.contains("Vite không khởi động được"), "{e}");
+    }
 }
 
 /// Mở skill rồi bỏ nội dung đi thì không được tính là đã đọc.

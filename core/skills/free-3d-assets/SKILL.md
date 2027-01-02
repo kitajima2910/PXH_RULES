@@ -38,6 +38,8 @@ Một cảnh chỉ nên dùng một phong cách, tốt nhất một nguồn. Tr�
 - Nhân vật: thân Rocketbox cộng đạo bào dựng theo `character-outfits`. Cung điện, núi bay, pháp bảo: dựng bằng `blender-pipeline`.
 - Nhà Nhật, trúc, hoa anh đào của Grab3D là hoạt hình màu kẹo: không đặt chung với đồ tả thực ở trên.
 
+**Đề có tượng, đồ cổ, pháp khí, đồ thờ, bia đá:** chạy `museum-asset.mjs model` (mục 3) trước khi tự dựng. Model bảo tàng phải đăng nhập mới tải được, đó không phải lý do bỏ qua: đưa cho người dùng tối đa 3 món hợp nhất trong báo cáo cuối, mỗi món gồm tên, link, dùng vào đâu trong game, và nhờ họ bấm tải GLB rồi đặt vào `.asset-cache/`. Trong lúc chờ vẫn làm tiếp bằng model tự tải được.
+
 **TRELLIS (Microsoft) không phải kho model.** Nó là AI tạo model từ ảnh, cần GPU NVIDIA từ 16 GB (TRELLIS.2: 24 GB) và Linux. Mã và model là MIT nhưng bước xuất GLB dùng `nvdiffrast`, giấy phép chỉ cho dùng phi thương mại. Không dùng cho sản phẩm kinh doanh nếu người dùng chưa tự xác nhận được giấy phép này.
 
 ## 2. Cổng giấy phép: kiểm tra trước khi tải

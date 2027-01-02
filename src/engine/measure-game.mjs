@@ -68,9 +68,11 @@ const freePort = () => new Promise((ok, no) => { const s = probe().once('error',
 /** Địa chỉ nhớ từ lần trước có thể là server đã tắt. */
 const alive = (url) => fetch(url, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false)
 
+const isLocal = (url) => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)
+
 async function openGame() {
   if (o.url) {
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(o.url).hostname)) throw Error('--url chỉ nhận địa chỉ trên máy này (localhost)')
+    if (!isLocal(o.url)) throw Error('--url chỉ nhận địa chỉ trên máy này (localhost)')
     if (!o.saved || await alive(o.url)) return o.url
     // Tự mở lại, giữ nguyên đường dẫn trang.
     const { pathname, search } = new URL(o.url)
@@ -93,6 +95,10 @@ async function openGame() {
       if (at) return at
       await wait(200)
     }
+    // Người dùng đang mở `npm run dev`: Vite 8 từ chối server thứ hai và in địa chỉ server đó. Đo luôn trên nó,
+    // không dùng --bypass-lock vì hai server chung bộ đệm có thể làm hỏng server đang mở.
+    const open = log.replace(/\x1b\[[0-9;]*m/g, '').match(/Found another Vite dev process for this project at (https?:\/\/\S+) \(PID/)?.[1]
+    if (open && isLocal(open) && await alive(open)) return open
     throw Error('Vite không khởi động được: ' + log.slice(-600))
   }
   const first = o.page && o.path ? decodeURIComponent(o.path.split(/[?#]/)[0]) || 'index.html' : 'index.html'
